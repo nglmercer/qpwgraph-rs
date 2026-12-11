@@ -159,3 +159,22 @@ full-box hit testing in Chrome/Vite.
 
 Hit-test the full visible border/content box of interactive elements, matching
 browser behavior.
+
+**2026-12-11 retest:** qpwgraph-rs commit `c6cb727` avoids the original reproductions by
+replacing percentage-translate dialog centering with flex centering. Preferences,
+Effects and Shortcuts then remained visible in native gpuijs. The underlying
+percentage-transform/restyle issue remains tracked upstream.
+
+## 8. [#47](https://github.com/nglmercer/gpuijs/issues/47): Native window presentation can remain stale until another pointer/input event
+
+**Evidence**
+
+After opening Shortcuts in qpwgraph-rs commit `c6cb727`, the dialog can be logically
+open but absent from the painted frame until the pointer moves or another input
+stimulus arrives. Chrome/Vite paints the same dialog immediately and the native log
+shows no JS exception.
+
+**Requested fix**
+
+Present JS-triggered state changes immediately instead of waiting for later pointer
+or input events.
