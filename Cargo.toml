@@ -17,6 +17,8 @@ members = [
     "crates/pw-graph-relay-sdk",
     "crates/pw-graph-relay-android",
     "crates/pw-graph-video",
+    "crates/pw-graph-ui-protocol",
+    "crates/pw-graph-ui-service",
     "crates/windows-audio-test-tone",
     "vendor/nnnoiseless",
 ]

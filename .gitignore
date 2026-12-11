@@ -19,3 +19,8 @@ test-local.yml
 # Generated cargo sources
 generated-sources.json
 packshots/*.png
+
+# Vue/gpuijs desktop app artifacts
+apps/desktop/node_modules/
+apps/desktop/dist/
+apps/desktop/.gpuijs/

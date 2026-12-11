@@ -1,6 +1,52 @@
 # Plan de migración a Vue + Tailwind + gpuijs
 
-Estado: propuesta para implementación incremental.
+Estado: primer slice funcional implementado; las fases de efectos, patchbay,
+preferencias, relay, grabación, vídeo, empaquetado y sustitución de Slint siguen
+pendientes.
+
+## Estado del primer slice
+
+Ya existe una implementación inicial en esta rama:
+
+- `crates/pw-graph-ui-protocol`: contrato serializable con IDs de grafo como
+  strings para no perder precisión en JavaScript.
+- `crates/pw-graph-ui-service`: servicio local WebSocket/JSON con backend demo
+  y comandos `getSnapshot`, `connect`, `disconnect`, `moveNode`, `setVolume` y
+  `setMuted`.
+- `apps/desktop`: app Vue 3 + Pinia + Tailwind con iteración Vite en navegador
+  y entrada nativa gpuijs.
+- Canvas MVP con pan, zoom, selección, arrastre de nodos, conexión entre
+  puertos, desconexión con Delete/Backspace, volumen/mute y minimapa.
+
+Desarrollo local:
+
+```sh
+cargo run -p pw-graph-ui-service -- --demo
+cd apps/desktop
+bun install --os='*'  # necesario en Linux mientras @gpuijs/core sea Darwin-only
+bun run dev:web       # navegador/Vite
+bun run dev:native    # gpuijs, cuando el host npm esté disponible
+```
+
+En Linux, mientras `@gpuijs/linux-*` no esté publicado, la validación nativa
+requiere un checkout de gpuijs. Compila su host, enlaza su paquete JS local para
+que el protocolo coincida con ese host y exporta `GPUIJS_HOST`:
+
+```sh
+cd /ruta/a/gpuijs && cargo build
+cd /ruta/a/qpwgraph-rs/apps/desktop
+ln -sfn /ruta/a/gpuijs/js node_modules/@gpuijs/core
+env GPUIJS_HOST=/ruta/a/gpuijs/target/debug/gpuijs bun x gpuijs dev .
+```
+
+Este enlace es solo un workaround de desarrollo; desaparece cuando los paquetes
+npm Linux estén publicados y sincronizados con el host.
+
+Los bloqueos confirmados de gpuijs están documentados en
+[`gpuijs-upstream-issues.md`](./gpuijs-upstream-issues.md). El fork
+`nglmercer/gpuijs` tiene GitHub Issues deshabilitado en el momento de escribir
+esto, así que ese documento contiene los tickets listos para copiar cuando se
+activen.
 
 ## Objetivo
 
@@ -29,10 +75,11 @@ Vue SFC + Tailwind + Vite en navegador para iteración rápida
    toda la orquestación que una segunda UI necesita. Gran parte vive en
    `src/bridge/`. Migrar la UI sin extraer esa capa produciría una segunda
    copia de la lógica.
-3. **gpuijs soporta Vue 3 y Tailwind v4**, compila `.vue` y admite Linux y
-   macOS en su CLI actual. Su transporte/host todavía está construido alrededor
-   de Unix sockets/FIFOs; **Windows es el principal hueco de plataforma** para
-   una sustitución completa.
+3. **gpuijs soporta Vue 3 y Tailwind v4**, compila `.vue` y su host compila en
+   Linux y macOS, pero los paquetes npm Linux todavía no están publicados. Su
+   transporte/host también está construido alrededor de Unix sockets/FIFOs;
+   **Windows es el principal hueco de plataforma** para una sustitución
+   completa.
 4. **gpuijs no ejecuta Vite como servidor de desarrollo.** El CLI usa Bun para
    empaquetar y Tailwind CLI para CSS, aunque reproduce convenciones de Vite
    (estructura `src/main.ts`, imports CSS, SVG como componente, orden de
