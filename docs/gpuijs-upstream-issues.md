@@ -25,6 +25,11 @@ clearly document that Linux users must build the host from source and set
 `@gpuijs/linux-x64` remains unpublished and the package metadata remains
 Darwin-only; qpwgraph-rs still needs the source-built host plus `GPUIJS_HOST`.
 
+**2026-12-11 re-opened after closure:** direct npm verification still returns
+404 for `@gpuijs/linux-x64`; `@gpuijs/core@0.1.0` remains Darwin-only. The
+issue was reopened because closure did not reflect the published registry
+state.
+
 ## 2. [#33](https://github.com/nglmercer/gpuijs/issues/33): Vue adapter startup race opens a default window before `new Window`
 
 **Reproduction**
@@ -197,3 +202,17 @@ or input events.
 **Current retest against gpuijs `1b1d291`:** still unresolved. Some state changes
 paint only after another pointer/input stimulus, and open panels can remain
 invisible until the native presentation catches up.
+
+## 9. [#52](https://github.com/nglmercer/gpuijs/issues/52): system tray API is missing
+
+qpwgraph-rs Slint supports native tray workflows on Linux and Windows: Show,
+Hide and explicit Quit, with close-to-tray semantics when a tray exists. gpuijs
+currently exposes Electron-like `Window`, `Menu`, dialogs and notifications but
+no `Tray` API, so this behavior cannot be implemented in the Vue layer.
+
+## 10. [#53](https://github.com/nglmercer/gpuijs/issues/53): Windows hosts and npm packaging are missing
+
+qpwgraph-rs has Windows audio backend requirements, but gpuijs main has no
+merged Windows host/runtime path or Windows npm platform package. The
+`devin/1768656000-windows-support` branch exists but is not in main. This is a
+platform migration blocker outside the qpwgraph-rs Vue layer.

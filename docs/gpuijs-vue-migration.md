@@ -46,9 +46,10 @@ Restos conocidos antes de borrar Slint:
    reconexión automática con backoff/candidatos rechazados, hotplug USB y
    negociación modo/dirección en dos fases, pero falta validarlo contra
    PipeWire/Windows vivo. Demo no emula pairing de red.
-2. Recovery de recordings y file pickers de patchbay/recording ya están
-   expuestos; diagnósticos nativos completos e i18n/tray/empaquetado siguen
-   incompletos.
+2. Recovery de recordings, recent files y file pickers de patchbay/recording ya
+   están expuestos; patchbay diagnostics incluye contadores/warnings/detalle de
+   reconcile, pero diagnósticos nativos completos e i18n/tray/empaquetado
+   siguen incompletos.
 3. gpuijs/npm Linux y Windows siguen siendo bloqueos de plataforma.
 
 Desarrollo local:
@@ -81,12 +82,15 @@ El enlace local es solo un workaround de desarrollo; la instalación pineada es
 la vía preferida mientras no exista un paquete npm Linux publicado.
 
 Los bloqueos confirmados de gpuijs están documentados en
-[`gpuijs-upstream-issues.md`](./gpuijs-upstream-issues.md). Los primeros
-blockers de startup/grid/eventos/Linux install fueron corregidos en gpuijs;
-siguen abiertos [#43](https://github.com/nglmercer/gpuijs/issues/43),
+[`gpuijs-upstream-issues.md`](./gpuijs-upstream-issues.md). Los blockers de
+startup/grid/eventos fueron corregidos en gpuijs; siguen abiertos
+[#32](https://github.com/nglmercer/gpuijs/issues/32),
+[#43](https://github.com/nglmercer/gpuijs/issues/43),
 [#44](https://github.com/nglmercer/gpuijs/issues/44),
-[#45](https://github.com/nglmercer/gpuijs/issues/45) y
-[#47](https://github.com/nglmercer/gpuijs/issues/47).
+[#45](https://github.com/nglmercer/gpuijs/issues/45),
+[#47](https://github.com/nglmercer/gpuijs/issues/47),
+[#52](https://github.com/nglmercer/gpuijs/issues/52) y
+[#53](https://github.com/nglmercer/gpuijs/issues/53).
 
 ## Objetivo
 
