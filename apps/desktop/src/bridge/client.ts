@@ -1,6 +1,31 @@
-import type { UiSnapshot } from "./types"
+import type { UiRelayStatus, UiSnapshot } from "./types"
 
 type CommandPayload = Record<string, unknown>
+
+function emptyRelayStatus(): UiRelayStatus {
+  return {
+    available: false,
+    devicesActive: false,
+    discoveryActive: false,
+    hostActive: false,
+    deviceName: "",
+    autoConnectTrusted: false,
+    clientTarget: "",
+    codec: "opus",
+    frameMs: 10,
+    transport: "auto",
+    mode: "receiver",
+    localLinks: [],
+    peers: [],
+    sessions: [],
+    trustedPeers: [],
+  }
+}
+
+function normalizeSnapshot(snapshot: UiSnapshot): UiSnapshot {
+  if (!snapshot.relay) snapshot.relay = emptyRelayStatus()
+  return snapshot
+}
 
 export class GraphClient {
   private socket: WebSocket | null = null
@@ -41,11 +66,11 @@ export class GraphClient {
         if (!pending) return
         this.pending.delete(message.id)
         if (message.ok) {
-          if (message.snapshot) this.onSnapshot?.(message.snapshot)
+          if (message.snapshot) this.onSnapshot?.(normalizeSnapshot(message.snapshot))
           pending.resolve(message)
         } else pending.reject(new Error(message.error ?? "request failed"))
       } else if (message.type === "event" && message.event === "snapshot") {
-        this.onSnapshot?.(message.snapshot)
+        this.onSnapshot?.(normalizeSnapshot(message.snapshot))
       }
     }
   }
