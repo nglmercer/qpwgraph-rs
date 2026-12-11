@@ -21,8 +21,11 @@ const app = useAppStore()
 const graph = useGraphStore()
 
 function editingText(target: EventTarget | null) {
-  if (!(target instanceof HTMLElement)) return false
-  return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable
+  // gpuijs host nodes are DOM-compatible objects but do not always satisfy the
+  // browser's HTMLElement/HTMLInputElement instanceof constructors.
+  const element = target as { tagName?: string; isContentEditable?: boolean } | null
+  const tag = element?.tagName?.toLowerCase()
+  return tag === "input" || tag === "textarea" || tag === "select" || element?.isContentEditable === true
 }
 
 function onKeydown(event: KeyboardEvent) {

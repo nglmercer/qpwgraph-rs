@@ -61,7 +61,7 @@ const transport = ref(0)
             <label><span class="mb-1 block text-[10px] text-[#8798a7]">Transport</span><select v-model="transport" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-2 text-[12px] text-[#e8eef3]"><option :value="0">UDP</option><option :value="1">TCP</option></select></label>
           </div>
           <div class="flex justify-end gap-2 pt-1">
-            <AppButton @click="app.open('qr')">QR</AppButton>
+            <AppButton :enabled="graph.snapshot.capabilities.relay" @click="app.open('qr')">QR</AppButton>
             <AppButton selected :enabled="graph.snapshot.capabilities.relay" @click="app.unsupported(app.relayTab === 0 ? 'Start relay host' : 'Connect relay client')">{{ app.relayTab === 0 ? "Start host" : "Connect" }}</AppButton>
           </div>
         </div>

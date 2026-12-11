@@ -75,8 +75,8 @@ function scaleInput(event: Event, key: "uiTextScale" | "panelTextScale" | "nodeT
 </script>
 
 <template>
-  <div class="absolute inset-0 z-40 bg-[#05070a99]" @pointerdown.self="app.closeDialog()">
-    <section class="absolute left-1/2 top-1/2 flex h-[min(700px,calc(100%-32px))] w-[min(930px,calc(100%-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-[#607080] bg-[#202833fa] shadow-2xl shadow-black/60" @pointerdown.stop>
+  <div class="absolute inset-0 z-40 flex items-center justify-center bg-[#05070a99]" @pointerdown.self="app.closeDialog()">
+    <section class="relative flex h-[min(700px,calc(100%-32px))] w-[min(930px,calc(100%-32px))] flex-col overflow-hidden rounded-lg border border-[#607080] bg-[#202833fa] shadow-2xl shadow-black/60" @pointerdown.stop>
       <header class="relative flex h-12 shrink-0 items-center justify-center border-b border-[#3d4a56]">
         <h2 class="text-[20px] font-semibold text-[#eef3f7]">Preferences</h2>
         <button class="absolute right-3 top-2 flex h-8 w-8 items-center justify-center rounded hover:bg-[#344252]" @click="app.closeDialog()"><img src="/icons/close.svg" class="h-4 w-4" alt="Close" /></button>

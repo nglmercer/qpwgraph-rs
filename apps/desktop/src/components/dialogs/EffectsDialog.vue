@@ -75,8 +75,8 @@ function selectTab(index: number) {
 </script>
 
 <template>
-  <div class="absolute inset-0 z-40 bg-[#05070a99]" @pointerdown.self="app.closeDialog()">
-    <section class="absolute left-1/2 top-1/2 flex h-[min(700px,calc(100%-32px))] w-[min(930px,calc(100%-32px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-[#617080] bg-[#222a33fa] shadow-2xl shadow-black/60" @pointerdown.stop>
+  <div class="absolute inset-0 z-40 flex items-center justify-center bg-[#05070a99]" @pointerdown.self="app.closeDialog()">
+    <section class="relative flex h-[min(700px,calc(100%-32px))] w-[min(930px,calc(100%-32px))] flex-col overflow-hidden rounded-lg border border-[#617080] bg-[#222a33fa] shadow-2xl shadow-black/60" @pointerdown.stop>
       <header class="relative flex h-10 items-center justify-center border-b border-[#42505e] bg-[#29323c]">
         <h2 class="text-[15px] font-semibold text-[#f0f4f7]">Effects</h2>
         <button class="absolute right-2 top-1.5 flex h-7 w-7 items-center justify-center rounded hover:bg-[#344252]" @click="app.closeDialog()"><img src="/icons/close.svg" class="h-4 w-4" alt="Close" /></button>

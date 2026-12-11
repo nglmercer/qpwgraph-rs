@@ -115,3 +115,47 @@ reproduction. Native port dragging now completes with browser-style
 port creates the link, releasing on empty canvas cancels the pending line, and
 click+Delete still removes the link. The document-listener workaround has been
 removed from qpwgraph-rs.
+
+## 5. [#43](https://github.com/nglmercer/gpuijs/issues/43): Native Vue text inputs drop/duplicate characters and break selection shortcuts
+
+**Evidence**
+
+In the qpwgraph-rs graph search input on Linux/X11, typing `midi` can produce `mid`,
+continuing can duplicate text into `midmidi`, and Ctrl+A/Backspace do not reliably
+select/delete the contents. The same input works in Chrome/Vite. qpwgraph-rs now
+uses tag-name editable detection instead of browser-only `instanceof` checks, so
+its global keyboard shortcuts are not the cause of the remaining failure.
+
+**Requested fix**
+
+Make native input editing and Vue `v-model` synchronization exactly match browser
+semantics for typing, selection, Ctrl+A and Backspace.
+
+## 6. [#44](https://github.com/nglmercer/gpuijs/issues/44): Native Vue dialogs can become invisible after interacting with controls
+
+**Evidence**
+
+Shortcuts remains visible until its search input is focused and edited; typing
+then hides the whole dialog visually while Escape still closes it. Preferences
+similarly disappears when activating the Patchbay tab. Chrome/Vite renders the
+same state transitions correctly. qpwgraph-rs removed translate-based dialog
+centering as an app-side workaround, but these two reproductions remain.
+
+**Requested fix**
+
+Fix the fixed/absolute overlay restyle/occlusion path so interaction-triggered
+repaints do not drop the whole dialog while it remains logically open.
+
+## 7. [#45](https://github.com/nglmercer/gpuijs/issues/45): Native hit testing does not cover full button/control boxes
+
+**Evidence**
+
+Across rail buttons, dialog close/footer buttons, tabs and Relay controls,
+clicks on visible padding/background often do nothing; clicks only work when
+they land very precisely on text glyphs or icon pixels. The same controls use
+full-box hit testing in Chrome/Vite.
+
+**Requested fix**
+
+Hit-test the full visible border/content box of interactive elements, matching
+browser behavior.

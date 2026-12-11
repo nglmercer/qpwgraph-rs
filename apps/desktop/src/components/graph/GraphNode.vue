@@ -37,6 +37,15 @@ const subtitle = computed(() => props.node.applicationName || props.node.process
 const controlsVisible = computed(() => !props.compact && !app.isCollapsed(props.node.id))
 const recorder = computed(() => graph.recorderForNode(props.node.id))
 const videoFilter = computed(() => graph.videoFilterForNode(props.node.id))
+const audio = computed(() => props.node.audio ?? {
+  volume: null,
+  muted: null,
+  volumeReadable: false,
+  volumeWritable: false,
+  muteReadable: false,
+  muteWritable: false,
+  volumeMax: 1,
+})
 const isCaptureNode = computed(() => graph.snapshot.screenCast.nodeId === props.node.id)
 
 function fallbackInitial() {
@@ -49,9 +58,9 @@ function bodyPointerDown(event: PointerEvent) {
 }
 
 function meterSegments() {
-  const level = props.node.audio.meterPeak ?? props.node.audio.meterRms ?? props.node.audio.volume ?? 0
+  const level = audio.value.meterPeak ?? audio.value.meterRms ?? audio.value.volume ?? 0
   return Array.from({ length: 31 }, (_, index) => {
-    const active = props.node.audio.muted ? false : index / 31 < Math.min(1, level)
+    const active = audio.value.muted ? false : index / 31 < Math.min(1, level)
     const tone = index < 22 ? (active ? "#39a6e0" : "#183443") : index < 28 ? (active ? "#dca44c" : "#46371f") : active ? "#dd4b48" : "#452423"
     return tone
   })
@@ -93,23 +102,23 @@ function meterSegments() {
         <div class="absolute left-[7px] top-[8px] flex h-7 items-center" style="width: calc(100% - 14px)">
           <button
             class="flex h-7 w-7 shrink-0 items-center justify-center rounded-l border border-[#3f4b58] bg-[#1f252e]"
-            :class="node.audio.muted && 'border-[#b87741]'"
-            :disabled="!node.audio.muteWritable"
-            @click.stop="emit('mute', node.id, !node.audio.muted)"
+            :class="audio.muted && 'border-[#b87741]'"
+            :disabled="!audio.muteWritable"
+            @click.stop="emit('mute', node.id, !audio.muted)"
           >
-            <img :src="node.audio.muted ? '/icons/volume_muted.svg' : '/icons/volume.svg'" alt="mute" class="h-4 w-4" />
+            <img :src="audio.muted ? '/icons/volume_muted.svg' : '/icons/volume.svg'" alt="mute" class="h-4 w-4" />
           </button>
           <div class="relative h-7 flex-1 rounded-r border border-l-0 border-[#3f4b58] bg-[#1d232a]">
             <div class="absolute bottom-[7px] left-2 right-2 top-[7px] flex items-end gap-[1px]">
               <div v-for="(color, index) in meterSegments()" :key="index" class="w-[3px] rounded-[1px]" :style="{ background: color, height: `${34 + (index % 5) * 10}%` }" />
             </div>
             <input
-              v-if="node.audio.volumeWritable"
+              v-if="audio.volumeWritable"
               type="range"
               min="0"
-              :max="node.audio.volumeMax || 1"
+              :max="audio.volumeMax || 1"
               step="0.01"
-              :value="node.audio.volume ?? 1"
+              :value="audio.volume ?? 1"
               class="absolute inset-x-2 top-[10px] h-1 cursor-pointer appearance-none bg-transparent accent-[#9aa7b2] opacity-90"
               @input="emit('volume', node.id, Number(($event.target as HTMLInputElement).value))"
             />

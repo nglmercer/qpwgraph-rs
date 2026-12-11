@@ -8,9 +8,9 @@ const emit = defineEmits<{ close: [] }>()
 </script>
 
 <template>
-  <div class="absolute inset-0 z-40 bg-[#05070a99]" @pointerdown.self="emit('close')">
+  <div class="absolute inset-0 z-40 flex items-center justify-center bg-[#05070a99]" @pointerdown.self="emit('close')">
     <section
-      class="absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-[#617080] bg-[#222a33fa] shadow-2xl shadow-black/60"
+      class="relative flex max-h-[calc(100%-48px)] max-w-[calc(100%-48px)] flex-col overflow-hidden rounded-lg border border-[#617080] bg-[#222a33fa] shadow-2xl shadow-black/60"
       :style="{ width: width ?? 'min(720px, calc(100% - 48px))', height: height ?? 'min(520px, calc(100% - 48px))' }"
       @pointerdown.stop
     >
