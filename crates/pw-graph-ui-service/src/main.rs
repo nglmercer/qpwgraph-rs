@@ -162,7 +162,7 @@ struct ServiceState {
     patchbay_path: Option<std::path::PathBuf>,
     reconciler: PatchbayReconciler,
     graph_generation: u64,
-    last_snapshot_json: String,
+    last_snapshot_fingerprint: Option<u64>,
 }
 
 impl ServiceState {
@@ -183,7 +183,7 @@ impl ServiceState {
                 patchbay_path,
                 reconciler,
                 graph_generation: 0,
-                last_snapshot_json: String::new(),
+                last_snapshot_fingerprint: None,
             },
             backend_name,
         )
@@ -242,6 +242,28 @@ fn topology_fingerprint(graph: &Graph) -> u64 {
         id.0.hash(&mut hasher);
         link.output_port.0.hash(&mut hasher);
         link.input_port.0.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+fn snapshot_fingerprint(driver: &ServiceBackend) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    topology_fingerprint(driver.graph()).hash(&mut hasher);
+    for node in driver.graph().nodes.values() {
+        node.position[0].to_bits().hash(&mut hasher);
+        node.position[1].to_bits().hash(&mut hasher);
+        node.identity.application_name.hash(&mut hasher);
+        node.identity.process_binary.hash(&mut hasher);
+        node.identity.process_id.hash(&mut hasher);
+        if let Ok(audio) = driver.node_audio_state(node.id) {
+            audio.volume.map(f32::to_bits).hash(&mut hasher);
+            audio.muted.hash(&mut hasher);
+            audio.volume_readable.hash(&mut hasher);
+            audio.volume_writable.hash(&mut hasher);
+            audio.mute_readable.hash(&mut hasher);
+            audio.mute_writable.hash(&mut hasher);
+        }
     }
     hasher.finish()
 }
@@ -342,15 +364,14 @@ fn reconcile_loop(state: SharedState, peers: Peers) {
                 Err(error) => eprintln!("patchbay reconcile failed: {error}"),
             }
 
-            let current_snapshot = snapshot(&state.backend);
-            let snapshot_json = serde_json::to_string(&current_snapshot).unwrap_or_default();
-            if snapshot_json != state.last_snapshot_json {
-                state.last_snapshot_json = snapshot_json;
+            let fingerprint = snapshot_fingerprint(&state.backend);
+            if state.last_snapshot_fingerprint != Some(fingerprint) {
+                state.last_snapshot_fingerprint = Some(fingerprint);
                 Some(
                     json!({
                         "type": "event",
                         "event": "snapshot",
-                        "snapshot": current_snapshot,
+                        "snapshot": snapshot(&state.backend),
                     })
                     .to_string(),
                 )
@@ -589,7 +610,7 @@ fn broadcast_snapshot(state: &SharedState, peers: &Peers) {
     let text = {
         let mut state = state.lock().unwrap();
         let current_snapshot = snapshot(&state.backend);
-        state.last_snapshot_json = serde_json::to_string(&current_snapshot).unwrap_or_default();
+        state.last_snapshot_fingerprint = Some(snapshot_fingerprint(&state.backend));
         json!({
             "type": "event",
             "event": "snapshot",
@@ -722,7 +743,7 @@ mod tests {
             patchbay_path: Some(patchbay_path),
             reconciler: PatchbayReconciler::new(),
             graph_generation: 0,
-            last_snapshot_json: String::new(),
+            last_snapshot_fingerprint: None,
         }))
     }
 
