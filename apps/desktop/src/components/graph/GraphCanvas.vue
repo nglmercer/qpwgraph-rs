@@ -32,6 +32,37 @@ const visibleLinks = computed(() => store.links.filter((link) => {
   return output && input && visibleNodeIds.value.has(output.nodeId) && visibleNodeIds.value.has(input.nodeId)
 }))
 
+const viewportWorld = computed(() => {
+  const margin = 160 / store.zoom
+  const minX = -store.panX / store.zoom - margin
+  const minY = -store.panY / store.zoom - margin
+  return {
+    minX,
+    minY,
+    maxX: minX + size.width / store.zoom + margin * 2,
+    maxY: minY + size.height / store.zoom + margin * 2,
+  }
+})
+function intersectsViewport(minX: number, minY: number, maxX: number, maxY: number) {
+  const viewport = viewportWorld.value
+  return maxX >= viewport.minX && minX <= viewport.maxX && maxY >= viewport.minY && minY <= viewport.maxY
+}
+const renderedNodes = computed(() => visibleNodes.value.filter((node) => intersectsViewport(
+  node.x,
+  node.y,
+  node.x + NODE_WIDTH,
+  node.y + nodeHeightFor(node),
+)))
+const renderedLinks = computed(() => visibleLinks.value.filter((link) => {
+  const endpoints = linkEndpoints(link)
+  return intersectsViewport(
+    Math.min(endpoints.start.x, endpoints.end.x) - 32,
+    Math.min(endpoints.start.y, endpoints.end.y) - 32,
+    Math.max(endpoints.start.x, endpoints.end.x) + 32,
+    Math.max(endpoints.start.y, endpoints.end.y) + 32,
+  )
+}))
+
 function portPosition(portId: string) {
   const port = store.portById(portId)
   if (!port) return { x: 0, y: 0 }
@@ -87,7 +118,7 @@ function hitRerouteEndpoint(point: { x: number; y: number }) {
 }
 
 function hitLink(point: { x: number; y: number }) {
-  return visibleLinks.value.find((link) => {
+  return renderedLinks.value.find((link) => {
     const endpoints = linkEndpoints(link)
     return distanceToCubic(point, endpoints.start, endpoints.end) <= 9 / store.zoom
   })
@@ -446,7 +477,7 @@ onBeforeUnmount(() => {
     >
       <svg class="absolute left-0 top-0 h-px w-px overflow-visible" :style="{ pointerEvents: 'none' }">
         <path
-          v-for="link in visibleLinks"
+          v-for="link in renderedLinks"
           :key="`hit-${link.id}`"
           :d="linkPath(link)"
           fill="none"
@@ -456,7 +487,7 @@ onBeforeUnmount(() => {
           @pointerdown.stop="store.selectLink(link)"
         />
         <path
-          v-for="link in visibleLinks"
+          v-for="link in renderedLinks"
           :key="link.id"
           :d="linkPath(link)"
           fill="none"
@@ -481,7 +512,7 @@ onBeforeUnmount(() => {
         :style="{ left: `${boxRect().x}px`, top: `${boxRect().y}px`, width: `${boxRect().width}px`, height: `${boxRect().height}px` }"
       />
       <GraphNode
-        v-for="node in visibleNodes"
+        v-for="node in renderedNodes"
         :key="node.id"
         :node="node"
         :selected="store.selectedNodeIds.has(node.id)"

@@ -42,9 +42,13 @@ enum ServiceBackend {
 }
 
 impl ServiceBackend {
-    fn open(demo: bool) -> (Self, String) {
+    fn open(demo: bool, demo_nodes: usize) -> (Self, String) {
         if demo {
-            let mut driver = DemoDriver::demo();
+            let mut driver = if demo_nodes > 0 {
+                DemoDriver::demo_with_node_count(demo_nodes)
+            } else {
+                DemoDriver::demo()
+            };
             let _ = driver.refresh();
             return (Self::Demo(Box::new(driver)), "demo".to_owned());
         }
@@ -772,8 +776,8 @@ struct ServiceState {
 }
 
 impl ServiceState {
-    fn open(demo: bool) -> (Self, String) {
-        let (mut backend, backend_name) = ServiceBackend::open(demo);
+    fn open(demo: bool, demo_nodes: usize) -> (Self, String) {
+        let (mut backend, backend_name) = ServiceBackend::open(demo, demo_nodes);
         let (config, config_file) = if demo {
             (AppConfig::default(), None)
         } else {
@@ -951,6 +955,7 @@ fn meter_fingerprint(meters: &BTreeMap<NodeId, pw_graph_backend::AudioMeter>) ->
 fn main() {
     let mut listen = "127.0.0.1:48124".to_owned();
     let mut demo = false;
+    let mut demo_nodes = 0usize;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -962,8 +967,18 @@ fn main() {
                 };
                 listen = value;
             }
+            "--demo-nodes" => {
+                let Some(value) = args.next() else {
+                    eprintln!("--demo-nodes requires a node count");
+                    std::process::exit(2);
+                };
+                demo_nodes = value.parse().unwrap_or_else(|_| {
+                    eprintln!("--demo-nodes requires a number");
+                    std::process::exit(2);
+                });
+            }
             "--help" | "-h" => {
-                println!("Usage: qpwgraph-ui-service --demo [--listen 127.0.0.1:48124]");
+                println!("Usage: qpwgraph-ui-service --demo [--demo-nodes 100] [--listen 127.0.0.1:48124]");
                 return;
             }
             other => {
@@ -979,7 +994,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let (service_state, backend_name) = ServiceState::open(demo);
+    let (service_state, backend_name) = ServiceState::open(demo, demo_nodes);
     println!("qpwgraph-ui-service listening on ws://{listen} ({backend_name} backend)");
 
     let state = Arc::new(Mutex::new(service_state));
@@ -4103,7 +4118,7 @@ mod tests {
 
     #[test]
     fn demo_service_does_not_write_the_live_patchbay_file() {
-        let (state, _) = ServiceState::open(true);
+        let (state, _) = ServiceState::open(true, 0);
         assert!(state.patchbay_path.is_none());
     }
 

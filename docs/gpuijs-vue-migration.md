@@ -40,6 +40,12 @@ Persistencia implementada en el servicio:
 - Los perfiles patchbay pueden guardarse/cargarse desde la UI y las reglas se
   pueden añadir, editar, fijar y eliminar.
 
+Performance ya tiene un modo de estrés reproducible:
+`qpwgraph-ui-service --demo --demo-nodes 100|500`. El canvas Vue aplica
+viewport culling para nodos/links y en navegador 500 nodos quedó alrededor de
+60 fps en pan/zoom; gpuijs nativo sobrevive 500 nodos, aunque input/repaint
+siguen bloqueados upstream.
+
 Restos conocidos antes de borrar Slint:
 
 1. Relay ya tiene endpoints/playback, UI avanzada por tabs, cancelación,
@@ -57,6 +63,8 @@ Desarrollo local:
 
 ```sh
 cargo run -p pw-graph-ui-service -- --demo
+# estrés reproducible de renderizado:
+cargo run -p pw-graph-ui-service -- --demo --demo-nodes 500
 # backend vivo Linux (requiere dependencias PipeWire compatibles):
 cargo run -p pw-graph-ui-service --features pipewire
 cd apps/desktop

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, test } from "vitest"
 import { resolveShortcut, type ShortcutKeyEvent, type ShortcutContext } from "./shortcuts"
 
 function key(partial: Partial<ShortcutKeyEvent> & { key: string }): ShortcutKeyEvent {
