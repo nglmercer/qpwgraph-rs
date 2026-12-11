@@ -48,6 +48,7 @@ opt-level = 3
 
 [workspace.dependencies]
 anyhow = "1.0"
+base64 = "0.22"
 slint = { version = "=1.17.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-skia", "renderer-software"] }
 slint-build = "=1.17.1"
 rfd = "0.15"

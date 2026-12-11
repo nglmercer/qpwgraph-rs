@@ -24,6 +24,7 @@ export function mockSnapshot(): UiSnapshot {
         x: 80,
         y: 100,
         iconName: null,
+        applicationName: "Capture",
         audio: { volume: 1, muted: false, volumeReadable: true, volumeWritable: true, muteReadable: true, muteWritable: true },
         ports: [
           { id: "1", nodeId: "1", name: "capture_FL", channel: "FL", direction: "Source", portType: "Audio", color: "#57c785" },
@@ -37,6 +38,7 @@ export function mockSnapshot(): UiSnapshot {
         x: 520,
         y: 100,
         iconName: null,
+        applicationName: "Playback",
         audio: { volume: 1, muted: false, volumeReadable: true, volumeWritable: true, muteReadable: true, muteWritable: true },
         ports: [
           { id: "3", nodeId: "2", name: "playback_FL", channel: "FL", direction: "Sink", portType: "Audio", color: "#57c785" },
@@ -50,6 +52,7 @@ export function mockSnapshot(): UiSnapshot {
         x: 80,
         y: 360,
         iconName: null,
+        applicationName: "MIDI Controller",
         audio: { volume: 1, muted: false, volumeReadable: true, volumeWritable: true, muteReadable: true, muteWritable: true },
         ports: [{ id: "5", nodeId: "3", name: "midi_out", channel: null, direction: "Source", portType: "MidiJack", color: "#e35d6a" }],
       },
@@ -60,6 +63,7 @@ export function mockSnapshot(): UiSnapshot {
         x: 520,
         y: 360,
         iconName: null,
+        applicationName: "MIDI Monitor",
         audio: { volume: 1, muted: false, volumeReadable: true, volumeWritable: true, muteReadable: true, muteWritable: true },
         ports: [{ id: "6", nodeId: "4", name: "midi_in", channel: null, direction: "Sink", portType: "MidiJack", color: "#e35d6a" }],
       },

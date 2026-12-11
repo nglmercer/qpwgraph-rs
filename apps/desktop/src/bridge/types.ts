@@ -37,6 +37,10 @@ export interface UiNode {
   x: number
   y: number
   iconName: string | null
+  iconDataUrl?: string | null
+  applicationName?: string | null
+  processBinary?: string | null
+  processId?: number | null
   audio: UiAudioState
   ports: UiPort[]
 }

@@ -17,6 +17,9 @@ alsa = ["pw-graph-app-core/alsa"]
 
 [dependencies]
 pw-graph-app-core = { path = "../pw-graph-app-core", default-features = false }
+base64.workspace = true
+pw-graph-config = { path = "../pw-graph-config" }
+pw-graph-patchbay = { path = "../pw-graph-patchbay" }
 pw-graph-backend = { path = "../pw-graph-backend" }
 pw-graph-core = { path = "../pw-graph-core" }
 pw-graph-ui-protocol = { path = "../pw-graph-ui-protocol" }

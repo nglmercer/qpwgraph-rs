@@ -4635,9 +4635,12 @@ dependencies = [
 name = "pw-graph-ui-service"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "pw-graph-app-core",
  "pw-graph-backend",
+ "pw-graph-config",
  "pw-graph-core",
+ "pw-graph-patchbay",
  "pw-graph-ui-protocol",
  "serde",
  "serde_json",

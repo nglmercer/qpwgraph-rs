@@ -26,6 +26,14 @@ function sources() {
 function portDot(port: UiPort) {
   return { backgroundColor: port.color }
 }
+
+function subtitle() {
+  return props.node.applicationName || props.node.processBinary || props.node.nodeType
+}
+
+function fallbackInitial() {
+  return (props.node.applicationName || props.node.name).trim().charAt(0).toUpperCase() || "?"
+}
 </script>
 
 <template>
@@ -39,9 +47,23 @@ function portDot(port: UiPort) {
       class="flex h-11 cursor-grab items-center justify-between gap-2 border-b border-slate-700 bg-slate-800/90 px-3 active:cursor-grabbing"
       @pointerdown.stop="emit('dragStart', $event, node)"
     >
-      <div class="min-w-0">
-        <div class="truncate text-sm font-semibold text-slate-100">{{ node.name }}</div>
-        <div class="text-[10px] uppercase tracking-wide text-slate-500">{{ node.nodeType }}</div>
+      <div class="flex min-w-0 items-center gap-2" :title="`${node.name}${node.applicationName ? ` — ${node.applicationName}` : ''}`">
+        <img
+          v-if="node.iconDataUrl"
+          class="h-6 w-6 shrink-0 rounded-md object-contain"
+          :src="node.iconDataUrl"
+          :alt="node.applicationName || node.name"
+        />
+        <div
+          v-else
+          class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-slate-700 text-[11px] font-bold text-slate-300"
+        >
+          {{ fallbackInitial() }}
+        </div>
+        <div class="min-w-0">
+          <div class="truncate text-sm font-semibold text-slate-100">{{ node.name }}</div>
+          <div class="truncate text-[10px] uppercase tracking-wide text-slate-500">{{ subtitle() }}</div>
+        </div>
       </div>
       <button
         v-if="node.audio.muteWritable"

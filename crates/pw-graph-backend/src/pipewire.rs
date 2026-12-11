@@ -71,6 +71,7 @@ const APPLICATION_ID: &str = "application.id";
 const APPLICATION_NAME: &str = "application.name";
 const APPLICATION_ICON_NAME: &str = "application.icon-name";
 const APPLICATION_PROCESS_BINARY: &str = "application.process.binary";
+const APPLICATION_PROCESS_ID: &str = "application.process.id";
 const DEVICE_ID: &str = "device.id";
 const DEVICE_ICON_NAME: &str = "device.icon-name";
 const MEDIA_ICON_NAME: &str = "media.icon-name";
@@ -775,6 +776,9 @@ impl PipewireDriver {
                     .clone()
                     .or_else(|| client.and_then(|client| client.client_api.clone())),
                 client_id: record.client_id,
+                process_id: record
+                    .process_id
+                    .or_else(|| client.and_then(|client| client.process_id)),
                 object_path: record.object_path.clone(),
                 object_serial: record.serial,
                 effect_instance_id: effect_instance_id.cloned(),

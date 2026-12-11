@@ -41,6 +41,19 @@ pub struct UiNode {
     pub x: f32,
     pub y: f32,
     pub icon_name: Option<String>,
+    /// Ready-to-render image data resolved by the local service. This is
+    /// presentation-only cache data; `iconName` remains the durable backend
+    /// reference.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_data_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_binary: Option<String>,
+    /// Runtime-only operating-system process id used to resolve a parent
+    /// application's icon when a subprocess publishes no usable icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_id: Option<u32>,
     pub audio: UiAudioState,
     pub ports: Vec<UiPort>,
 }
