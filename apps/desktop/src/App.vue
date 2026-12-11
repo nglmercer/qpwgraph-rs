@@ -16,6 +16,7 @@ import StatusBar from "@/components/shell/StatusBar.vue"
 import AppToast from "@/components/shell/AppToast.vue"
 import { useAppStore } from "@/stores/app"
 import { useGraphStore } from "@/stores/graph"
+import { resolveShortcut } from "@/shortcuts"
 
 const app = useAppStore()
 const graph = useGraphStore()
@@ -35,59 +36,24 @@ function editingText(target: EventTarget | null) {
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if (editingText(event.target)) return
-  const key = event.key
-  if (key === "F1") {
-    event.preventDefault()
-    app.action("shortcuts")
-    return
+  const result = resolveShortcut(event, {
+    editingText: editingText(event.target),
+    modalOpen: app.modalOpen,
+    shortcutsOpen: app.openDialog === "shortcuts",
+    macOS: navigator.platform.toLowerCase().includes("mac"),
+  })
+  if (!result) return
+  event.preventDefault()
+  if (result.kind === "action") {
+    app.action(result.action)
+  } else if (result.kind === "pan") {
+    graph.panX += result.dx
+    graph.panY += result.dy
+  } else {
+    (document.querySelector(".shortcut-search-input") as { focus?: () => void } | null)?.focus?.()
   }
-  if (key === "Escape") {
-    event.preventDefault()
-    if (app.openDialog) app.closeDialog()
-    else graph.clearSelection()
-    return
-  }
-  if (app.modalOpen) return
-
-  const ctrl = event.ctrlKey || event.metaKey
-  const shift = event.shiftKey
-  if (ctrl && key.toLowerCase() === "z" && shift) {
-    event.preventDefault(); app.action("redo"); return
-  }
-  if (ctrl && key.toLowerCase() === "y") {
-    event.preventDefault(); app.action("redo"); return
-  }
-  if (ctrl && key.toLowerCase() === "z") {
-    event.preventDefault(); app.action("undo"); return
-  }
-  if (ctrl && key.toLowerCase() === "s" && shift) {
-    event.preventDefault(); app.action("save-patchbay"); return
-  }
-  if (ctrl && key.toLowerCase() === "s") {
-    event.preventDefault(); app.action("save-config"); return
-  }
-  if (ctrl && key.toLowerCase() === "o") {
-    event.preventDefault(); app.action("load-patchbay"); return
-  }
-  const step = ctrl ? 192 : shift ? 96 : 48
-  if (key === "ArrowLeft") { event.preventDefault(); graph.panX += step; return }
-  if (key === "ArrowRight") { event.preventDefault(); graph.panX -= step; return }
-  if (key === "ArrowUp") { event.preventDefault(); graph.panY += step; return }
-  if (key === "ArrowDown") { event.preventDefault(); graph.panY -= step; return }
-  if (ctrl) return
-
-  if (key === "Delete" || key === "Backspace") { event.preventDefault(); app.action("delete-selection"); return }
-  if (key.toLowerCase() === "r") { event.preventDefault(); app.action("refresh"); return }
-  if (key.toLowerCase() === "a") { event.preventDefault(); app.action("arrange"); return }
-  if (key.toLowerCase() === "t") { event.preventDefault(); app.action("toggle-thumbnail"); return }
-  if (key === "0") { event.preventDefault(); app.action("filter-all"); return }
-  if (key === "1") { event.preventDefault(); app.action("filter-audio"); return }
-  if (key === "2") { event.preventDefault(); app.action("filter-video"); return }
-  if (key === "3") { event.preventDefault(); app.action("filter-midi"); return }
-  if (key === "+" || key === "=") { event.preventDefault(); app.action("zoom-in"); return }
-  if (key === "-") { event.preventDefault(); app.action("zoom-out"); return }
 }
+
 
 watch(() => graph.snapshot.settings, (settings) => {
   if (settings && graph.connected) app.hydrateSettings(settings)
@@ -102,11 +68,20 @@ watch(() => graph.snapshot.recoveredRecordings?.length ?? 0, (count) => {
   }
 })
 
+function onNativeMenuAction(event: Event) {
+  const action = (event as CustomEvent<string>).detail
+  if (typeof action === "string" && action) app.action(action)
+}
+
 onMounted(() => {
   void graph.connectService()
   window.addEventListener("keydown", onKeydown)
+  window.addEventListener("qpwgraph:menu-action", onNativeMenuAction)
 })
-onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown))
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKeydown)
+  window.removeEventListener("qpwgraph:menu-action", onNativeMenuAction)
+})
 </script>
 
 <template>

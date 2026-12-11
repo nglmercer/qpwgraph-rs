@@ -49,7 +49,8 @@ Restos conocidos antes de borrar Slint:
 2. Recovery de recordings, recent files y file pickers de patchbay/recording ya
    están expuestos; patchbay diagnostics incluye contadores/warnings/detalle de
    reconcile, pero diagnósticos nativos completos e i18n/tray/empaquetado
-   siguen incompletos.
+   siguen incompletos. Atajos ya están en `shortcuts.ts` testeable y el menú
+   nativo inicial existe, aunque el menú Linux depende de gpuijs #54.
 3. gpuijs/npm Linux y Windows siguen siendo bloqueos de plataforma.
 
 Desarrollo local:
@@ -89,8 +90,9 @@ startup/grid/eventos fueron corregidos en gpuijs; siguen abiertos
 [#44](https://github.com/nglmercer/gpuijs/issues/44),
 [#45](https://github.com/nglmercer/gpuijs/issues/45),
 [#47](https://github.com/nglmercer/gpuijs/issues/47),
-[#52](https://github.com/nglmercer/gpuijs/issues/52) y
-[#53](https://github.com/nglmercer/gpuijs/issues/53).
+[#52](https://github.com/nglmercer/gpuijs/issues/52),
+[#53](https://github.com/nglmercer/gpuijs/issues/53) y
+[#54](https://github.com/nglmercer/gpuijs/issues/54).
 
 ## Objetivo
 

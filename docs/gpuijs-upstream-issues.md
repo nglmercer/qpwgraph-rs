@@ -216,3 +216,11 @@ qpwgraph-rs has Windows audio backend requirements, but gpuijs main has no
 merged Windows host/runtime path or Windows npm platform package. The
 `devin/1768656000-windows-support` branch exists but is not in main. This is a
 platform migration blocker outside the qpwgraph-rs Vue layer.
+
+## 11. [#54](https://github.com/nglmercer/gpuijs/issues/54): Linux application menus are not visible and accelerators do not fire
+
+The Vue app can install an Electron-like application menu without crashing,
+but no Linux menu is visible and `CmdOrCtrl+Q` does not activate Quit. qpwgraph
+uses sublabels for most shortcuts because text editing must win; the remaining
+minimal Quit accelerator still does not fire. Menu migration therefore remains
+blocked by gpuijs Linux menu support, not by the Vue wiring.
