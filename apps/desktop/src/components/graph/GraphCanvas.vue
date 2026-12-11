@@ -107,17 +107,16 @@ function startPan(event: PointerEvent) {
   }
   store.clearSelection()
   drag.current = { kind: "pan", startX: event.clientX, startY: event.clientY, panX: store.pan.x, panY: store.pan.y }
-  // nglmercer/gpuijs#35: delegated document listeners are reliable in native gpuijs.
-  document.addEventListener("pointermove", onPointerMove)
-  document.addEventListener("pointerup", endDrag, { once: true })
+  window.addEventListener("pointermove", onPointerMove)
+  window.addEventListener("pointerup", endDrag, { once: true })
 }
 
 function startNodeDrag(event: PointerEvent, node: UiNode) {
   if (event.button !== 0) return
   const point = screenToWorld(event.clientX, event.clientY)
   drag.current = { kind: "node", node: node.id, offsetX: point.x - node.x, offsetY: point.y - node.y, x: node.x, y: node.y }
-  document.addEventListener("pointermove", onPointerMove)
-  document.addEventListener("pointerup", endDrag, { once: true })
+  window.addEventListener("pointermove", onPointerMove)
+  window.addEventListener("pointerup", endDrag, { once: true })
 }
 
 function onPointerMove(event: PointerEvent) {
@@ -143,7 +142,7 @@ function endDrag() {
     void store.moveNode(drag.current.node, drag.current.x, drag.current.y)
   }
   drag.current = null
-  document.removeEventListener("pointermove", onPointerMove)
+  window.removeEventListener("pointermove", onPointerMove)
 }
 
 function zoomAt(event: WheelEvent) {
@@ -163,8 +162,8 @@ function selectNode(event: PointerEvent, node: UiNode) {
 function startConnection(event: PointerEvent, port: UiPort) {
   updatePointer(event)
   store.pendingPortId = port.id
-  document.addEventListener("pointermove", updatePointer)
-  document.addEventListener("pointerup", cancelConnection, { once: true })
+  window.addEventListener("pointermove", updatePointer)
+  window.addEventListener("pointerup", cancelConnection, { once: true })
 }
 
 function finishConnection(_event: PointerEvent, port: UiPort) {
@@ -175,17 +174,17 @@ function finishConnection(_event: PointerEvent, port: UiPort) {
   if (!output || !input || output.portType !== input.portType) return
   void store.connectPorts(output.id, input.id)
   store.pendingPortId = null
-  document.removeEventListener("pointermove", updatePointer)
+  window.removeEventListener("pointermove", updatePointer)
 }
 
 function cancelConnection() {
   store.pendingPortId = null
-  document.removeEventListener("pointermove", updatePointer)
+  window.removeEventListener("pointermove", updatePointer)
 }
 
 onBeforeUnmount(() => {
-  document.removeEventListener("pointermove", onPointerMove)
-  document.removeEventListener("pointermove", updatePointer)
+  window.removeEventListener("pointermove", onPointerMove)
+  window.removeEventListener("pointermove", updatePointer)
 })
 </script>
 

@@ -21,6 +21,10 @@ Publish Linux host packages and include them in `optionalDependencies`, or
 clearly document that Linux users must build the host from source and set
 `GPUIJS_HOST`.
 
+**2026-12-11 verification against gpuijs `4a8258e`:** still unresolved.
+`@gpuijs/linux-x64` remains unpublished and the package metadata remains
+Darwin-only; qpwgraph-rs still needs the source-built host plus `GPUIJS_HOST`.
+
 ## 2. [#33](https://github.com/nglmercer/gpuijs/issues/33): Vue adapter startup race opens a default window before `new Window`
 
 **Reproduction**
@@ -53,6 +57,11 @@ Either defer implicit window creation until render time, or let an explicit
 window constructor reconfigure/claim the auto-created default window instead of
 throwing.
 
+**2026-12-11 verification against gpuijs `4a8258e`:** still unresolved. Using
+`new Window({ width, height, title })` in the qpwgraph-rs Vue entry still exits
+before rendering with `gpuijs: create the Window before rendering or touching
+the document`; the no-options constructor workaround remains necessary.
+
 ## 3. [#34](https://github.com/nglmercer/gpuijs/issues/34): CSS background tiling support is limited
 
 **Evidence**
@@ -70,6 +79,12 @@ unsupported css: background patterns of more than 4096 tiles (not drawn)
 Support explicit `background-size` values and larger virtual canvases, or expose
 documented limits so graph applications can choose a supported grid rendering
 strategy.
+
+**2026-12-11 verification against gpuijs `4a8258e`:** partially fixed. The
+css-lab `pattern (bg-size)` reproduction now paints repeated dots without the
+old `background-size` warning, but a `1000x1000` area with `12px` tiles still
+logs `background patterns of more than 4096 tiles (not drawn)` and does not
+paint the pattern.
 
 ## 4. [#35](https://github.com/nglmercer/gpuijs/issues/35): `window` pointermove/pointerup listeners are not equivalent to browser listeners
 
@@ -93,3 +108,10 @@ dragging and connection work.
 Match browser event propagation for `window` pointer listeners, or document
 that gpuijs applications must listen for delegated pointer events on
 `document` instead.
+
+**2026-12-11 verification against gpuijs `4a8258e`:** fixed for the qpwgraph-rs
+reproduction. Native port dragging now completes with browser-style
+`window.addEventListener("pointermove"/"pointerup")`; releasing on the target
+port creates the link, releasing on empty canvas cancels the pending line, and
+click+Delete still removes the link. The document-listener workaround has been
+removed from qpwgraph-rs.
