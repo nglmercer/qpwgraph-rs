@@ -224,6 +224,14 @@ pub struct PipewireDriver {
     relay_send_source: RelaySendSource,
     #[cfg(all(target_os = "linux", feature = "relay"))]
     relay_receive_sink: RelayReceiveSink,
+    /// Playback preferences are likewise durable driver state because the
+    /// runtime and its shared atomics only exist after the first relay use.
+    #[cfg(all(target_os = "linux", feature = "relay"))]
+    relay_playback_enabled: bool,
+    #[cfg(all(target_os = "linux", feature = "relay"))]
+    relay_playback_gain: f32,
+    #[cfg(all(target_os = "linux", feature = "relay"))]
+    relay_playback_muted: bool,
 }
 
 impl PipewireDriver {
@@ -291,6 +299,12 @@ impl PipewireDriver {
             relay_send_source: RelaySendSource::DefaultInput,
             #[cfg(all(target_os = "linux", feature = "relay"))]
             relay_receive_sink: RelayReceiveSink::DefaultOutput,
+            #[cfg(all(target_os = "linux", feature = "relay"))]
+            relay_playback_enabled: true,
+            #[cfg(all(target_os = "linux", feature = "relay"))]
+            relay_playback_gain: 1.0,
+            #[cfg(all(target_os = "linux", feature = "relay"))]
+            relay_playback_muted: false,
         };
 
         let loop_for_initial_sync = driver.thread_loop.clone();

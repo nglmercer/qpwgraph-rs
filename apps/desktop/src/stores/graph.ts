@@ -279,9 +279,9 @@ export const useGraphStore = defineStore("graph", {
       if (!this.connected) return
       await client.request("stopRelayHost", {})
     },
-    async connectRelay(target: string, pin: string) {
+    async connectRelay(target: string, pin: string, mode?: string) {
       if (!this.connected) throw new Error("service is not connected")
-      await client.request("connectRelay", { target, pin })
+      await client.request("connectRelay", { target, pin, mode })
     },
     async disconnectRelay(session: string) {
       if (!this.connected) return
@@ -306,6 +306,26 @@ export const useGraphStore = defineStore("graph", {
     async removeRelayTrustedPeer(peerId: string) {
       if (!this.connected) return
       await client.request("removeRelayTrustedPeer", { peerId })
+    },
+    async setRelaySendSource(source: string) {
+      if (!this.connected) return
+      await client.request("setRelaySendSource", { source })
+    },
+    async setRelayReceiveSink(sink: string) {
+      if (!this.connected) return
+      await client.request("setRelayReceiveSink", { sink })
+    },
+    async setRelayPlaybackEnabled(enabled: boolean) {
+      if (!this.connected) return
+      await client.request("setRelayPlaybackEnabled", { enabled })
+    },
+    async setRelayPlaybackGain(gain: number) {
+      if (!this.connected) return
+      await client.request("setRelayPlaybackGain", { gain })
+    },
+    async setRelayPlaybackMuted(muted: boolean) {
+      if (!this.connected) return
+      await client.request("setRelayPlaybackMuted", { muted })
     },
     async setMuted(node: string, muted: boolean) {
       const target = this.nodeById(node)

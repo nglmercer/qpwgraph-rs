@@ -19,11 +19,37 @@ function emptyRelayStatus(): UiRelayStatus {
     peers: [],
     sessions: [],
     trustedPeers: [],
+    sendSource: "default-input",
+    receiveSink: "default-output",
+    sendSources: [],
+    receiveSinks: [],
+    playback: {
+      state: "disabled",
+      gain: 1,
+      muted: false,
+      enabled: false,
+      inputRms: 0,
+      inputPeak: 0,
+      outputRms: 0,
+      outputPeak: 0,
+      inputDbfs: -90,
+      outputDbfs: -90,
+      peakDbfs: -90,
+    },
   }
 }
 
 function normalizeSnapshot(snapshot: UiSnapshot): UiSnapshot {
-  if (!snapshot.relay) snapshot.relay = emptyRelayStatus()
+  if (!snapshot.relay) {
+    snapshot.relay = emptyRelayStatus()
+  } else {
+    const fallback = emptyRelayStatus()
+    snapshot.relay.sendSource ??= fallback.sendSource
+    snapshot.relay.receiveSink ??= fallback.receiveSink
+    snapshot.relay.sendSources ??= fallback.sendSources
+    snapshot.relay.receiveSinks ??= fallback.receiveSinks
+    snapshot.relay.playback ??= fallback.playback
+  }
   return snapshot
 }
 

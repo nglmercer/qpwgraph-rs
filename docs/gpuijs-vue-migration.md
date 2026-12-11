@@ -17,7 +17,8 @@ Ya existe una implementación funcional en esta rama:
   o vivo. Expone grafo, volumen/mute, efectos, grabadores, patchbay con
   reconciliación persistente, vídeo/captura/preview, apariencia de nodos,
   posiciones, preferencias de configuración y relay host/cliente con PIN/QR,
-  discovery, sesiones, enrollment y trusted peers.
+  discovery, sesiones, enrollment, trusted peers, endpoints de envío/recepción
+  y playback local con gain/mute/meters.
 - `apps/desktop`: app Vue 3 + Pinia + Tailwind con iteración Vite en navegador
   y entrada nativa gpuijs.
 - Canvas con pan, zoom, selección múltiple/box-select, arrastre de nodos,
@@ -39,10 +40,11 @@ Persistencia implementada en el servicio:
 
 Restos conocidos antes de borrar Slint:
 
-1. Relay ya tiene el slice principal real, pero falta validarlo contra
-   PipeWire/Windows vivo y migrar la negociación avanzada de modo/dirección,
-   selección de endpoints, playback gain/mute/sink y reconexión automática
-   completa de Slint. Demo no emula pairing de red.
+1. Relay ya tiene endpoints/playback expuestos y la UI avanzada por tabs, pero
+   falta validarlo contra PipeWire/Windows vivo y migrar la negociación
+   avanzada de modo/dirección, cambio de endpoints en dos fases durante una
+   conexión activa, cancelación de intentos y reconexión automática completa
+   de Slint. Demo no emula pairing de red.
 2. Recovery de recordings ya está expuesto; el file picker completo para
    patchbay, diagnósticos nativos completos e i18n/tray/empaquetado siguen
    incompletos.

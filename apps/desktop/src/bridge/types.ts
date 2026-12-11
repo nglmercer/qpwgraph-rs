@@ -221,6 +221,27 @@ export interface UiRelayEnrollment {
   peerAddress: string
 }
 
+export interface UiRelayEndpoint {
+  id: string
+  name: string
+  description: string
+}
+
+export interface UiRelayPlaybackStatus {
+  state: string
+  sinkName?: string | null
+  gain: number
+  muted: boolean
+  enabled: boolean
+  inputRms: number
+  inputPeak: number
+  outputRms: number
+  outputPeak: number
+  inputDbfs: number
+  outputDbfs: number
+  peakDbfs: number
+}
+
 export interface UiRelayStatus {
   available: boolean
   devicesActive: boolean
@@ -243,6 +264,11 @@ export interface UiRelayStatus {
   sessions: UiRelaySession[]
   trustedPeers: UiRelayTrustedPeer[]
   pendingEnrollment?: UiRelayEnrollment | null
+  sendSource: string
+  receiveSink: string
+  sendSources: UiRelayEndpoint[]
+  receiveSinks: UiRelayEndpoint[]
+  playback: UiRelayPlaybackStatus
 }
 
 export interface UiSnapshot {

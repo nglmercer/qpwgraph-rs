@@ -96,6 +96,42 @@ pub struct UiRelayStatus {
     pub trusted_peers: Vec<UiRelayTrustedPeer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_enrollment: Option<UiRelayEnrollment>,
+    #[serde(default)]
+    pub send_source: String,
+    #[serde(default)]
+    pub receive_sink: String,
+    #[serde(default)]
+    pub send_sources: Vec<UiRelayEndpoint>,
+    #[serde(default)]
+    pub receive_sinks: Vec<UiRelayEndpoint>,
+    #[serde(default)]
+    pub playback: UiRelayPlaybackStatus,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiRelayEndpoint {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiRelayPlaybackStatus {
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sink_name: Option<String>,
+    pub gain: f32,
+    pub muted: bool,
+    pub enabled: bool,
+    pub input_rms: f32,
+    pub input_peak: f32,
+    pub output_rms: f32,
+    pub output_peak: f32,
+    pub input_dbfs: f32,
+    pub output_dbfs: f32,
+    pub peak_dbfs: f32,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -544,6 +580,8 @@ pub enum UiRequest {
         id: u64,
         target: String,
         pin: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<String>,
     },
     #[serde(rename = "disconnectRelay")]
     DisconnectRelay { id: u64, session: String },
@@ -569,6 +607,16 @@ pub enum UiRequest {
         #[serde(rename = "peerId")]
         peer_id: String,
     },
+    #[serde(rename = "setRelaySendSource")]
+    SetRelaySendSource { id: u64, source: String },
+    #[serde(rename = "setRelayReceiveSink")]
+    SetRelayReceiveSink { id: u64, sink: String },
+    #[serde(rename = "setRelayPlaybackEnabled")]
+    SetRelayPlaybackEnabled { id: u64, enabled: bool },
+    #[serde(rename = "setRelayPlaybackGain")]
+    SetRelayPlaybackGain { id: u64, gain: f32 },
+    #[serde(rename = "setRelayPlaybackMuted")]
+    SetRelayPlaybackMuted { id: u64, muted: bool },
     #[serde(rename = "getVideoPreview")]
     GetVideoPreview { id: u64, target: String },
 }
@@ -620,6 +668,11 @@ impl UiRequest {
             | Self::AcceptRelayEnrollment { id, .. }
             | Self::RejectRelayEnrollment { id, .. }
             | Self::RemoveRelayTrustedPeer { id, .. }
+            | Self::SetRelaySendSource { id, .. }
+            | Self::SetRelayReceiveSink { id, .. }
+            | Self::SetRelayPlaybackEnabled { id, .. }
+            | Self::SetRelayPlaybackGain { id, .. }
+            | Self::SetRelayPlaybackMuted { id, .. }
             | Self::GetVideoPreview { id, .. } => *id,
         }
     }

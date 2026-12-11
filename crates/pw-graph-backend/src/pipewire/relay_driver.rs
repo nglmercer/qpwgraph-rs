@@ -400,11 +400,17 @@ impl RelayDriver for PipewireDriver {
                 },
             }
         } else {
-            crate::RelayPlaybackStatus::default()
+            crate::RelayPlaybackStatus {
+                gain: self.relay_playback_gain,
+                muted: self.relay_playback_muted,
+                enabled: self.relay_playback_enabled,
+                ..Default::default()
+            }
         }
     }
 
     fn relay_set_playback_enabled(&mut self, enabled: bool) -> BackendResult<()> {
+        self.relay_playback_enabled = enabled;
         if let Some(set) = self.relay.as_mut() {
             set.playback_shared.set_enabled(enabled);
             set.router.set_enabled(enabled);
@@ -430,14 +436,15 @@ impl RelayDriver for PipewireDriver {
     }
 
     fn relay_set_playback_gain(&mut self, gain: f32) -> BackendResult<()> {
+        let gain = gain.clamp(0.0, 2.0);
+        self.relay_playback_gain = gain;
         if let Some(set) = self.relay.as_mut() {
-            let g = gain.clamp(0.0, 2.0);
-            set.playback_shared.set_gain(g);
+            set.playback_shared.set_gain(gain);
             eprintln!(
                 "Relay playback gain: {}% ({:.1} dB)",
-                (g * 100.0) as u32,
-                if g > 0.0 {
-                    20.0 * g.log10()
+                (gain * 100.0) as u32,
+                if gain > 0.0 {
+                    20.0 * gain.log10()
                 } else {
                     f32::NEG_INFINITY
                 }
@@ -447,6 +454,7 @@ impl RelayDriver for PipewireDriver {
     }
 
     fn relay_set_playback_mute(&mut self, muted: bool) -> BackendResult<()> {
+        self.relay_playback_muted = muted;
         if let Some(set) = self.relay.as_mut() {
             set.playback_shared.set_muted(muted);
             eprintln!("Relay playback mute: {}", muted);
@@ -666,6 +674,11 @@ impl PipewireDriver {
                 .set_send_source(self.relay_send_source.clone());
             set.local_router
                 .set_receive_sink(self.relay_receive_sink.clone());
+            set.playback_shared.set_enabled(self.relay_playback_enabled);
+            set.playback_shared.set_gain(self.relay_playback_gain);
+            set.playback_shared.set_muted(self.relay_playback_muted);
+            set.router.set_enabled(self.relay_playback_enabled);
+            set.local_router.enabled = self.relay_playback_enabled;
             self.relay = Some(set);
             // `pw_filter_new_simple` owns a small client connection of its
             // own, so the new virtual devices are published across clients.

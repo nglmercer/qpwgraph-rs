@@ -8,7 +8,8 @@ use pw_graph_backend::{
         VirtualDisplayRequest,
     },
     DemoDriver, EffectDriver, EffectNodeRequest, GraphDriver, RecorderCreateRequest,
-    RecorderDriver, RecorderId, RelayDriver, RelayHostRequest, RelaySessionId,
+    RecorderDriver, RecorderId, RelayDriver, RelayHostRequest, RelayReceiveSink, RelaySendSource,
+    RelaySessionId,
 };
 use pw_graph_config::{config_path, node_layout_key, AppConfig};
 use pw_graph_core::{Graph, LinkId, NodeAppearance, NodeId, PortId};
@@ -16,10 +17,10 @@ use pw_graph_effects::ChannelPolicy;
 use pw_graph_patchbay::{Patchbay, PatchbayReconciler};
 use pw_graph_ui_protocol::{
     UiAudioState, UiCapabilities, UiEffectDescriptor, UiEffectInstance, UiEffectParameter, UiLink,
-    UiNode, UiPatchbayRule, UiPort, UiRecorder, UiRecoveredRecording, UiRelayEnrollment,
-    UiRelayLocalLink, UiRelayPeer, UiRelaySession, UiRelayStatus, UiRelayTrustedPeer, UiRequest,
-    UiScreenCastStatus, UiSettings, UiSnapshot, UiVideoFilter, UiVirtualDisplayStatus,
-    UI_PROTOCOL_VERSION,
+    UiNode, UiPatchbayRule, UiPort, UiRecorder, UiRecoveredRecording, UiRelayEndpoint,
+    UiRelayEnrollment, UiRelayLocalLink, UiRelayPeer, UiRelayPlaybackStatus, UiRelaySession,
+    UiRelayStatus, UiRelayTrustedPeer, UiRequest, UiScreenCastStatus, UiSettings, UiSnapshot,
+    UiVideoFilter, UiVirtualDisplayStatus, UI_PROTOCOL_VERSION,
 };
 use pw_graph_utils::hex::{hex_decode, hex_encode};
 use serde_json::json;
@@ -595,6 +596,68 @@ impl ServiceBackend {
         }
     }
 
+    fn relay_send_sources(&self) -> Vec<pw_graph_backend::RelayEndpointInfo> {
+        match self {
+            Self::Demo(driver) => driver.relay_send_sources(),
+            Self::Live(driver) => driver.relay_send_sources(),
+        }
+    }
+
+    fn relay_receive_sinks(&self) -> Vec<pw_graph_backend::RelayEndpointInfo> {
+        match self {
+            Self::Demo(driver) => driver.relay_receive_sinks(),
+            Self::Live(driver) => driver.relay_receive_sinks(),
+        }
+    }
+
+    fn relay_set_send_source(
+        &mut self,
+        source: RelaySendSource,
+    ) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.relay_set_send_source(source),
+            Self::Live(driver) => driver.relay_set_send_source(source),
+        }
+    }
+
+    fn relay_set_receive_sink(
+        &mut self,
+        sink: RelayReceiveSink,
+    ) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.relay_set_receive_sink(sink),
+            Self::Live(driver) => driver.relay_set_receive_sink(sink),
+        }
+    }
+
+    fn relay_playback_status(&self) -> pw_graph_backend::RelayPlaybackStatus {
+        match self {
+            Self::Demo(driver) => driver.relay_playback_status(),
+            Self::Live(driver) => driver.relay_playback_status(),
+        }
+    }
+
+    fn relay_set_playback_enabled(&mut self, enabled: bool) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.relay_set_playback_enabled(enabled),
+            Self::Live(driver) => driver.relay_set_playback_enabled(enabled),
+        }
+    }
+
+    fn relay_set_playback_gain(&mut self, gain: f32) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.relay_set_playback_gain(gain),
+            Self::Live(driver) => driver.relay_set_playback_gain(gain),
+        }
+    }
+
+    fn relay_set_playback_mute(&mut self, muted: bool) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.relay_set_playback_mute(muted),
+            Self::Live(driver) => driver.relay_set_playback_mute(muted),
+        }
+    }
+
     fn as_driver(&self) -> &dyn GraphDriver {
         match self {
             Self::Demo(driver) => driver.as_ref(),
@@ -653,28 +716,31 @@ impl ServiceState {
         let _ = backend.as_driver_mut().set_meter_policy(meter_policy);
         let mut reconciler = PatchbayReconciler::new();
         reconciler.schedule_now(Instant::now());
-        (
-            Self {
-                backend,
-                patchbay,
-                patchbay_path,
-                reconciler,
-                patchbay_activated: config.patchbay_activated,
-                graph_generation: 0,
-                last_snapshot_fingerprint: None,
-                recorder_nodes: BTreeMap::new(),
-                config,
-                config_path: config_file,
-                meter_cache: BTreeMap::new(),
-                last_meter_fingerprint: 0,
-                last_meter_broadcast: Instant::now(),
-                relay_discovery_active: false,
-                relay_pending_enrollment: None,
-                relay_levels: BTreeMap::new(),
-                last_relay_status_debug: String::new(),
-            },
-            backend_name,
-        )
+        let mut service = Self {
+            backend,
+            patchbay,
+            patchbay_path,
+            reconciler,
+            patchbay_activated: config.patchbay_activated,
+            graph_generation: 0,
+            last_snapshot_fingerprint: None,
+            recorder_nodes: BTreeMap::new(),
+            config,
+            config_path: config_file,
+            meter_cache: BTreeMap::new(),
+            last_meter_fingerprint: 0,
+            last_meter_broadcast: Instant::now(),
+            relay_discovery_active: false,
+            relay_pending_enrollment: None,
+            relay_levels: BTreeMap::new(),
+            last_relay_status_debug: String::new(),
+        };
+        if service.backend.relay_available() {
+            if let Err(error) = apply_relay_preferences(&mut service) {
+                eprintln!("could not apply relay route preferences: {error}");
+            }
+        }
+        (service, backend_name)
     }
 
     fn save_config(&self) -> Result<(), String> {
@@ -910,7 +976,20 @@ fn reconcile_loop(state: SharedState, peers: Peers) {
             }
 
             let relay_events_changed = relay_events_pending(&mut state);
-            let relay_status_debug = format!("{:?}", state.backend.relay_status());
+            let relay_playback = state.backend.relay_playback_status();
+            let relay_status_debug = format!(
+                "{:?}|{:?}|{}|{}|{}|{}|{:.2}|{:.2}|{:.2}|{:.2}",
+                state.backend.relay_status(),
+                relay_playback.state,
+                relay_playback.sink_name.as_deref().unwrap_or(""),
+                relay_playback.enabled,
+                relay_playback.muted,
+                relay_playback.gain,
+                relay_playback.meters.input_rms,
+                relay_playback.meters.input_peak,
+                relay_playback.meters.output_rms,
+                relay_playback.meters.output_peak,
+            );
             let relay_changed =
                 relay_events_changed || state.last_relay_status_debug != relay_status_debug;
             if relay_changed {
@@ -1691,6 +1770,12 @@ fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String
             state.config.relay_frame_ms = pw_graph_backend::relay_normalize_frame_ms(frame_ms);
             state.config.relay_transport = transport;
             state.config.relay_auto_connect_trusted = auto_connect_trusted;
+            if state.config.relay_mode != pw_graph_config::RelayMode::Receiver {
+                let generation = state.config.relay_mode_generation.saturating_add(1);
+                state
+                    .config
+                    .set_relay_mode(pw_graph_config::RelayMode::Receiver, generation);
+            }
             state.save_config()?;
             let device_id = ensure_relay_identity(&mut state)?;
             let request = RelayHostRequest {
@@ -1720,11 +1805,24 @@ fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String
             .backend
             .relay_stop_host()
             .map_err(|error| error.to_string()),
-        UiRequest::ConnectRelay { target, pin, .. } => {
+        UiRequest::ConnectRelay {
+            target,
+            pin,
+            mode: requested_mode,
+            ..
+        } => {
             let (target, target_text, qr_pin) = parse_relay_target(&target)?;
             let mut state = state.lock().unwrap();
             if !state.backend.relay_available() {
                 return Err("audio relay is not available for this backend".into());
+            }
+            if let Some(mode) = requested_mode.as_deref() {
+                let mode = pw_graph_config::RelayMode::parse(mode)
+                    .ok_or_else(|| format!("invalid relay mode '{mode}'"))?;
+                if mode != state.config.relay_mode {
+                    let generation = state.config.relay_mode_generation.saturating_add(1);
+                    state.config.set_relay_mode(mode, generation);
+                }
             }
             state.config.relay_client_target = target_text;
             if let Some(qr_pin) = qr_pin {
@@ -1822,6 +1920,72 @@ fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String
             }
             ensure_relay_identity(&mut state)?;
             Ok(())
+        }
+        UiRequest::SetRelaySendSource { source, .. } => {
+            let mut state = state.lock().unwrap();
+            if !state.backend.relay_available() {
+                return Err("audio relay is not available for this backend".into());
+            }
+            let source = source.trim().to_owned();
+            if source.is_empty() {
+                return Err("relay send source is required".into());
+            }
+            state.config.relay_send_source = source;
+            state.save_config()?;
+            apply_relay_preferences(&mut state)
+        }
+        UiRequest::SetRelayReceiveSink { sink, .. } => {
+            let mut state = state.lock().unwrap();
+            if !state.backend.relay_available() {
+                return Err("audio relay is not available for this backend".into());
+            }
+            let sink = sink.trim().to_owned();
+            if sink.is_empty() {
+                return Err("relay receive sink is required".into());
+            }
+            state.config.relay_receive_sink = sink;
+            state.save_config()?;
+            apply_relay_preferences(&mut state)
+        }
+        UiRequest::SetRelayPlaybackEnabled { enabled, .. } => {
+            let mut state = state.lock().unwrap();
+            if !state.backend.relay_available() {
+                return Err("audio relay is not available for this backend".into());
+            }
+            state.config.relay_playback_enabled = enabled;
+            state.save_config()?;
+            state
+                .backend
+                .relay_set_playback_enabled(enabled)
+                .map_err(|error| error.to_string())
+        }
+        UiRequest::SetRelayPlaybackGain { gain, .. } => {
+            if !gain.is_finite() {
+                return Err("relay playback gain must be finite".into());
+            }
+            let gain = gain.clamp(0.0, 2.0);
+            let mut state = state.lock().unwrap();
+            if !state.backend.relay_available() {
+                return Err("audio relay is not available for this backend".into());
+            }
+            state.config.relay_playback_gain = gain;
+            state.save_config()?;
+            state
+                .backend
+                .relay_set_playback_gain(gain)
+                .map_err(|error| error.to_string())
+        }
+        UiRequest::SetRelayPlaybackMuted { muted, .. } => {
+            let mut state = state.lock().unwrap();
+            if !state.backend.relay_available() {
+                return Err("audio relay is not available for this backend".into());
+            }
+            state.config.relay_playback_muted = muted;
+            state.save_config()?;
+            state
+                .backend
+                .relay_set_playback_mute(muted)
+                .map_err(|error| error.to_string())
         }
         UiRequest::GetVideoPreview { .. } => Ok(()),
     }
@@ -1953,6 +2117,69 @@ fn backend_relay_direction(
     }
 }
 
+fn relay_send_source(selector: &str) -> RelaySendSource {
+    match selector {
+        "default-input" | "" => RelaySendSource::DefaultInput,
+        "default-output-monitor" => RelaySendSource::DefaultOutputMonitor,
+        "manual" => RelaySendSource::ManualGraph,
+        selector => selector
+            .strip_prefix("input:")
+            .map(|id| RelaySendSource::InputDevice(id.to_owned()))
+            .or_else(|| {
+                selector
+                    .strip_prefix("monitor:")
+                    .map(|id| RelaySendSource::OutputMonitor(id.to_owned()))
+            })
+            .or_else(|| {
+                selector
+                    .strip_prefix("application:")
+                    .map(|id| RelaySendSource::Application(id.to_owned()))
+            })
+            .unwrap_or_else(|| RelaySendSource::InputDevice(selector.to_owned())),
+    }
+}
+
+fn relay_receive_sink(selector: &str) -> RelayReceiveSink {
+    match selector {
+        "default-output" | "" => RelayReceiveSink::DefaultOutput,
+        "virtual-microphone" => RelayReceiveSink::VirtualMicrophone,
+        "manual" => RelayReceiveSink::ManualGraph,
+        selector => RelayReceiveSink::OutputDevice(
+            selector
+                .strip_prefix("output:")
+                .unwrap_or(selector)
+                .to_owned(),
+        ),
+    }
+}
+
+fn apply_relay_preferences(state: &mut ServiceState) -> Result<(), String> {
+    if !state.backend.relay_available() {
+        return Err("audio relay is not available for this backend".into());
+    }
+    state
+        .backend
+        .relay_set_send_source(relay_send_source(&state.config.relay_send_source))
+        .map_err(|error| error.to_string())?;
+    state
+        .backend
+        .relay_set_receive_sink(relay_receive_sink(&state.config.relay_receive_sink))
+        .map_err(|error| error.to_string())?;
+    state
+        .backend
+        .relay_set_playback_enabled(state.config.relay_playback_enabled)
+        .map_err(|error| error.to_string())?;
+    state
+        .backend
+        .relay_set_playback_gain(state.config.relay_playback_gain)
+        .map_err(|error| error.to_string())?;
+    state
+        .backend
+        .relay_set_playback_mute(state.config.relay_playback_muted)
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 fn configured_trusted_peers(config: &AppConfig) -> Vec<pw_graph_backend::RelayTrustedPeer> {
     config
         .relay_trusted_peers
@@ -2070,6 +2297,61 @@ fn relay_qr_image_data_url(payload: &str) -> Option<String> {
     ))
 }
 
+fn ui_relay_endpoints(
+    endpoints: Vec<pw_graph_backend::RelayEndpointInfo>,
+    fallback_id: &str,
+    fallback_name: &str,
+    configured: &str,
+) -> Vec<UiRelayEndpoint> {
+    let mut options = endpoints
+        .into_iter()
+        .map(|endpoint| UiRelayEndpoint {
+            id: endpoint.id,
+            name: endpoint.name,
+            description: endpoint.description,
+        })
+        .collect::<Vec<_>>();
+    if options.is_empty() {
+        options.push(UiRelayEndpoint {
+            id: fallback_id.to_owned(),
+            name: fallback_name.to_owned(),
+            description: String::new(),
+        });
+    }
+    if !configured.is_empty() && !options.iter().any(|endpoint| endpoint.id == configured) {
+        options.push(UiRelayEndpoint {
+            id: configured.to_owned(),
+            name: format!("Unavailable: {configured}"),
+            description: "Previously configured endpoint is not currently available".into(),
+        });
+    }
+    options
+}
+
+fn ui_relay_playback_status(
+    status: pw_graph_backend::RelayPlaybackStatus,
+) -> UiRelayPlaybackStatus {
+    UiRelayPlaybackStatus {
+        state: match status.state {
+            pw_graph_backend::RelayPlaybackState::Disabled => "disabled".into(),
+            pw_graph_backend::RelayPlaybackState::WaitingForSink => "waitingForSink".into(),
+            pw_graph_backend::RelayPlaybackState::Connected => "connected".into(),
+            pw_graph_backend::RelayPlaybackState::Error(_) => "error".into(),
+        },
+        sink_name: status.sink_name,
+        gain: status.gain,
+        muted: status.muted,
+        enabled: status.enabled,
+        input_rms: status.meters.input_rms,
+        input_peak: status.meters.input_peak,
+        output_rms: status.meters.output_rms,
+        output_peak: status.meters.output_peak,
+        input_dbfs: status.meters.input_dbfs,
+        output_dbfs: status.meters.output_dbfs,
+        peak_dbfs: status.meters.peak_dbfs,
+    }
+}
+
 fn ui_relay_status(
     driver: &ServiceBackend,
     config: &AppConfig,
@@ -2080,6 +2362,24 @@ fn ui_relay_status(
     let status = driver.relay_status();
     let peers = driver.relay_peers();
     let links = driver.relay_local_links();
+    let mut playback = ui_relay_playback_status(driver.relay_playback_status());
+    if !driver.relay_available() {
+        playback.enabled = config.relay_playback_enabled;
+        playback.gain = config.relay_playback_gain;
+        playback.muted = config.relay_playback_muted;
+    }
+    let send_sources = ui_relay_endpoints(
+        driver.relay_send_sources(),
+        "default-input",
+        "Default input",
+        &config.relay_send_source,
+    );
+    let receive_sinks = ui_relay_endpoints(
+        driver.relay_receive_sinks(),
+        "default-output",
+        "Default output",
+        &config.relay_receive_sink,
+    );
     let transport_preference = relay_transport(&config.relay_transport);
     let qr_payload = status.host_port.and_then(|port| {
         relay_host_link_addr(&status, &links, transport_preference).map(|addr| {
@@ -2172,6 +2472,11 @@ fn ui_relay_status(
             })
             .collect(),
         pending_enrollment,
+        send_source: config.relay_send_source.clone(),
+        receive_sink: config.relay_receive_sink.clone(),
+        send_sources,
+        receive_sinks,
+        playback,
     }
 }
 
@@ -2258,8 +2563,46 @@ fn relay_events_pending(state: &mut ServiceState) -> bool {
                     }
                 }
             }
-            pw_graph_backend::RelayEvent::FlowResolved { .. }
-            | pw_graph_backend::RelayEvent::DirectionResolved { .. } => {}
+            pw_graph_backend::RelayEvent::FlowResolved {
+                generation, mode, ..
+            } => {
+                let mode = match mode {
+                    pw_graph_backend::RelayMode::Emitter => pw_graph_config::RelayMode::Emitter,
+                    pw_graph_backend::RelayMode::Receiver => pw_graph_config::RelayMode::Receiver,
+                };
+                if mode != state.config.relay_mode
+                    || generation > state.config.relay_mode_generation
+                {
+                    let generation = generation.max(state.config.relay_mode_generation);
+                    state.config.set_relay_mode(mode, generation);
+                    if let Err(error) = state.save_config() {
+                        eprintln!("{error}");
+                    }
+                }
+            }
+            pw_graph_backend::RelayEvent::DirectionResolved {
+                generation,
+                direction,
+                ..
+            } => {
+                let mode = match direction {
+                    pw_graph_backend::RelayDirection::MobileToDesktop => {
+                        pw_graph_config::RelayMode::Receiver
+                    }
+                    pw_graph_backend::RelayDirection::DesktopToMobile => {
+                        pw_graph_config::RelayMode::Emitter
+                    }
+                };
+                if mode != state.config.relay_mode
+                    || generation > state.config.relay_mode_generation
+                {
+                    let generation = generation.max(state.config.relay_mode_generation);
+                    state.config.set_relay_mode(mode, generation);
+                    if let Err(error) = state.save_config() {
+                        eprintln!("{error}");
+                    }
+                }
+            }
             pw_graph_backend::RelayEvent::SessionLost { id, .. } => {
                 state.relay_levels.remove(&id.0);
             }
@@ -3210,9 +3553,47 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.contains("not available"));
+        for request in [
+            UiRequest::SetRelaySendSource {
+                id: 2,
+                source: "default-input".into(),
+            },
+            UiRequest::SetRelayPlaybackEnabled {
+                id: 3,
+                enabled: true,
+            },
+        ] {
+            assert!(process_request(request, &state)
+                .unwrap_err()
+                .contains("not available"));
+        }
         let state = state.lock().unwrap();
         assert!(state.config.relay_host_pin.is_empty());
         assert!(!state.backend.relay_status().host_active);
+    }
+
+    #[test]
+    fn relay_endpoint_selectors_match_slint_selector_encoding() {
+        assert_eq!(
+            relay_send_source("default-input"),
+            RelaySendSource::DefaultInput
+        );
+        assert_eq!(
+            relay_send_source("monitor:alsa_output.pci"),
+            RelaySendSource::OutputMonitor("alsa_output.pci".into())
+        );
+        assert_eq!(
+            relay_send_source("application:stable-selector"),
+            RelaySendSource::Application("stable-selector".into())
+        );
+        assert_eq!(
+            relay_receive_sink("output:alsa_output.pci"),
+            RelayReceiveSink::OutputDevice("alsa_output.pci".into())
+        );
+        assert_eq!(
+            relay_receive_sink("virtual-microphone"),
+            RelayReceiveSink::VirtualMicrophone
+        );
     }
 
     #[test]
@@ -3234,6 +3615,11 @@ mod tests {
         let json = serde_json::to_value(&snapshot).unwrap();
         assert_eq!(json["relay"]["available"], false);
         assert_eq!(json["relay"]["mode"], "receiver");
+        assert_eq!(json["relay"]["sendSource"], "default-input");
+        assert_eq!(json["relay"]["receiveSink"], "default-output");
+        assert_eq!(json["relay"]["sendSources"][0]["id"], "default-input");
+        assert_eq!(json["relay"]["receiveSinks"][0]["id"], "default-output");
+        assert_eq!(json["relay"]["playback"]["state"], "disabled");
         assert!(json["relay"]["sessions"].is_array());
     }
 }
