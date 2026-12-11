@@ -28,7 +28,9 @@ const text = computed(() => {
       `profile: ${graph.snapshot.patchbayActiveProfile ?? "default"}`,
       `path: ${graph.snapshot.patchbayPath ?? "demo/in-memory"}`,
       `rules: ${graph.snapshot.patchbayRules.length}`,
-      ...graph.snapshot.patchbayRules.map((rule) => `#${rule.index} ${rule.outputNode}:${rule.outputPort} -> ${rule.inputNode}:${rule.inputPort} · ${rule.status} · ${rule.pinned ? "pinned" : "unpinned"}`),
+      `reconcile: connected=${graph.snapshot.patchbayReconcile?.connected ?? 0} already=${graph.snapshot.patchbayReconcile?.alreadyPresent ?? 0} disconnected=${graph.snapshot.patchbayReconcile?.disconnected ?? 0}`,
+      ...(graph.snapshot.patchbayReconcile?.warnings.length ? [`warnings: ${graph.snapshot.patchbayReconcile.warnings.join(" · ")}`] : []),
+      ...graph.snapshot.patchbayRules.map((rule) => `#${rule.index} ${rule.outputNode}:${rule.outputPort} -> ${rule.inputNode}:${rule.inputPort} · ${rule.status} · ${rule.pinned ? "pinned" : "unpinned"}${rule.detail ? ` · ${rule.detail}` : ""}`),
     )
   } else if (props.title === "Node diagnostics") {
     const node = [...graph.selectedNodeIds][0] ? graph.nodeById([...graph.selectedNodeIds][0]) : undefined

@@ -85,6 +85,17 @@ async function savePatchbayAs() {
     app.notify(error instanceof Error ? error.message : String(error), true)
   }
 }
+async function loadPatchbayPath(path: string) {
+  try {
+    await graph.patchbayAction("loadPatchbay", undefined, path)
+    app.notify("Patchbay loaded")
+  } catch (error) {
+    app.notify(error instanceof Error ? error.message : String(error), true)
+  }
+}
+function baseName(path: string) {
+  return path.split(/[\\/]/).pop() || path
+}
 async function loadPatchbayFrom() {
   const currentPath = graph.snapshot.patchbayPath || "default.qpwgraph"
   const path = await chooseOpenPath({
@@ -94,12 +105,7 @@ async function loadPatchbayFrom() {
     filters: [{ name: "QPWGraph patchbay", extensions: ["qpwgraph", "json", "xml"] }],
   }, "Load patchbay from", currentPath)
   if (!path) return
-  try {
-    await graph.patchbayAction("loadPatchbay", undefined, path)
-    app.notify("Patchbay loaded")
-  } catch (error) {
-    app.notify(error instanceof Error ? error.message : String(error), true)
-  }
+  await loadPatchbayPath(path)
 }
 
 function setPatchbayActivated(activated: boolean) {
@@ -193,6 +199,10 @@ function scaleInput(event: Event, key: "uiTextScale" | "panelTextScale" | "nodeT
               <AppButton compact :enabled="graph.connected" @click="choosePatchbayDirectory()">Choose directory</AppButton>
               <AppButton compact :enabled="graph.connected" @click="loadPatchbayFrom()">Load</AppButton>
               <AppButton compact :enabled="graph.connected" @click="savePatchbayAs()">Save</AppButton>
+            </div>
+            <div v-if="graph.snapshot.patchbayRecentPaths?.length" class="border-t border-[#3d4a58] px-2 py-2">
+              <div class="mb-1 text-[10px] text-[#8798a7]">Recent files</div>
+              <button v-for="path in graph.snapshot.patchbayRecentPaths" :key="path" class="mr-1 inline-flex h-7 max-w-[31%] items-center rounded border border-[#455464] bg-[#1b222a] px-2 text-[10px] text-[#c8d5de] hover:bg-[#29323c]" :title="path" :disabled="!graph.connected" @click="loadPatchbayPath(path)"><span class="truncate">{{ baseName(path) }}</span></button>
             </div>
           </section>
           <section class="rounded border border-[#42505e] bg-[#252e38] p-2">

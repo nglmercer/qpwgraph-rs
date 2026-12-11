@@ -45,6 +45,10 @@ pub struct UiSnapshot {
     #[serde(default)]
     pub patchbay_profiles: Vec<String>,
     #[serde(default)]
+    pub patchbay_recent_paths: Vec<String>,
+    #[serde(default)]
+    pub patchbay_reconcile: UiPatchbayReconcile,
+    #[serde(default)]
     pub patchbay_rules: Vec<UiPatchbayRule>,
     #[serde(default)]
     pub video_filters: Vec<UiVideoFilter>,
@@ -305,6 +309,18 @@ pub struct UiPatchbayRule {
     pub input_port: String,
     pub pinned: bool,
     pub status: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiPatchbayReconcile {
+    pub connected: usize,
+    pub already_present: usize,
+    pub disconnected: usize,
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

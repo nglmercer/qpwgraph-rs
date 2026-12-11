@@ -17,11 +17,11 @@ use pw_graph_effects::ChannelPolicy;
 use pw_graph_patchbay::{Patchbay, PatchbayReconciler};
 use pw_graph_ui_protocol::{
     UiAudioState, UiCapabilities, UiEffectDescriptor, UiEffectInstance, UiEffectParameter, UiLink,
-    UiNode, UiPatchbayRule, UiPort, UiRecorder, UiRecoveredRecording, UiRelayConnectionAttempt,
-    UiRelayDirectionSwitch, UiRelayEndpoint, UiRelayEnrollment, UiRelayLocalLink, UiRelayPeer,
-    UiRelayPlaybackStatus, UiRelayReconnectPending, UiRelaySession, UiRelayStatus,
-    UiRelayTrustedPeer, UiRequest, UiScreenCastStatus, UiSettings, UiSnapshot, UiVideoFilter,
-    UiVirtualDisplayStatus, UI_PROTOCOL_VERSION,
+    UiNode, UiPatchbayReconcile, UiPatchbayRule, UiPort, UiRecorder, UiRecoveredRecording,
+    UiRelayConnectionAttempt, UiRelayDirectionSwitch, UiRelayEndpoint, UiRelayEnrollment,
+    UiRelayLocalLink, UiRelayPeer, UiRelayPlaybackStatus, UiRelayReconnectPending, UiRelaySession,
+    UiRelayStatus, UiRelayTrustedPeer, UiRequest, UiScreenCastStatus, UiSettings, UiSnapshot,
+    UiVideoFilter, UiVirtualDisplayStatus, UI_PROTOCOL_VERSION,
 };
 use pw_graph_utils::hex::{hex_decode, hex_encode};
 use serde_json::json;
@@ -3837,12 +3837,16 @@ fn snapshot_with_relay_state(
         .iter()
         .enumerate()
         .map(|(index, rule)| {
-            let status = reconcile_report
+            let reconcile_rule = reconcile_report
                 .rules
                 .iter()
-                .find(|candidate| candidate.rule_index == index)
+                .find(|candidate| candidate.rule_index == index);
+            let status = reconcile_rule
                 .map(|candidate| candidate.status.label().to_owned())
                 .unwrap_or_else(|| "Saved".to_owned());
+            let detail = reconcile_rule
+                .map(|candidate| candidate.detail.clone())
+                .unwrap_or_default();
             UiPatchbayRule {
                 index,
                 output_node: rule.output_node.clone(),
@@ -3851,6 +3855,7 @@ fn snapshot_with_relay_state(
                 input_port: rule.input_name.clone(),
                 pinned: rule.pinned,
                 status,
+                detail,
             }
         })
         .collect();
@@ -4029,6 +4034,17 @@ fn snapshot_with_relay_state(
                 profiles.insert(0, config.active_patchbay_profile.clone());
             }
             profiles
+        },
+        patchbay_recent_paths: config
+            .recent_patchbay_paths
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect(),
+        patchbay_reconcile: UiPatchbayReconcile {
+            connected: reconcile_report.connected,
+            already_present: reconcile_report.already_present,
+            disconnected: reconcile_report.disconnected,
+            warnings: reconcile_report.warnings.clone(),
         },
         patchbay_rules,
         video_filters,

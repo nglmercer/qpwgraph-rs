@@ -120,6 +120,14 @@ export interface UiPatchbayRule {
   inputPort: string
   pinned: boolean
   status: string
+  detail?: string
+}
+
+export interface UiPatchbayReconcile {
+  connected: number
+  alreadyPresent: number
+  disconnected: number
+  warnings: string[]
 }
 
 export interface UiSettings {
@@ -309,6 +317,8 @@ export interface UiSnapshot {
   patchbayPath?: string | null
   patchbayActiveProfile?: string
   patchbayProfiles?: string[]
+  patchbayRecentPaths?: string[]
+  patchbayReconcile?: UiPatchbayReconcile
   patchbayRules: UiPatchbayRule[]
   videoFilters: UiVideoFilter[]
   screenCast: UiScreenCastStatus
