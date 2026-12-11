@@ -8,7 +8,7 @@ use pw_graph_backend::{
         VirtualDisplayRequest,
     },
     DemoDriver, EffectDriver, EffectNodeRequest, GraphDriver, RecorderCreateRequest,
-    RecorderDriver, RecorderId,
+    RecorderDriver, RecorderId, RelayDriver, RelayHostRequest, RelaySessionId,
 };
 use pw_graph_config::{config_path, node_layout_key, AppConfig};
 use pw_graph_core::{Graph, LinkId, NodeAppearance, NodeId, PortId};
@@ -16,14 +16,16 @@ use pw_graph_effects::ChannelPolicy;
 use pw_graph_patchbay::{Patchbay, PatchbayReconciler};
 use pw_graph_ui_protocol::{
     UiAudioState, UiCapabilities, UiEffectDescriptor, UiEffectInstance, UiEffectParameter, UiLink,
-    UiNode, UiPatchbayRule, UiPort, UiRecorder, UiRecoveredRecording, UiRequest,
+    UiNode, UiPatchbayRule, UiPort, UiRecorder, UiRecoveredRecording, UiRelayEnrollment,
+    UiRelayLocalLink, UiRelayPeer, UiRelaySession, UiRelayStatus, UiRelayTrustedPeer, UiRequest,
     UiScreenCastStatus, UiSettings, UiSnapshot, UiVideoFilter, UiVirtualDisplayStatus,
     UI_PROTOCOL_VERSION,
 };
+use pw_graph_utils::hex::{hex_decode, hex_encode};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -428,6 +430,171 @@ impl ServiceBackend {
         }
     }
 
+    fn relay_available(&self) -> bool {
+        match self {
+            Self::Demo(driver) => driver.relay_available(),
+            Self::Live(driver) => driver.relay_available(),
+        }
+    }
+
+    fn relay_status(&self) -> pw_graph_backend::RelayEngineStatus {
+        match self {
+            Self::Demo(driver) => driver.relay_status(),
+            Self::Live(driver) => driver.relay_status(),
+        }
+    }
+
+    fn relay_devices_active(&self) -> bool {
+        match self {
+            Self::Demo(driver) => driver.relay_devices_active(),
+            Self::Live(driver) => driver.relay_devices_active(),
+        }
+    }
+
+    fn relay_start_host(
+        &mut self,
+        request: RelayHostRequest,
+    ) -> pw_graph_backend::BackendResult<u16> {
+        match self {
+            Self::Demo(driver) => driver.relay_start_host(request),
+            Self::Live(driver) => driver.relay_start_host(request),
+        }
+    }
+
+    fn relay_stop_host(&mut self) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.relay_stop_host(),
+            Self::Live(driver) => driver.relay_stop_host(),
+        }
+    }
+
+    fn relay_connect_mode(
+        &mut self,
+        target: SocketAddr,
+        pin: &str,
+        mode: pw_graph_backend::RelayMode,
+        generation: u64,
+    ) -> pw_graph_backend::BackendResult<RelaySessionId> {
+        match self {
+            Self::Demo(driver) => driver.relay_connect_mode(target, pin, mode, generation),
+            Self::Live(driver) => driver.relay_connect_mode(target, pin, mode, generation),
+        }
+    }
+
+    fn relay_connect_trusted_mode(
+        &mut self,
+        target: SocketAddr,
+        peer_id: &str,
+        secret: [u8; 32],
+        mode: pw_graph_backend::RelayMode,
+        generation: u64,
+    ) -> pw_graph_backend::BackendResult<RelaySessionId> {
+        match self {
+            Self::Demo(driver) => {
+                driver.relay_connect_trusted_mode(target, peer_id, secret, mode, generation)
+            }
+            Self::Live(driver) => {
+                driver.relay_connect_trusted_mode(target, peer_id, secret, mode, generation)
+            }
+        }
+    }
+
+    fn relay_disconnect(&mut self, session: RelaySessionId) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.relay_disconnect(session),
+            Self::Live(driver) => driver.relay_disconnect(session),
+        }
+    }
+
+    fn relay_configure_identity(
+        &mut self,
+        device_id: String,
+        trusted_peers: Vec<pw_graph_backend::RelayTrustedPeer>,
+        transport: pw_graph_backend::RelayTransportPreference,
+    ) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => {
+                driver.relay_configure_identity(device_id, trusted_peers, transport)
+            }
+            Self::Live(driver) => {
+                driver.relay_configure_identity(device_id, trusted_peers, transport)
+            }
+        }
+    }
+
+    fn relay_trusted_enrollment_secret(
+        &self,
+        transaction_id: u64,
+    ) -> pw_graph_backend::BackendResult<Option<[u8; 32]>> {
+        match self {
+            Self::Demo(driver) => driver.relay_trusted_enrollment_secret(transaction_id),
+            Self::Live(driver) => driver.relay_trusted_enrollment_secret(transaction_id),
+        }
+    }
+
+    fn relay_accept_trusted_enrollment(
+        &mut self,
+        transaction_id: u64,
+    ) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.relay_accept_trusted_enrollment(transaction_id),
+            Self::Live(driver) => driver.relay_accept_trusted_enrollment(transaction_id),
+        }
+    }
+
+    fn relay_reject_trusted_enrollment(
+        &mut self,
+        transaction_id: u64,
+        reason: &str,
+    ) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.relay_reject_trusted_enrollment(transaction_id, reason),
+            Self::Live(driver) => driver.relay_reject_trusted_enrollment(transaction_id, reason),
+        }
+    }
+
+    fn relay_remove_trusted_peer(&mut self, peer_id: &str) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.relay_remove_trusted_peer(peer_id),
+            Self::Live(driver) => driver.relay_remove_trusted_peer(peer_id),
+        }
+    }
+
+    fn relay_events(&mut self) -> Vec<pw_graph_backend::RelayEvent> {
+        match self {
+            Self::Demo(driver) => driver.relay_events(),
+            Self::Live(driver) => driver.relay_events(),
+        }
+    }
+
+    fn relay_discovery_start(&mut self) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.relay_discovery_start(),
+            Self::Live(driver) => driver.relay_discovery_start(),
+        }
+    }
+
+    fn relay_discovery_stop(&mut self) {
+        match self {
+            Self::Demo(driver) => driver.relay_discovery_stop(),
+            Self::Live(driver) => driver.relay_discovery_stop(),
+        }
+    }
+
+    fn relay_peers(&self) -> Vec<pw_graph_backend::RelayPeerInfo> {
+        match self {
+            Self::Demo(driver) => driver.relay_peers(),
+            Self::Live(driver) => driver.relay_peers(),
+        }
+    }
+
+    fn relay_local_links(&self) -> Vec<pw_graph_backend::RelayLocalLink> {
+        match self {
+            Self::Demo(driver) => driver.relay_local_links(),
+            Self::Live(driver) => driver.relay_local_links(),
+        }
+    }
+
     fn as_driver(&self) -> &dyn GraphDriver {
         match self {
             Self::Demo(driver) => driver.as_ref(),
@@ -457,6 +624,10 @@ struct ServiceState {
     meter_cache: BTreeMap<NodeId, pw_graph_backend::AudioMeter>,
     last_meter_fingerprint: u64,
     last_meter_broadcast: Instant,
+    relay_discovery_active: bool,
+    relay_pending_enrollment: Option<UiRelayEnrollment>,
+    relay_levels: BTreeMap<u64, f32>,
+    last_relay_status_debug: String,
 }
 
 impl ServiceState {
@@ -497,18 +668,22 @@ impl ServiceState {
                 meter_cache: BTreeMap::new(),
                 last_meter_fingerprint: 0,
                 last_meter_broadcast: Instant::now(),
+                relay_discovery_active: false,
+                relay_pending_enrollment: None,
+                relay_levels: BTreeMap::new(),
+                last_relay_status_debug: String::new(),
             },
             backend_name,
         )
     }
 
-    fn save_config(&self) {
+    fn save_config(&self) -> Result<(), String> {
         let Some(path) = &self.config_path else {
-            return;
+            return Ok(());
         };
-        if let Err(error) = self.config.save_to(path) {
-            eprintln!("could not save config {}: {error}", path.display());
-        }
+        self.config
+            .save_to(path)
+            .map_err(|error| format!("could not save config {}: {error}", path.display()))
     }
 
     fn save_patchbay(&self) {
@@ -734,10 +909,19 @@ fn reconcile_loop(state: SharedState, peers: Peers) {
                 }
             }
 
+            let relay_events_changed = relay_events_pending(&mut state);
+            let relay_status_debug = format!("{:?}", state.backend.relay_status());
+            let relay_changed =
+                relay_events_changed || state.last_relay_status_debug != relay_status_debug;
+            if relay_changed {
+                state.last_relay_status_debug = relay_status_debug;
+            }
+
             let meter_fingerprint = meter_fingerprint(&state.meter_cache);
             let meter_changed = state.last_meter_fingerprint != meter_fingerprint;
             let fingerprint = snapshot_fingerprint(&state.backend);
             if state.last_snapshot_fingerprint != Some(fingerprint)
+                || relay_changed
                 || (meter_changed
                     && now.duration_since(state.last_meter_broadcast) >= Duration::from_millis(200))
             {
@@ -757,6 +941,9 @@ fn reconcile_loop(state: SharedState, peers: Peers) {
                         state.reconciler.last_report(),
                         &state.config,
                         &state.meter_cache,
+                        state.relay_discovery_active,
+                        state.relay_pending_enrollment.clone(),
+                        &state.relay_levels,
                     ),
                     })
                     .to_string(),
@@ -883,6 +1070,9 @@ fn handle_client(stream: TcpStream, state: SharedState, peers: Peers, backend_na
                         state.reconciler.last_report(),
                         &state.config,
                         &state.meter_cache,
+                        state.relay_discovery_active,
+                        state.relay_pending_enrollment.clone(),
+                        &state.relay_levels,
                     )
                 };
                 send(
@@ -1235,7 +1425,9 @@ fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String
                 .patchbay_profiles
                 .insert(trimmed.to_owned(), path.clone());
             state.config.active_patchbay_profile = trimmed.to_owned();
-            state.save_config();
+            if let Err(error) = state.save_config() {
+                eprintln!("{error}");
+            }
             Ok(())
         }
         UiRequest::LoadPatchbayProfile { name, .. } => {
@@ -1248,7 +1440,9 @@ fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String
             state.patchbay_path = Some(path);
             state.config.active_patchbay_profile = name.trim().to_owned();
             state.reconciler.schedule_now(Instant::now());
-            state.save_config();
+            if let Err(error) = state.save_config() {
+                eprintln!("{error}");
+            }
             Ok(())
         }
         UiRequest::SaveRecoveredRecording { index, path, .. } => {
@@ -1322,7 +1516,9 @@ fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String
                     (key_counts.get(&key) == Some(&1)).then_some((key, node.position))
                 })
                 .collect();
-            state.save_config();
+            if let Err(error) = state.save_config() {
+                eprintln!("{error}");
+            }
             Ok(())
         }
         UiRequest::SetNodeAppearance {
@@ -1368,7 +1564,9 @@ fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String
             } else {
                 state.config.node_view_by_name.insert(key, appearance);
             }
-            state.save_config();
+            if let Err(error) = state.save_config() {
+                eprintln!("{error}");
+            }
             Ok(())
         }
         UiRequest::CreateVideoFilter {
@@ -1468,6 +1666,163 @@ fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String
             .backend
             .stop_virtual_display()
             .map_err(|error| error.to_string()),
+        UiRequest::StartRelayHost {
+            device_name,
+            pin,
+            port,
+            codec,
+            frame_ms,
+            transport,
+            auto_connect_trusted,
+            ..
+        } => {
+            let mut state = state.lock().unwrap();
+            if !state.backend.relay_available() {
+                return Err("audio relay is not available for this backend".into());
+            }
+            state.config.relay_device_name = device_name.trim().to_owned();
+            state.config.relay_host_pin = if pin.trim().is_empty() {
+                pw_graph_backend::relay_generate_pin()
+            } else {
+                pin.trim().to_owned()
+            };
+            state.config.relay_host_port = port;
+            state.config.relay_codec = codec;
+            state.config.relay_frame_ms = pw_graph_backend::relay_normalize_frame_ms(frame_ms);
+            state.config.relay_transport = transport;
+            state.config.relay_auto_connect_trusted = auto_connect_trusted;
+            state.save_config()?;
+            let device_id = ensure_relay_identity(&mut state)?;
+            let request = RelayHostRequest {
+                device_id,
+                trusted_peers: configured_trusted_peers(&state.config),
+                trust_new_peers: true,
+                device_name: state.config.relay_device_name.clone(),
+                pin: state.config.relay_host_pin.clone(),
+                port: state.config.relay_host_port,
+                codec: relay_codec(&state.config.relay_codec),
+                frame_ms: state.config.relay_frame_ms,
+                transport: relay_transport(&state.config.relay_transport),
+                direction: backend_relay_direction(state.config.relay_mode.audio_direction()),
+                direction_generation: state.config.relay_mode_generation,
+                mode: backend_relay_mode(state.config.relay_mode),
+                mode_generation: state.config.relay_mode_generation,
+            };
+            state
+                .backend
+                .relay_start_host(request)
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        }
+        UiRequest::StopRelayHost { .. } => state
+            .lock()
+            .unwrap()
+            .backend
+            .relay_stop_host()
+            .map_err(|error| error.to_string()),
+        UiRequest::ConnectRelay { target, pin, .. } => {
+            let (target, target_text, qr_pin) = parse_relay_target(&target)?;
+            let mut state = state.lock().unwrap();
+            if !state.backend.relay_available() {
+                return Err("audio relay is not available for this backend".into());
+            }
+            state.config.relay_client_target = target_text;
+            if let Some(qr_pin) = qr_pin {
+                state.config.relay_client_pin = qr_pin;
+            } else if !pin.trim().is_empty() {
+                state.config.relay_client_pin = pin.trim().to_owned();
+            }
+            state.save_config()?;
+            ensure_relay_identity(&mut state)?;
+            let mode = backend_relay_mode(state.config.relay_mode);
+            let generation = state.config.relay_mode_generation;
+            let trusted = state
+                .backend
+                .relay_peers()
+                .into_iter()
+                .find(|peer| peer.addr == target)
+                .and_then(|peer| {
+                    trusted_secret_for(&state.config, &peer.id).map(|secret| (peer.id, secret))
+                });
+            let result = if let Some((peer_id, secret)) = trusted {
+                state
+                    .backend
+                    .relay_connect_trusted_mode(target, &peer_id, secret, mode, generation)
+            } else {
+                let pin = state.config.relay_client_pin.trim().to_owned();
+                if pin.is_empty() {
+                    return Err("relay PIN is required".into());
+                }
+                state
+                    .backend
+                    .relay_connect_mode(target, &pin, mode, generation)
+            };
+            result.map(|_| ()).map_err(|error| error.to_string())
+        }
+        UiRequest::DisconnectRelay { session, .. } => {
+            let session = session
+                .parse::<u64>()
+                .map(RelaySessionId)
+                .map_err(|_| format!("invalid relay session id: {session}"))?;
+            state
+                .lock()
+                .unwrap()
+                .backend
+                .relay_disconnect(session)
+                .map_err(|error| error.to_string())
+        }
+        UiRequest::StartRelayDiscovery { .. } => {
+            let mut state = state.lock().unwrap();
+            state
+                .backend
+                .relay_discovery_start()
+                .map_err(|error| error.to_string())?;
+            state.relay_discovery_active = true;
+            Ok(())
+        }
+        UiRequest::StopRelayDiscovery { .. } => {
+            let mut state = state.lock().unwrap();
+            state.backend.relay_discovery_stop();
+            state.relay_discovery_active = false;
+            Ok(())
+        }
+        UiRequest::AcceptRelayEnrollment { transaction_id, .. } => {
+            let transaction_id = transaction_id
+                .parse::<u64>()
+                .map_err(|_| format!("invalid relay enrollment transaction: {transaction_id}"))?;
+            let mut state = state.lock().unwrap();
+            accept_relay_enrollment_transaction(&mut state, transaction_id)
+        }
+        UiRequest::RejectRelayEnrollment { transaction_id, .. } => {
+            let transaction_id = transaction_id
+                .parse::<u64>()
+                .map_err(|_| format!("invalid relay enrollment transaction: {transaction_id}"))?;
+            let mut state = state.lock().unwrap();
+            state
+                .backend
+                .relay_reject_trusted_enrollment(transaction_id, "rejected by the local user")
+                .map_err(|error| error.to_string())?;
+            state.relay_pending_enrollment = None;
+            Ok(())
+        }
+        UiRequest::RemoveRelayTrustedPeer { peer_id, .. } => {
+            let mut state = state.lock().unwrap();
+            state
+                .backend
+                .relay_remove_trusted_peer(&peer_id)
+                .map_err(|error| error.to_string())?;
+            let before = state.config.clone();
+            state
+                .config
+                .relay_trusted_peers
+                .retain(|peer| peer.peer_id != peer_id);
+            if let Err(error) = state.save_config() {
+                state.config = before;
+                return Err(error);
+            }
+            ensure_relay_identity(&mut state)?;
+            Ok(())
+        }
         UiRequest::GetVideoPreview { .. } => Ok(()),
     }
 }
@@ -1535,6 +1890,9 @@ fn broadcast_snapshot(state: &SharedState, peers: &Peers) {
             state.reconciler.last_report(),
             &state.config,
             &state.meter_cache,
+            state.relay_discovery_active,
+            state.relay_pending_enrollment.clone(),
+            &state.relay_levels,
         );
         state.last_snapshot_fingerprint = Some(snapshot_fingerprint(&state.backend));
         json!({
@@ -1562,6 +1920,421 @@ fn broadcast_text(text: String, peers: &Peers) {
     }
 }
 
+fn relay_codec(value: &str) -> pw_graph_backend::RelayCodecKind {
+    if value.eq_ignore_ascii_case("pcm") {
+        pw_graph_backend::RelayCodecKind::Pcm
+    } else {
+        pw_graph_backend::RelayCodecKind::Opus
+    }
+}
+
+fn relay_transport(value: &str) -> pw_graph_backend::RelayTransportPreference {
+    use std::str::FromStr;
+    pw_graph_backend::RelayTransportPreference::from_str(value).unwrap_or_default()
+}
+
+fn backend_relay_mode(mode: pw_graph_config::RelayMode) -> pw_graph_backend::RelayMode {
+    match mode {
+        pw_graph_config::RelayMode::Emitter => pw_graph_backend::RelayMode::Emitter,
+        pw_graph_config::RelayMode::Receiver => pw_graph_backend::RelayMode::Receiver,
+    }
+}
+
+fn backend_relay_direction(
+    direction: pw_graph_config::AudioDirection,
+) -> pw_graph_backend::RelayDirection {
+    match direction {
+        pw_graph_config::AudioDirection::MobileToDesktop => {
+            pw_graph_backend::RelayDirection::MobileToDesktop
+        }
+        pw_graph_config::AudioDirection::DesktopToMobile => {
+            pw_graph_backend::RelayDirection::DesktopToMobile
+        }
+    }
+}
+
+fn configured_trusted_peers(config: &AppConfig) -> Vec<pw_graph_backend::RelayTrustedPeer> {
+    config
+        .relay_trusted_peers
+        .iter()
+        .filter_map(|stored| {
+            let peer_id = stored.peer_id.trim();
+            if peer_id.is_empty() {
+                return None;
+            }
+            let secret = hex_decode(stored.secret.trim()).ok()?.try_into().ok()?;
+            Some(pw_graph_backend::RelayTrustedPeer {
+                peer_id: peer_id.to_owned(),
+                secret,
+            })
+        })
+        .collect()
+}
+
+fn trusted_secret_for(config: &AppConfig, peer_id: &str) -> Option<[u8; 32]> {
+    config
+        .relay_trusted_peers
+        .iter()
+        .find(|stored| stored.peer_id == peer_id)
+        .and_then(|stored| hex_decode(stored.secret.trim()).ok()?.try_into().ok())
+}
+
+fn ensure_relay_identity(state: &mut ServiceState) -> Result<String, String> {
+    if state.config.relay_device_id.trim().is_empty() {
+        state.config.relay_device_id = pw_graph_backend::relay_generate_device_id();
+        state.save_config()?;
+    }
+    let device_id = state.config.relay_device_id.clone();
+    let peers = configured_trusted_peers(&state.config);
+    let transport = relay_transport(&state.config.relay_transport);
+    state
+        .backend
+        .relay_configure_identity(device_id.clone(), peers, transport)
+        .map_err(|error| error.to_string())?;
+    Ok(device_id)
+}
+
+fn remember_trusted_peer(
+    state: &mut ServiceState,
+    peer_id: &str,
+    name: &str,
+    address: &str,
+    secret: [u8; 32],
+) -> bool {
+    let peer_id = peer_id.trim();
+    if peer_id.is_empty() {
+        return false;
+    }
+    let encoded = hex_encode(&secret);
+    if let Some(stored) = state
+        .config
+        .relay_trusted_peers
+        .iter_mut()
+        .find(|stored| stored.peer_id == peer_id)
+    {
+        let mut changed = false;
+        if stored.secret != encoded {
+            stored.secret = encoded;
+            changed = true;
+        }
+        if stored.name != name {
+            stored.name = name.to_owned();
+            changed = true;
+        }
+        if stored.address != address {
+            stored.address = address.to_owned();
+            changed = true;
+        }
+        return changed;
+    }
+    state
+        .config
+        .relay_trusted_peers
+        .push(pw_graph_config::PersistedRelayPeer {
+            peer_id: peer_id.to_owned(),
+            secret: encoded,
+            name: name.to_owned(),
+            address: address.to_owned(),
+            preferred_mode: None,
+        });
+    true
+}
+
+fn relay_host_link_addr(
+    status: &pw_graph_backend::RelayEngineStatus,
+    links: &[pw_graph_backend::RelayLocalLink],
+    preference: pw_graph_backend::RelayTransportPreference,
+) -> Option<std::net::Ipv4Addr> {
+    status.host_addr.or_else(|| {
+        let selected = pw_graph_backend::relay_select_links(links, preference);
+        selected.first().map(|link| link.addr).or_else(|| {
+            let fallback = pw_graph_backend::relay_select_links(
+                links,
+                pw_graph_backend::RelayTransportPreference::Auto,
+            );
+            fallback.first().map(|link| link.addr)
+        })
+    })
+}
+
+fn relay_qr_image_data_url(payload: &str) -> Option<String> {
+    let scale = pw_graph_backend::relay_qr::module_scale_for(payload, 236)?;
+    let bitmap = pw_graph_backend::relay_qr::render(
+        payload,
+        scale,
+        pw_graph_backend::relay_qr::DEFAULT_QUIET_MODULES,
+    )?;
+    Some(format!(
+        "data:image/bmp;base64,{}",
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bitmap.to_bmp())
+    ))
+}
+
+fn ui_relay_status(
+    driver: &ServiceBackend,
+    config: &AppConfig,
+    discovery_active: bool,
+    pending_enrollment: Option<UiRelayEnrollment>,
+    levels: &BTreeMap<u64, f32>,
+) -> UiRelayStatus {
+    let status = driver.relay_status();
+    let peers = driver.relay_peers();
+    let links = driver.relay_local_links();
+    let transport_preference = relay_transport(&config.relay_transport);
+    let qr_payload = status.host_port.and_then(|port| {
+        relay_host_link_addr(&status, &links, transport_preference).map(|addr| {
+            pw_graph_backend::relay_build_qr_payload(addr, port, config.relay_host_pin.trim())
+        })
+    });
+    let qr_image_data_url = qr_payload.as_deref().and_then(relay_qr_image_data_url);
+    let connected_peer_ids: BTreeSet<&str> = status
+        .sessions
+        .iter()
+        .map(|session| session.peer.id.as_str())
+        .collect();
+    let connected_addresses: BTreeSet<String> = status
+        .sessions
+        .iter()
+        .map(|session| session.peer.addr.to_string())
+        .collect();
+    let trusted_ids: BTreeSet<&str> = config
+        .relay_trusted_peers
+        .iter()
+        .map(|peer| peer.peer_id.as_str())
+        .collect();
+    UiRelayStatus {
+        available: driver.relay_available(),
+        devices_active: driver.relay_devices_active(),
+        discovery_active,
+        host_active: status.host_active,
+        host_port: status.host_port,
+        host_address: relay_host_link_addr(&status, &links, transport_preference)
+            .map(|addr| addr.to_string()),
+        device_name: config.relay_device_name.clone(),
+        auto_connect_trusted: config.relay_auto_connect_trusted,
+        client_target: config.relay_client_target.clone(),
+        codec: config.relay_codec.clone(),
+        frame_ms: config.relay_frame_ms,
+        transport: config.relay_transport.clone(),
+        mode: config.relay_mode.as_str().to_owned(),
+        host_pin: config.relay_host_pin.clone(),
+        qr_payload: qr_payload.clone(),
+        qr_image_data_url,
+        local_links: links
+            .into_iter()
+            .map(|link| UiRelayLocalLink {
+                kind: format!("{:?}", link.kind).to_lowercase(),
+                address: link.addr.to_string(),
+                interface: link.name,
+            })
+            .collect(),
+        peers: peers
+            .into_iter()
+            .map(|peer| UiRelayPeer {
+                trusted: trusted_ids.contains(peer.id.as_str()),
+                connected: connected_peer_ids.contains(peer.id.as_str())
+                    || connected_addresses.contains(&peer.addr.to_string()),
+                id: peer.id,
+                name: peer.name,
+                kind: format!("{:?}", peer.kind).to_lowercase(),
+                address: peer.addr.to_string(),
+            })
+            .collect(),
+        sessions: status
+            .sessions
+            .into_iter()
+            .map(|session| UiRelaySession {
+                level: levels.get(&session.id.0).copied().unwrap_or(0.0),
+                id: session.id.0.to_string(),
+                peer_id: session.peer.id,
+                peer_name: session.peer.name,
+                peer_kind: format!("{:?}", session.peer.kind).to_lowercase(),
+                peer_address: session.peer.addr.to_string(),
+                sending: session.sending,
+                receiving: session.receiving,
+                trusted: session.trusted,
+                transport: session.transport,
+                link: session.link,
+                local_address: session.local_addr.map(|addr| addr.to_string()),
+                remote_address: session.remote_addr.to_string(),
+                control_state: session.control_state,
+                audio_channel_state: session.audio_channel_state,
+                mode: session.mode.map(|mode| mode.as_str().to_owned()),
+            })
+            .collect(),
+        trusted_peers: config
+            .relay_trusted_peers
+            .iter()
+            .map(|peer| UiRelayTrustedPeer {
+                peer_id: peer.peer_id.clone(),
+                name: peer.name.clone(),
+                address: peer.address.clone(),
+            })
+            .collect(),
+        pending_enrollment,
+    }
+}
+
+fn relay_events_pending(state: &mut ServiceState) -> bool {
+    let mut changed = false;
+    for event in state.backend.relay_events() {
+        changed = true;
+        match event {
+            pw_graph_backend::RelayEvent::HostStarted { .. }
+            | pw_graph_backend::RelayEvent::HostStopped
+            | pw_graph_backend::RelayEvent::PeerLost { .. } => {}
+            pw_graph_backend::RelayEvent::PeerDiscovered { peer } => {
+                let should_auto_connect = state.config.relay_auto_connect_trusted
+                    && trusted_secret_for(&state.config, &peer.id).is_some()
+                    && !state
+                        .backend
+                        .relay_status()
+                        .sessions
+                        .iter()
+                        .any(|session| session.peer.id == peer.id);
+                if should_auto_connect {
+                    let _ = ensure_relay_identity(state);
+                    if let Some(secret) = trusted_secret_for(&state.config, &peer.id) {
+                        let mode = backend_relay_mode(state.config.relay_mode);
+                        let generation = state.config.relay_mode_generation;
+                        let _ = state.backend.relay_connect_trusted_mode(
+                            peer.addr, &peer.id, secret, mode, generation,
+                        );
+                    }
+                }
+            }
+            pw_graph_backend::RelayEvent::TrustedPeerAvailable {
+                peer_id,
+                peer,
+                secret,
+            } => {
+                if remember_trusted_peer(
+                    state,
+                    &peer_id,
+                    &peer.name,
+                    &peer.addr.to_string(),
+                    secret,
+                ) {
+                    if let Err(error) = state.save_config() {
+                        eprintln!("{error}");
+                    }
+                }
+            }
+            pw_graph_backend::RelayEvent::TrustedPeerEnrollmentRequested {
+                transaction_id,
+                peer_id,
+                peer,
+            } => {
+                let already_trusted = state
+                    .config
+                    .relay_trusted_peers
+                    .iter()
+                    .any(|stored| stored.peer_id == peer_id);
+                let enrollment = UiRelayEnrollment {
+                    transaction_id: transaction_id.to_string(),
+                    peer_id,
+                    peer_name: peer.name,
+                    peer_address: peer.addr.to_string(),
+                };
+                state.relay_pending_enrollment = Some(enrollment);
+                if already_trusted {
+                    let _ = accept_relay_enrollment_transaction(state, transaction_id);
+                }
+            }
+            pw_graph_backend::RelayEvent::SessionEstablished { peer, .. } => {
+                if let Some(stored) = state
+                    .config
+                    .relay_trusted_peers
+                    .iter_mut()
+                    .find(|stored| stored.peer_id == peer.id)
+                {
+                    let address = peer.addr.to_string();
+                    if stored.name != peer.name || stored.address != address {
+                        stored.name = peer.name.clone();
+                        stored.address = address;
+                        if let Err(error) = state.save_config() {
+                            eprintln!("{error}");
+                        }
+                    }
+                }
+            }
+            pw_graph_backend::RelayEvent::FlowResolved { .. }
+            | pw_graph_backend::RelayEvent::DirectionResolved { .. } => {}
+            pw_graph_backend::RelayEvent::SessionLost { id, .. } => {
+                state.relay_levels.remove(&id.0);
+            }
+            pw_graph_backend::RelayEvent::AudioLevel { id, rms } => {
+                state.relay_levels.insert(id.0, rms.clamp(0.0, 1.0));
+            }
+            pw_graph_backend::RelayEvent::Error { .. } => {}
+        }
+    }
+    changed
+}
+
+fn accept_relay_enrollment_transaction(
+    state: &mut ServiceState,
+    transaction_id: u64,
+) -> Result<(), String> {
+    let Some(pending) = state.relay_pending_enrollment.clone() else {
+        return Err("relay enrollment transaction is not pending".into());
+    };
+    if pending.transaction_id != transaction_id.to_string() {
+        return Err("relay enrollment transaction does not match the pending request".into());
+    }
+    let secret = state
+        .backend
+        .relay_trusted_enrollment_secret(transaction_id)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "relay enrollment secret is no longer available".to_owned())?;
+    let before = state.config.clone();
+    remember_trusted_peer(
+        state,
+        &pending.peer_id,
+        &pending.peer_name,
+        &pending.peer_address,
+        secret,
+    );
+    state.save_config()?;
+    match state
+        .backend
+        .relay_accept_trusted_enrollment(transaction_id)
+    {
+        Ok(()) => {
+            state.relay_pending_enrollment = None;
+            Ok(())
+        }
+        Err(error) => {
+            state.config = before;
+            if let Err(save_error) = state.save_config() {
+                eprintln!("{save_error}");
+            }
+            let _ = state.backend.relay_reject_trusted_enrollment(
+                transaction_id,
+                "trusted credential could not be accepted after persistence rollback",
+            );
+            Err(error.to_string())
+        }
+    }
+}
+
+fn parse_relay_target(raw_target: &str) -> Result<(SocketAddr, String, Option<String>), String> {
+    let raw_target = raw_target.trim();
+    if raw_target.is_empty() {
+        return Err("relay target is required".into());
+    }
+    let (target_text, qr_pin) = match pw_graph_backend::relay_parse_qr_payload(raw_target) {
+        Some(payload) => (payload.target, payload.pin),
+        None => (raw_target.to_owned(), None),
+    };
+    let target = target_text
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut addrs| addrs.next())
+        .ok_or_else(|| format!("invalid relay target '{target_text}'"))?;
+    Ok((target, target_text, qr_pin))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn snapshot(
     driver: &ServiceBackend,
@@ -1572,6 +2345,9 @@ fn snapshot(
     reconcile_report: &pw_graph_patchbay::ReconcileReport,
     config: &AppConfig,
     meter_cache: &BTreeMap<NodeId, pw_graph_backend::AudioMeter>,
+    relay_discovery_active: bool,
+    relay_pending_enrollment: Option<UiRelayEnrollment>,
+    relay_levels: &BTreeMap<u64, f32>,
 ) -> UiSnapshot {
     let capabilities = driver.capabilities();
     let graph = driver.graph();
@@ -1865,6 +2641,13 @@ fn snapshot(
             .map(|duration| duration.as_millis() as u64),
     })
     .collect();
+    let relay = ui_relay_status(
+        driver,
+        config,
+        relay_discovery_active,
+        relay_pending_enrollment,
+        relay_levels,
+    );
     UiSnapshot {
         protocol_version: UI_PROTOCOL_VERSION,
         backend: driver.backend_name().to_owned(),
@@ -1905,6 +2688,7 @@ fn snapshot(
         virtual_display,
         settings,
         recovered_recordings,
+        relay,
     }
 }
 
@@ -1935,6 +2719,10 @@ mod tests {
             meter_cache: BTreeMap::new(),
             last_meter_fingerprint: 0,
             last_meter_broadcast: Instant::now(),
+            relay_discovery_active: false,
+            relay_pending_enrollment: None,
+            relay_levels: BTreeMap::new(),
+            last_relay_status_debug: String::new(),
         }))
     }
 
@@ -1955,6 +2743,9 @@ mod tests {
             None,
             &pw_graph_patchbay::ReconcileReport::default(),
             &AppConfig::default(),
+            &BTreeMap::new(),
+            false,
+            None,
             &BTreeMap::new(),
         );
         let json = serde_json::to_value(&snapshot).unwrap();
@@ -1982,6 +2773,9 @@ mod tests {
             None,
             &pw_graph_patchbay::ReconcileReport::default(),
             &AppConfig::default(),
+            &BTreeMap::new(),
+            false,
+            None,
             &BTreeMap::new(),
         );
         let icon_data_url = snapshot.nodes[0].icon_data_url.as_deref().unwrap();
@@ -2077,6 +2871,9 @@ mod tests {
                 state.reconciler.last_report(),
                 &state.config,
                 &state.meter_cache,
+                state.relay_discovery_active,
+                state.relay_pending_enrollment.clone(),
+                &state.relay_levels,
             )
         };
         assert_eq!(created_snapshot.patchbay_rules.len(), 1);
@@ -2104,6 +2901,9 @@ mod tests {
                 state.reconciler.last_report(),
                 &state.config,
                 &state.meter_cache,
+                state.relay_discovery_active,
+                state.relay_pending_enrollment.clone(),
+                &state.relay_levels,
             )
         };
         assert_eq!(snapshot.recorders[0].state, "Recording");
@@ -2153,6 +2953,9 @@ mod tests {
                 state.reconciler.last_report(),
                 &state.config,
                 &state.meter_cache,
+                state.relay_discovery_active,
+                state.relay_pending_enrollment.clone(),
+                &state.relay_levels,
             )
         };
         assert_eq!(created_snapshot.video_filters.len(), 1);
@@ -2184,6 +2987,9 @@ mod tests {
                 state.reconciler.last_report(),
                 &state.config,
                 &state.meter_cache,
+                state.relay_discovery_active,
+                state.relay_pending_enrollment.clone(),
+                &state.relay_levels,
             )
         };
         assert!(!stopped_snapshot.video_filters[0].enabled);
@@ -2269,6 +3075,9 @@ mod tests {
             state.reconciler.last_report(),
             &state.config,
             &state.meter_cache,
+            state.relay_discovery_active,
+            state.relay_pending_enrollment.clone(),
+            &state.relay_levels,
         );
         let node = created_snapshot
             .nodes
@@ -2304,6 +3113,9 @@ mod tests {
                 state.reconciler.last_report(),
                 &state.config,
                 &state.meter_cache,
+                state.relay_discovery_active,
+                state.relay_pending_enrollment.clone(),
+                &state.relay_levels,
             );
             pw_graph_ui_protocol::UiSettings {
                 minimap_visible: true,
@@ -2358,6 +3170,9 @@ mod tests {
             &pw_graph_patchbay::ReconcileReport::default(),
             &AppConfig::default(),
             &meters,
+            false,
+            None,
+            &BTreeMap::new(),
         );
         let node = created_snapshot
             .nodes
@@ -2366,5 +3181,59 @@ mod tests {
             .unwrap();
         assert_eq!(node.audio.meter_rms, 0.25);
         assert_eq!(node.audio.meter_peak, 0.75);
+    }
+
+    #[test]
+    fn relay_qr_target_extracts_endpoint_and_pin() {
+        let (target, text, pin) =
+            parse_relay_target("qpw-relay://127.0.0.1:48123?pin=123456").unwrap();
+        assert_eq!(target.to_string(), "127.0.0.1:48123");
+        assert_eq!(text, "127.0.0.1:48123");
+        assert_eq!(pin.as_deref(), Some("123456"));
+    }
+
+    #[test]
+    fn relay_commands_report_unavailable_in_demo_without_generating_state() {
+        let state = test_state();
+        let error = process_request(
+            UiRequest::StartRelayHost {
+                id: 1,
+                device_name: "demo".into(),
+                pin: String::new(),
+                port: 48123,
+                codec: "opus".into(),
+                frame_ms: 10,
+                transport: "auto".into(),
+                auto_connect_trusted: true,
+            },
+            &state,
+        )
+        .unwrap_err();
+        assert!(error.contains("not available"));
+        let state = state.lock().unwrap();
+        assert!(state.config.relay_host_pin.is_empty());
+        assert!(!state.backend.relay_status().host_active);
+    }
+
+    #[test]
+    fn relay_snapshot_shape_is_present_even_when_backend_is_unavailable() {
+        let driver = ServiceBackend::Demo(Box::new(DemoDriver::demo()));
+        let snapshot = snapshot(
+            &driver,
+            &BTreeMap::new(),
+            &Patchbay::new("test"),
+            true,
+            None,
+            &pw_graph_patchbay::ReconcileReport::default(),
+            &AppConfig::default(),
+            &BTreeMap::new(),
+            false,
+            None,
+            &BTreeMap::new(),
+        );
+        let json = serde_json::to_value(&snapshot).unwrap();
+        assert_eq!(json["relay"]["available"], false);
+        assert_eq!(json["relay"]["mode"], "receiver");
+        assert!(json["relay"]["sessions"].is_array());
     }
 }

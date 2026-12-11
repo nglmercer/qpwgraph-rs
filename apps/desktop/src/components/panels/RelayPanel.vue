@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue"
+import { computed, ref, watch } from "vue"
 import AppButton from "@/components/ui/AppButton.vue"
 import ToggleRow from "@/components/ui/ToggleRow.vue"
 import { useAppStore } from "@/stores/app"
@@ -7,15 +7,62 @@ import { useGraphStore } from "@/stores/graph"
 
 const app = useAppStore()
 const graph = useGraphStore()
-const deviceName = ref("This machine")
-const hostPin = ref("")
-const hostPort = ref("48123")
-const target = ref("")
+const relay = computed(() => graph.snapshot.relay)
+const deviceName = ref(relay.value.deviceName || "qpwgraph-rs")
+const hostPin = ref(relay.value.hostPin || "")
+const hostPort = ref(String(relay.value.hostPort ?? 48123))
+const target = ref(relay.value.clientTarget || "")
 const clientPin = ref("")
-const trusted = ref(true)
-const codec = ref(0)
-const frame = ref(0)
-const transport = ref(0)
+const autoConnectTrusted = ref(relay.value.autoConnectTrusted)
+const codec = ref(relay.value.codec || "opus")
+const frameMs = ref(String(relay.value.frameMs || 10))
+const transport = ref(relay.value.transport || "auto")
+const busy = ref(false)
+const error = ref("")
+
+watch(() => relay.value.hostPin, (value) => {
+  if (value && value !== hostPin.value) hostPin.value = value
+})
+watch(() => relay.value.clientTarget, (value) => {
+  if (value && !target.value) target.value = value
+})
+
+const activeCount = computed(() => relay.value.sessions.length)
+const canUseRelay = computed(() => graph.snapshot.capabilities.relay && relay.value.available)
+
+async function run(action: () => Promise<void>) {
+  busy.value = true
+  error.value = ""
+  try {
+    await action()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+    graph.status = error.value
+  } finally {
+    busy.value = false
+  }
+}
+
+function startHost() {
+  void run(() => graph.startRelayHost({
+    deviceName: deviceName.value,
+    pin: hostPin.value,
+    port: Number(hostPort.value) || 0,
+    codec: codec.value,
+    frameMs: Number(frameMs.value) || 10,
+    transport: transport.value,
+    autoConnectTrusted: autoConnectTrusted.value,
+  }))
+}
+
+function connect() {
+  void run(() => graph.connectRelay(target.value, clientPin.value))
+}
+
+function fillTarget(address: string) {
+  app.relayTab = 1
+  target.value = address
+}
 </script>
 
 <template>
@@ -23,7 +70,9 @@ const transport = ref(0)
     <header class="flex h-11 shrink-0 items-center justify-between border-b border-[#42505e] bg-[#29323c] px-4">
       <div>
         <h2 class="text-[13px] font-semibold text-[#f0f4f7]">Relay</h2>
-        <div class="text-[9px] text-[#8798a7]">Remote graph routing</div>
+        <div class="text-[9px] text-[#8798a7]">
+          {{ relay.hostActive ? `Hosting · ${relay.hostAddress ?? "0.0.0.0"}:${relay.hostPort}` : activeCount ? `${activeCount} active session${activeCount === 1 ? "" : "s"}` : "Remote audio routing" }}
+        </div>
       </div>
       <button class="flex h-7 w-7 items-center justify-center rounded hover:bg-[#344252]" @click="app.toggleRelay()"><img src="/icons/close.svg" class="h-4 w-4" alt="Close" /></button>
     </header>
@@ -32,11 +81,27 @@ const transport = ref(0)
       <button class="h-8 rounded-t border border-b-0 px-4 text-[12px]" :class="app.relayTab === 1 ? 'border-[#617080] bg-[#29323c] text-[#f0f4f7]' : 'border-transparent text-[#8798a7]'" @click="app.relayTab = 1">Client</button>
     </div>
     <div class="min-h-0 flex-1 overflow-y-auto p-3">
-      <div v-if="!graph.snapshot.capabilities.relay" class="mb-3 rounded border border-[#4d6070] bg-[#1d252e] p-3 text-[11px] leading-5 text-[#aebdca]">
-        The current UI service does not expose relay state yet. This panel matches the Slint layout and is ready for the relay protocol slice.
+      <div v-if="!canUseRelay" class="mb-3 rounded border border-[#4d6070] bg-[#1d252e] p-3 text-[11px] leading-5 text-[#aebdca]">
+        Relay is not available in the current backend. Run the UI service with a PipeWire or Windows backend built with relay support; demo mode intentionally does not emulate network pairing.
       </div>
+      <div v-if="error" class="mb-3 rounded border border-[#83504f] bg-[#392426] p-2.5 text-[11px] text-[#f0b8b5]">{{ error }}</div>
+      <div v-if="relay.pendingEnrollment" class="mb-3 rounded border border-[#8b7440] bg-[#342c1c] p-3">
+        <div class="text-[12px] font-semibold text-[#f2dc9e]">Pairing request</div>
+        <div class="mt-1 text-[11px] leading-4 text-[#d9c28b]">{{ relay.pendingEnrollment.peerName }} · {{ relay.pendingEnrollment.peerAddress }}</div>
+        <div class="mt-3 flex justify-end gap-2">
+          <AppButton compact :enabled="!busy" @click="run(() => graph.rejectRelayEnrollment(relay.pendingEnrollment!.transactionId))">Decline</AppButton>
+          <AppButton compact selected :enabled="!busy" @click="run(() => graph.acceptRelayEnrollment(relay.pendingEnrollment!.transactionId))">Accept</AppButton>
+        </div>
+      </div>
+
       <section class="rounded border border-[#42505e] bg-[#252e38] p-3">
-        <h3 class="text-[13px] font-semibold text-[#eef3f7]">{{ app.relayTab === 0 ? "Host relay" : "Connect to relay" }}</h3>
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <h3 class="text-[13px] font-semibold text-[#eef3f7]">{{ app.relayTab === 0 ? "Host relay" : "Connect to relay" }}</h3>
+            <div class="mt-1 text-[10px] text-[#8798a7]">Mode: {{ relay.mode }} · devices {{ relay.devicesActive ? "active" : "inactive" }}</div>
+          </div>
+          <span class="rounded border px-2 py-0.5 text-[10px]" :class="canUseRelay ? 'border-[#476a55] text-[#9bd9b3]' : 'border-[#665050] text-[#d4a2a2]'">{{ canUseRelay ? "available" : "unavailable" }}</span>
+        </div>
         <div class="mt-3 space-y-3">
           <label class="block">
             <span class="mb-1 block text-[10px] text-[#8798a7]">Device name</span>
@@ -44,31 +109,70 @@ const transport = ref(0)
           </label>
           <template v-if="app.relayTab === 0">
             <div class="grid grid-cols-2 gap-3">
-              <label><span class="mb-1 block text-[10px] text-[#8798a7]">PIN</span><input v-model="hostPin" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3]" /></label>
+              <label><span class="mb-1 block text-[10px] text-[#8798a7]">PIN</span><input v-model="hostPin" :disabled="relay.hostActive" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3]" placeholder="generated when empty" /></label>
               <label><span class="mb-1 block text-[10px] text-[#8798a7]">Port</span><input v-model="hostPort" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3]" /></label>
             </div>
-            <ToggleRow v-model="trusted" label="Auto-connect trusted peers" description="Trusted clients may reconnect without another approval." @update="trusted = $event" />
+            <ToggleRow v-model="autoConnectTrusted" label="Auto-connect trusted peers" description="Trusted clients may reconnect without another PIN." @update="autoConnectTrusted = $event" />
           </template>
           <template v-else>
             <div class="grid grid-cols-[1fr_150px] gap-3">
-              <label><span class="mb-1 block text-[10px] text-[#8798a7]">Target endpoint</span><input v-model="target" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3]" placeholder="host:port" /></label>
+              <label><span class="mb-1 block text-[10px] text-[#8798a7]">Target endpoint or QR payload</span><input v-model="target" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3]" placeholder="host:port or qpwgraph-relay://…" /></label>
               <label><span class="mb-1 block text-[10px] text-[#8798a7]">PIN</span><input v-model="clientPin" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3]" /></label>
+            </div>
+            <div class="flex items-center justify-between rounded border border-[#3d4a58] bg-[#1d252e] px-2 py-2">
+              <span class="text-[11px] text-[#aebdca]">LAN discovery {{ relay.discoveryActive ? "active" : "inactive" }}</span>
+              <AppButton compact :enabled="canUseRelay && !busy" @click="relay.discoveryActive ? run(() => graph.stopRelayDiscovery()) : run(() => graph.startRelayDiscovery())">{{ relay.discoveryActive ? "Stop discovery" : "Start discovery" }}</AppButton>
             </div>
           </template>
           <div class="grid grid-cols-3 gap-3">
-            <label><span class="mb-1 block text-[10px] text-[#8798a7]">Codec</span><select v-model="codec" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-2 text-[12px] text-[#e8eef3]"><option :value="0">Opus</option><option :value="1">PCM</option></select></label>
-            <label><span class="mb-1 block text-[10px] text-[#8798a7]">Frame</span><select v-model="frame" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-2 text-[12px] text-[#e8eef3]"><option :value="0">10 ms</option><option :value="1">20 ms</option><option :value="2">40 ms</option></select></label>
-            <label><span class="mb-1 block text-[10px] text-[#8798a7]">Transport</span><select v-model="transport" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-2 text-[12px] text-[#e8eef3]"><option :value="0">UDP</option><option :value="1">TCP</option></select></label>
+            <label><span class="mb-1 block text-[10px] text-[#8798a7]">Codec</span><select v-model="codec" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-2 text-[12px] text-[#e8eef3]"><option value="opus">Opus</option><option value="pcm">PCM</option></select></label>
+            <label><span class="mb-1 block text-[10px] text-[#8798a7]">Frame</span><select v-model="frameMs" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-2 text-[12px] text-[#e8eef3]"><option value="5">5 ms</option><option value="10">10 ms</option><option value="20">20 ms</option><option value="40">40 ms</option><option value="60">60 ms</option></select></label>
+            <label><span class="mb-1 block text-[10px] text-[#8798a7]">Transport</span><select v-model="transport" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-2 text-[12px] text-[#e8eef3]"><option value="auto">Auto</option><option value="usb">USB</option><option value="wifi">Wi-Fi</option><option value="bluetooth">Bluetooth</option><option value="lan">LAN</option><option value="adb">ADB</option></select></label>
           </div>
           <div class="flex justify-end gap-2 pt-1">
-            <AppButton :enabled="graph.snapshot.capabilities.relay" @click="app.open('qr')">QR</AppButton>
-            <AppButton selected :enabled="graph.snapshot.capabilities.relay" @click="app.unsupported(app.relayTab === 0 ? 'Start relay host' : 'Connect relay client')">{{ app.relayTab === 0 ? "Start host" : "Connect" }}</AppButton>
+            <AppButton v-if="app.relayTab === 0" :enabled="Boolean(relay.qrPayload)" @click="app.open('qr')">QR</AppButton>
+            <AppButton v-if="app.relayTab === 0 && relay.hostActive" :enabled="canUseRelay && !busy" @click="run(() => graph.stopRelayHost())">Stop host</AppButton>
+            <AppButton v-else-if="app.relayTab === 0" selected :enabled="canUseRelay && !busy" @click="startHost">Start host</AppButton>
+            <AppButton v-else selected :enabled="canUseRelay && !busy && Boolean(target.trim())" @click="connect">Connect</AppButton>
           </div>
         </div>
       </section>
+
       <section class="mt-3 rounded border border-[#42505e] bg-[#252e38]">
-        <header class="flex h-9 items-center justify-between border-b border-[#42505e] px-3 text-[12px] font-semibold text-[#e8eef3]"><span>Endpoints</span><span class="text-[#8798a7]">0 active</span></header>
-        <div class="p-4 text-[11px] text-[#8798a7]">No relay rows are exposed by the service yet.</div>
+        <header class="flex h-9 items-center justify-between border-b border-[#42505e] px-3 text-[12px] font-semibold text-[#e8eef3]"><span>Active sessions</span><span class="text-[#8798a7]">{{ activeCount }} active</span></header>
+        <div v-if="!relay.sessions.length" class="p-4 text-[11px] text-[#8798a7]">No relay sessions.</div>
+        <div v-for="session in relay.sessions" :key="session.id" class="flex items-center gap-3 border-b border-[#34404c] px-3 py-2 last:border-b-0">
+          <span class="h-2.5 w-2.5 rounded-full" :class="session.controlState === 'Active' || session.controlState === 'active' ? 'bg-[#63c983]' : 'bg-[#d4aa55]'" />
+          <div class="min-w-0 flex-1">
+            <div class="truncate text-[12px] text-[#e8eef3]">{{ session.peerName }} <span class="text-[#8798a7]">{{ session.peerAddress }}</span></div>
+            <div class="text-[10px] text-[#8798a7]">{{ session.mode ?? "negotiating" }} · {{ session.transport }} · {{ session.controlState }} · {{ session.trusted ? "trusted" : "PIN session" }}</div>
+          </div>
+          <div class="h-1.5 w-16 overflow-hidden rounded bg-[#151b22]"><div class="h-full bg-[#48a8d8]" :style="{ width: `${Math.round(session.level * 100)}%` }" /></div>
+          <AppButton compact @click="run(() => graph.disconnectRelay(session.id))">Disconnect</AppButton>
+        </div>
+      </section>
+
+      <section class="mt-3 rounded border border-[#42505e] bg-[#252e38]">
+        <header class="flex h-9 items-center justify-between border-b border-[#42505e] px-3 text-[12px] font-semibold text-[#e8eef3]"><span>Discovered peers</span><span class="text-[#8798a7]">{{ relay.peers.length }}</span></header>
+        <div v-if="!relay.peers.length" class="p-4 text-[11px] text-[#8798a7]">No discovered peers.</div>
+        <button v-for="peer in relay.peers" :key="`${peer.id}-${peer.address}`" class="flex w-full items-center gap-3 border-b border-[#34404c] px-3 py-2 text-left last:border-b-0 hover:bg-[#2b3540]" @click="fillTarget(peer.address)">
+          <div class="min-w-0 flex-1">
+            <div class="truncate text-[12px] text-[#e8eef3]">{{ peer.name }} <span class="text-[#8798a7]">{{ peer.address }}</span></div>
+            <div class="text-[10px] text-[#8798a7]">{{ peer.kind }} · {{ peer.trusted ? "trusted" : "untrusted" }} · {{ peer.connected ? "connected" : "available" }}</div>
+          </div>
+        </button>
+      </section>
+
+      <section class="mt-3 rounded border border-[#42505e] bg-[#252e38]">
+        <header class="flex h-9 items-center justify-between border-b border-[#42505e] px-3 text-[12px] font-semibold text-[#e8eef3]"><span>Trusted peers</span><span class="text-[#8798a7]">{{ relay.trustedPeers.length }}</span></header>
+        <div v-if="!relay.trustedPeers.length" class="p-4 text-[11px] text-[#8798a7]">No trusted peers.</div>
+        <div v-for="peer in relay.trustedPeers" :key="peer.peerId" class="flex items-center gap-3 border-b border-[#34404c] px-3 py-2 last:border-b-0">
+          <div class="min-w-0 flex-1">
+            <div class="truncate text-[12px] text-[#e8eef3]">{{ peer.name || peer.peerId }}</div>
+            <div class="truncate text-[10px] text-[#8798a7]">{{ peer.address || peer.peerId }}</div>
+          </div>
+          <AppButton compact @click="run(() => graph.removeRelayTrustedPeer(peer.peerId))">Forget</AppButton>
+        </div>
       </section>
     </div>
   </aside>

@@ -173,6 +173,78 @@ export interface UiVirtualDisplayStatus {
   error?: string | null
 }
 
+
+export interface UiRelayPeer {
+  id: string
+  name: string
+  kind: string
+  address: string
+  trusted: boolean
+  connected: boolean
+}
+
+export interface UiRelaySession {
+  id: string
+  peerId: string
+  peerName: string
+  peerKind: string
+  peerAddress: string
+  sending: boolean
+  receiving: boolean
+  trusted: boolean
+  transport: string
+  link: string
+  localAddress?: string | null
+  remoteAddress: string
+  controlState: string
+  audioChannelState: string
+  mode?: string | null
+  level: number
+}
+
+export interface UiRelayLocalLink {
+  kind: string
+  address: string
+  interface: string
+}
+
+export interface UiRelayTrustedPeer {
+  peerId: string
+  name: string
+  address: string
+}
+
+export interface UiRelayEnrollment {
+  transactionId: string
+  peerId: string
+  peerName: string
+  peerAddress: string
+}
+
+export interface UiRelayStatus {
+  available: boolean
+  devicesActive: boolean
+  discoveryActive: boolean
+  hostActive: boolean
+  hostPort?: number | null
+  hostAddress?: string | null
+  deviceName: string
+  autoConnectTrusted: boolean
+  clientTarget: string
+  codec: string
+  frameMs: number
+  transport: string
+  mode: string
+  hostPin?: string
+  qrPayload?: string | null
+  qrImageDataUrl?: string | null
+  localLinks: UiRelayLocalLink[]
+  peers: UiRelayPeer[]
+  sessions: UiRelaySession[]
+  trustedPeers: UiRelayTrustedPeer[]
+  pendingEnrollment?: UiRelayEnrollment | null
+}
+
 export interface UiSnapshot {
   protocolVersion: number
   backend: string
@@ -192,6 +264,7 @@ export interface UiSnapshot {
   virtualDisplay: UiVirtualDisplayStatus
   settings: UiSettings
   recoveredRecordings: UiRecoveredRecording[]
+  relay: UiRelayStatus
 }
 
 type ResponseMessage = {

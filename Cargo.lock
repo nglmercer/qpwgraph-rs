@@ -4643,6 +4643,7 @@ dependencies = [
  "pw-graph-effects",
  "pw-graph-patchbay",
  "pw-graph-ui-protocol",
+ "pw-graph-utils",
  "pw-graph-video",
  "serde",
  "serde_json",

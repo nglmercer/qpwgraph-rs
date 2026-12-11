@@ -56,6 +56,106 @@ pub struct UiSnapshot {
     pub settings: UiSettings,
     #[serde(default)]
     pub recovered_recordings: Vec<UiRecoveredRecording>,
+    #[serde(default)]
+    pub relay: UiRelayStatus,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiRelayStatus {
+    pub available: bool,
+    pub devices_active: bool,
+    pub discovery_active: bool,
+    pub host_active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_address: Option<String>,
+    pub device_name: String,
+    pub auto_connect_trusted: bool,
+    pub client_target: String,
+    pub codec: String,
+    pub frame_ms: u16,
+    pub transport: String,
+    pub mode: String,
+    /// Ephemeral host PIN, shown only on the local owner's UI. It is never
+    /// persisted by the service and is omitted while empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub host_pin: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qr_payload: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qr_image_data_url: Option<String>,
+    #[serde(default)]
+    pub local_links: Vec<UiRelayLocalLink>,
+    #[serde(default)]
+    pub peers: Vec<UiRelayPeer>,
+    #[serde(default)]
+    pub sessions: Vec<UiRelaySession>,
+    #[serde(default)]
+    pub trusted_peers: Vec<UiRelayTrustedPeer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_enrollment: Option<UiRelayEnrollment>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiRelayPeer {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub address: String,
+    pub trusted: bool,
+    pub connected: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiRelaySession {
+    pub id: String,
+    pub peer_id: String,
+    pub peer_name: String,
+    pub peer_kind: String,
+    pub peer_address: String,
+    pub sending: bool,
+    pub receiving: bool,
+    pub trusted: bool,
+    pub transport: String,
+    pub link: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_address: Option<String>,
+    pub remote_address: String,
+    pub control_state: String,
+    pub audio_channel_state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub level: f32,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiRelayLocalLink {
+    pub kind: String,
+    pub address: String,
+    pub interface: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiRelayTrustedPeer {
+    pub peer_id: String,
+    pub name: String,
+    pub address: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiRelayEnrollment {
+    pub transaction_id: String,
+    pub peer_id: String,
+    pub peer_name: String,
+    pub peer_address: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -423,6 +523,52 @@ pub enum UiRequest {
     },
     #[serde(rename = "stopVirtualDisplay")]
     StopVirtualDisplay { id: u64 },
+    #[serde(rename = "startRelayHost")]
+    StartRelayHost {
+        id: u64,
+        #[serde(rename = "deviceName")]
+        device_name: String,
+        pin: String,
+        port: u16,
+        codec: String,
+        #[serde(rename = "frameMs")]
+        frame_ms: u16,
+        transport: String,
+        #[serde(rename = "autoConnectTrusted")]
+        auto_connect_trusted: bool,
+    },
+    #[serde(rename = "stopRelayHost")]
+    StopRelayHost { id: u64 },
+    #[serde(rename = "connectRelay")]
+    ConnectRelay {
+        id: u64,
+        target: String,
+        pin: String,
+    },
+    #[serde(rename = "disconnectRelay")]
+    DisconnectRelay { id: u64, session: String },
+    #[serde(rename = "startRelayDiscovery")]
+    StartRelayDiscovery { id: u64 },
+    #[serde(rename = "stopRelayDiscovery")]
+    StopRelayDiscovery { id: u64 },
+    #[serde(rename = "acceptRelayEnrollment")]
+    AcceptRelayEnrollment {
+        id: u64,
+        #[serde(rename = "transactionId")]
+        transaction_id: String,
+    },
+    #[serde(rename = "rejectRelayEnrollment")]
+    RejectRelayEnrollment {
+        id: u64,
+        #[serde(rename = "transactionId")]
+        transaction_id: String,
+    },
+    #[serde(rename = "removeRelayTrustedPeer")]
+    RemoveRelayTrustedPeer {
+        id: u64,
+        #[serde(rename = "peerId")]
+        peer_id: String,
+    },
     #[serde(rename = "getVideoPreview")]
     GetVideoPreview { id: u64, target: String },
 }
@@ -465,6 +611,15 @@ impl UiRequest {
             | Self::StopScreenCast { id, .. }
             | Self::CreateVirtualDisplay { id, .. }
             | Self::StopVirtualDisplay { id, .. }
+            | Self::StartRelayHost { id, .. }
+            | Self::StopRelayHost { id, .. }
+            | Self::ConnectRelay { id, .. }
+            | Self::DisconnectRelay { id, .. }
+            | Self::StartRelayDiscovery { id, .. }
+            | Self::StopRelayDiscovery { id, .. }
+            | Self::AcceptRelayEnrollment { id, .. }
+            | Self::RejectRelayEnrollment { id, .. }
+            | Self::RemoveRelayTrustedPeer { id, .. }
             | Self::GetVideoPreview { id, .. } => *id,
         }
     }

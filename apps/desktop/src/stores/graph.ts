@@ -271,6 +271,42 @@ export const useGraphStore = defineStore("graph", {
       if (!this.connected) return
       await client.request("stopVirtualDisplay", {})
     },
+    async startRelayHost(options: { deviceName: string; pin: string; port: number; codec: string; frameMs: number; transport: string; autoConnectTrusted: boolean }) {
+      if (!this.connected) throw new Error("service is not connected")
+      await client.request("startRelayHost", options)
+    },
+    async stopRelayHost() {
+      if (!this.connected) return
+      await client.request("stopRelayHost", {})
+    },
+    async connectRelay(target: string, pin: string) {
+      if (!this.connected) throw new Error("service is not connected")
+      await client.request("connectRelay", { target, pin })
+    },
+    async disconnectRelay(session: string) {
+      if (!this.connected) return
+      await client.request("disconnectRelay", { session })
+    },
+    async startRelayDiscovery() {
+      if (!this.connected) return
+      await client.request("startRelayDiscovery", {})
+    },
+    async stopRelayDiscovery() {
+      if (!this.connected) return
+      await client.request("stopRelayDiscovery", {})
+    },
+    async acceptRelayEnrollment(transactionId: string) {
+      if (!this.connected) return
+      await client.request("acceptRelayEnrollment", { transactionId })
+    },
+    async rejectRelayEnrollment(transactionId: string) {
+      if (!this.connected) return
+      await client.request("rejectRelayEnrollment", { transactionId })
+    },
+    async removeRelayTrustedPeer(peerId: string) {
+      if (!this.connected) return
+      await client.request("removeRelayTrustedPeer", { peerId })
+    },
     async setMuted(node: string, muted: boolean) {
       const target = this.nodeById(node)
       if (target) target.audio.muted = muted

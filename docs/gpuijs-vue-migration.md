@@ -1,10 +1,11 @@
 # Plan de migración a Vue + Tailwind + gpuijs
 
 Estado: el slice Vue ya cubre el shell visual, canvas avanzado, efectos,
-patchbay, grabación, vídeo y persistencia principal. Todavía no debe
-considerarse sustitución completa de Slint: relay real, metering nativo en vivo,
-recovery de grabaciones, i18n, tray, empaquetado multiplataforma y Windows siguen
-pendientes.
+patchbay, grabación, vídeo, persistencia principal y el primer slice real de
+relay (host/cliente, PIN/QR, discovery, sesiones y trusted peers cuando el
+backend nativo lo soporta). Todavía no debe considerarse sustitución completa
+de Slint: validación en vivo, relay avanzado, i18n, tray, empaquetado
+multiplataforma y Windows siguen pendientes.
 
 ## Estado actual del slice
 
@@ -15,7 +16,8 @@ Ya existe una implementación funcional en esta rama:
 - `crates/pw-graph-ui-service`: servicio local WebSocket/JSON con backend demo
   o vivo. Expone grafo, volumen/mute, efectos, grabadores, patchbay con
   reconciliación persistente, vídeo/captura/preview, apariencia de nodos,
-  posiciones y preferencias de configuración.
+  posiciones, preferencias de configuración y relay host/cliente con PIN/QR,
+  discovery, sesiones, enrollment y trusted peers.
 - `apps/desktop`: app Vue 3 + Pinia + Tailwind con iteración Vite en navegador
   y entrada nativa gpuijs.
 - Canvas con pan, zoom, selección múltiple/box-select, arrastre de nodos,
@@ -37,8 +39,10 @@ Persistencia implementada en el servicio:
 
 Restos conocidos antes de borrar Slint:
 
-1. Relay todavía es principalmente presentación; el protocolo no expresa
-   pairing/QR real, peers, PIN ni trust.
+1. Relay ya tiene el slice principal real, pero falta validarlo contra
+   PipeWire/Windows vivo y migrar la negociación avanzada de modo/dirección,
+   selección de endpoints, playback gain/mute/sink y reconexión automática
+   completa de Slint. Demo no emula pairing de red.
 2. Recovery de recordings ya está expuesto; el file picker completo para
    patchbay, diagnósticos nativos completos e i18n/tray/empaquetado siguen
    incompletos.
@@ -48,32 +52,38 @@ Desarrollo local:
 
 ```sh
 cargo run -p pw-graph-ui-service -- --demo
+# backend vivo Linux (requiere dependencias PipeWire compatibles):
+cargo run -p pw-graph-ui-service --features pipewire
 cd apps/desktop
-bun install --os='*'  # necesario en Linux mientras @gpuijs/core sea Darwin-only
+bun install --os='*'  # workaround de desarrollo si se usa el checkout local gpuijs
 bun run dev:web       # navegador/Vite
 bun run dev:native    # gpuijs, cuando el host npm esté disponible
 ```
 
-En Linux, mientras `@gpuijs/linux-*` no esté publicado, la validación nativa
-requiere un checkout de gpuijs. Compila su host, enlaza su paquete JS local para
-que el protocolo coincida con ese host y exporta `GPUIJS_HOST`:
+En Linux, gpuijs ya puede instalarse desde una revisión Git pineada con host y
+CLI sincronizados. Para desarrollo en este repo también vale un checkout local:
+compila su host, enlaza su paquete JS local para que el protocolo coincida con
+ese host y exporta `GPUIJS_HOST`:
 
 ```sh
-cd /ruta/a/gpuijs && cargo build
+cd /ruta/a/gpuijs
+bun scripts/install-from-git.ts --git "$(git remote get-url origin)" --rev "$(git rev-parse HEAD)"
+# alternativa de desarrollo: cargo build
 cd /ruta/a/qpwgraph-rs/apps/desktop
 ln -sfn /ruta/a/gpuijs/js node_modules/@gpuijs/core
 env GPUIJS_HOST=/ruta/a/gpuijs/target/debug/gpuijs bun x gpuijs dev .
 ```
 
-Este enlace es solo un workaround de desarrollo; desaparece cuando los paquetes
-npm Linux estén publicados y sincronizados con el host.
+El enlace local es solo un workaround de desarrollo; la instalación pineada es
+la vía preferida mientras no exista un paquete npm Linux publicado.
 
 Los bloqueos confirmados de gpuijs están documentados en
-[`gpuijs-upstream-issues.md`](./gpuijs-upstream-issues.md) y ya están abiertos
-como issues en el fork: [#32](https://github.com/nglmercer/gpuijs/issues/32),
-[#33](https://github.com/nglmercer/gpuijs/issues/33),
-[#34](https://github.com/nglmercer/gpuijs/issues/34) y
-[#35](https://github.com/nglmercer/gpuijs/issues/35).
+[`gpuijs-upstream-issues.md`](./gpuijs-upstream-issues.md). Los primeros
+blockers de startup/grid/eventos/Linux install fueron corregidos en gpuijs;
+siguen abiertos [#43](https://github.com/nglmercer/gpuijs/issues/43),
+[#44](https://github.com/nglmercer/gpuijs/issues/44),
+[#45](https://github.com/nglmercer/gpuijs/issues/45) y
+[#47](https://github.com/nglmercer/gpuijs/issues/47).
 
 ## Objetivo
 

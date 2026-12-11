@@ -4,11 +4,7 @@ const { Window, render } = gpuiVue
 const dialog = (gpuiVue as unknown as { dialog: unknown }).dialog
 import "./app.css"
 
-// Work around nglmercer/gpuijs#33: Vue's module-time DOM probes open the
-// default native window before constructor options can be applied.
-const win = new Window()
-win.setSize(1180, 780)
-win.setTitle("QPWGraph")
+const win = new Window({ width: 1180, height: 780, title: "QPWGraph" })
 ;(window as unknown as { gpuijsNative?: { dialog: unknown; window: InstanceType<typeof Window> } }).gpuijsNative = { dialog, window: win }
 
 const [{ createPinia }, { createApp }, { default: App }] = await Promise.all([
