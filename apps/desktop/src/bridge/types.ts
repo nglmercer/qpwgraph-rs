@@ -18,6 +18,7 @@ export interface UiAudioState {
   volumeWritable: boolean
   muteReadable: boolean
   muteWritable: boolean
+  volumeMax: number
 }
 
 export interface UiPort {
@@ -41,6 +42,9 @@ export interface UiNode {
   applicationName?: string | null
   processBinary?: string | null
   processId?: number | null
+  collapsed?: boolean
+  customName?: string
+  customColor?: string
   audio: UiAudioState
   ports: UiPort[]
 }
@@ -52,12 +56,130 @@ export interface UiLink {
   mutable: boolean
 }
 
+export interface UiEffectParameter {
+  id: string
+  name: string
+  minimum: number
+  maximum: number
+  default: number
+  unit: string
+}
+
+export interface UiEffectDescriptor {
+  id: string
+  name: string
+  vendor: string
+  version: string
+  parameters: UiEffectParameter[]
+}
+
+export interface UiEffectInstance {
+  instanceId: string
+  effectId: string
+  nodeId: string
+  enabled: boolean
+  parameters: Record<string, number>
+  lifecycle: string
+  health: string
+  error?: string | null
+  diagnostics?: string | null
+}
+
+export interface UiRecorder {
+  id: string
+  nodeId: string
+  state: string
+  writerState: string
+  elapsedFrames: number
+  sampleRate: number
+  channels: number
+  droppedFrames: number
+  framesWritten: number
+  fileBytes: number
+  temporaryPath?: string | null
+  finalPath?: string | null
+  error?: string | null
+}
+
+export interface UiPatchbayRule {
+  index: number
+  outputNode: string
+  outputPort: string
+  inputNode: string
+  inputPort: string
+  pinned: boolean
+  status: string
+}
+
+export interface UiSettings {
+  language: string
+  thumbnailView: boolean
+  minimapVisible: boolean
+  zoom: number
+  uiTextScale: number
+  panelTextScale: number
+  nodeTextScale: number
+  mediaFilter: string
+  graphSearch: string
+  sortType: string
+  sortOrder: string
+  audioMeters: string
+  repelOverlappingNodes: boolean
+  connectThroughNodes: boolean
+  connectMode: string
+  statusbar: boolean
+  toolbar: boolean
+  patchbayToolbar: boolean
+  patchbayAutoPin: boolean
+  patchbayAutoDisconnect: boolean
+  patchbayExclusive: boolean
+  recordingSaveMode: string
+  recordingFilenameTemplate: string
+  recordingFormat: string
+  recordingDir?: string | null
+}
+
+export interface UiVideoFilter {
+  instanceId: string
+  nodeId: string
+  filterId: string
+  enabled: boolean
+  state: string
+  previewState: string
+  summary?: string | null
+}
+
+export interface UiScreenCastStatus {
+  state: string
+  nodeId?: string | null
+  source?: string | null
+  error?: string | null
+}
+
+export interface UiVirtualDisplayStatus {
+  supported?: boolean | null
+  active: boolean
+  error?: string | null
+}
+
 export interface UiSnapshot {
   protocolVersion: number
   backend: string
   capabilities: UiCapabilities
   nodes: UiNode[]
   links: UiLink[]
+  effectDescriptors: UiEffectDescriptor[]
+  effectInstances: UiEffectInstance[]
+  recorders: UiRecorder[]
+  patchbayActivated: boolean
+  patchbayPath?: string | null
+  patchbayActiveProfile?: string
+  patchbayProfiles?: string[]
+  patchbayRules: UiPatchbayRule[]
+  videoFilters: UiVideoFilter[]
+  screenCast: UiScreenCastStatus
+  virtualDisplay: UiVirtualDisplayStatus
+  settings: UiSettings
 }
 
 type ResponseMessage = {

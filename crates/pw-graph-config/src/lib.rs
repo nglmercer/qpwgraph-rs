@@ -9,7 +9,9 @@ mod windows;
 #[cfg(test)]
 mod tests;
 
-pub use app::{config_dir, config_path, AppConfig, PersistedEffect, PersistedRelayPeer};
+pub use app::{
+    config_dir, config_path, node_layout_key, AppConfig, PersistedEffect, PersistedRelayPeer,
+};
 pub use error::ConfigError;
 pub use modes::{AudioDirection, RelayMode};
 pub use pw_graph_core::NodeAppearance;

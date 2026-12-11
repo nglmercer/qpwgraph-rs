@@ -1,20 +1,21 @@
 import { defineStore } from "pinia"
 import { GraphClient } from "@/bridge/client"
 import { mockSnapshot } from "@/bridge/mock"
-import type { UiLink, UiNode, UiSnapshot } from "@/bridge/types"
+import type { UiLink, UiNode, UiSettings, UiSnapshot } from "@/bridge/types"
 
 const client = new GraphClient()
 
 export const useGraphStore = defineStore("graph", {
   state: () => ({
+    panX: 48,
+    panY: 48,
+    zoom: 1,
     snapshot: mockSnapshot() as UiSnapshot,
     status: "browser mock",
     selectedNodeIds: new Set<string>(),
     selectedLinkId: null as string | null,
     pendingPortId: null as string | null,
     pointerWorld: { x: 0, y: 0 },
-    pan: { x: 24, y: 24 },
-    zoom: 1,
     connected: false,
   }),
   getters: {
@@ -44,33 +45,54 @@ export const useGraphStore = defineStore("graph", {
       }
       client.connect(url)
     },
+    async refresh() {
+      if (!this.connected) return
+      await client.request("getSnapshot", {})
+    },
     async connectPorts(outputPort: string, inputPort: string) {
       const exists = this.snapshot.links.some((link) => link.outputPort === outputPort && link.inputPort === inputPort)
-      if (exists) return
+      if (exists) return true
       if (!this.connected) {
         this.addLocalLink(outputPort, inputPort)
-        return
+        return true
       }
       try {
         await client.request("connect", { outputPort, inputPort })
+        return true
       } catch (error) {
         this.status = error instanceof Error ? error.message : String(error)
+        return false
+      }
+    },
+    async disconnectLink(link: string) {
+      if (!this.connected) {
+        this.snapshot.links = this.snapshot.links.filter((candidate) => candidate.id !== link)
+        if (this.selectedLinkId === link) this.selectedLinkId = null
+        return true
+      }
+      if (this.selectedLinkId === link) this.selectedLinkId = null
+      try {
+        await client.request("disconnect", { link })
+        return true
+      } catch (error) {
+        this.status = error instanceof Error ? error.message : String(error)
+        return false
       }
     },
     async disconnectSelected() {
       if (!this.selectedLinkId) return
-      if (!this.connected) {
-        this.snapshot.links = this.snapshot.links.filter((link) => link.id !== this.selectedLinkId)
-        this.selectedLinkId = null
-        return
-      }
-      const link = this.selectedLinkId
-      this.selectedLinkId = null
-      try {
-        await client.request("disconnect", { link })
-      } catch (error) {
-        this.status = error instanceof Error ? error.message : String(error)
-      }
+      await this.disconnectLink(this.selectedLinkId)
+    },
+    async disconnectAll() {
+      const links = this.snapshot.links.filter((link) => link.mutable).map((link) => link.id)
+      for (const link of links) await this.disconnectLink(link)
+    },
+    async disconnectNode(nodeId: string) {
+      const node = this.nodeById(nodeId)
+      if (!node) return
+      const portIds = new Set(node.ports.map((port) => port.id))
+      const links = this.snapshot.links.filter((link) => portIds.has(link.outputPort) || portIds.has(link.inputPort)).map((link) => link.id)
+      for (const link of links) await this.disconnectLink(link)
     },
     async moveNode(node: string, x: number, y: number) {
       const target = this.nodeById(node)
@@ -96,6 +118,150 @@ export const useGraphStore = defineStore("graph", {
           this.status = error instanceof Error ? error.message : String(error)
         }
       }
+    },
+    async createEffect(effectId: string, x?: number, y?: number) {
+      if (!this.connected) throw new Error("service is not connected")
+      try {
+        await client.request("createEffect", { effectId, ...(x === undefined ? {} : { x }), ...(y === undefined ? {} : { y }) })
+      } catch (error) {
+        this.status = error instanceof Error ? error.message : String(error)
+        throw error
+      }
+    },
+    async setEffectEnabled(instanceId: string, enabled: boolean) {
+      if (!this.connected) return
+      try {
+        await client.request("setEffectEnabled", { instanceId, enabled })
+      } catch (error) {
+        this.status = error instanceof Error ? error.message : String(error)
+      }
+    },
+    async setEffectParameter(instanceId: string, parameter: string, value: number) {
+      const instance = this.snapshot.effectInstances.find((candidate) => candidate.instanceId === instanceId)
+      if (instance) instance.parameters[parameter] = value
+      if (!this.connected) return
+      try {
+        await client.request("setEffectParameter", { instanceId, parameter, value })
+      } catch (error) {
+        this.status = error instanceof Error ? error.message : String(error)
+      }
+    },
+    async removeEffect(instanceId: string) {
+      if (!this.connected) return
+      try {
+        await client.request("removeEffect", { instanceId })
+      } catch (error) {
+        this.status = error instanceof Error ? error.message : String(error)
+      }
+    },
+    recorderForNode(nodeId: string) {
+      return this.snapshot.recorders.find((recorder) => recorder.nodeId === nodeId)
+    },
+    async createRecorder(x?: number, y?: number) {
+      if (!this.connected) throw new Error("service is not connected")
+      try {
+        await client.request("createRecorder", { ...(x === undefined ? {} : { x }), ...(y === undefined ? {} : { y }) })
+      } catch (error) {
+        this.status = error instanceof Error ? error.message : String(error)
+        throw error
+      }
+    },
+    async recorderAction(action: "removeRecorder" | "startRecording" | "stopRecording" | "discardRecording" | "saveRecording", recorder: string, path?: string) {
+      if (!this.connected) return
+      try {
+        await client.request(action, { recorder, ...(path === undefined ? {} : { path }) })
+      } catch (error) {
+        this.status = error instanceof Error ? error.message : String(error)
+      }
+    },
+    async patchbayAction(action: "savePatchbay" | "loadPatchbay" | "snapshotPatchbay", pinned?: boolean) {
+      if (!this.connected) throw new Error("service is not connected")
+      await client.request(action, { ...(pinned === undefined ? {} : { pinned }) })
+    },
+    async setPatchbayActivated(activated: boolean) {
+      if (!this.connected) return
+      await client.request("setPatchbayActivated", { activated })
+    },
+    async setPatchbayRulePinned(index: number, pinned: boolean) {
+      if (!this.connected) return
+      await client.request("setPatchbayRulePinned", { index, pinned })
+    },
+    async removePatchbayRule(index: number) {
+      if (!this.connected) return
+      await client.request("removePatchbayRule", { index })
+    },
+    async addPatchbayRule(outputNode: string, outputPort: string, inputNode: string, inputPort: string) {
+      if (!this.connected) return
+      await client.request("addPatchbayRule", { outputNode, outputPort, inputNode, inputPort })
+    },
+    async setPatchbayRule(index: number, outputNode: string, outputPort: string, inputNode: string, inputPort: string) {
+      if (!this.connected) return
+      await client.request("setPatchbayRule", { index, outputNode, outputPort, inputNode, inputPort })
+    },
+    async savePatchbayProfile(name: string) {
+      if (!this.connected) throw new Error("service is not connected")
+      await client.request("savePatchbayProfile", { name })
+    },
+    async loadPatchbayProfile(name: string) {
+      if (!this.connected) throw new Error("service is not connected")
+      await client.request("loadPatchbayProfile", { name })
+    },
+    videoFilterForNode(nodeId: string) {
+      return this.snapshot.videoFilters.find((filter) => filter.nodeId === nodeId)
+    },
+    async createVideoFilter(filterId: string, x?: number, y?: number) {
+      if (!this.connected) throw new Error("service is not connected")
+      const payload: Record<string, unknown> = { filterId, ...(x === undefined ? {} : { x }), ...(y === undefined ? {} : { y }) }
+      if (filterId === "crop") payload.crop = [0, 0, 640, 480]
+      if (filterId === "scale") payload.scale = [640, 480]
+      await client.request("createVideoFilter", payload)
+    },
+    async removeVideoFilter(instanceId: string) {
+      if (!this.connected) return
+      await client.request("removeVideoFilter", { instanceId })
+    },
+    async setVideoFilterEnabled(instanceId: string, enabled: boolean) {
+      if (!this.connected) return
+      await client.request("setVideoFilterEnabled", { instanceId, enabled })
+    },
+    async saveConfig(settings: UiSettings) {
+      if (!this.connected) throw new Error("service is not connected")
+      await client.request("saveConfig", { settings })
+    },
+    async setNodeAppearance(node: string, customName: string, color: string, collapsed: boolean) {
+      const target = this.nodeById(node)
+      if (target) {
+        target.collapsed = collapsed
+        target.customName = customName || undefined
+        target.customColor = color || undefined
+      }
+      if (!this.connected) return
+      try {
+        await client.request("setNodeAppearance", { node, customName, color, collapsed })
+      } catch (error) {
+        this.status = error instanceof Error ? error.message : String(error)
+        throw error
+      }
+    },
+    async getVideoPreview(target: string) {
+      if (!this.connected) throw new Error("service is not connected")
+      return client.request<{ preview?: { image?: string | null; status?: string } }>("getVideoPreview", { target })
+    },
+    async startScreenCast(source: "monitor" | "window" | "virtual") {
+      if (!this.connected) return
+      await client.request("startScreenCast", { source })
+    },
+    async stopScreenCast() {
+      if (!this.connected) return
+      await client.request("stopScreenCast", {})
+    },
+    async createVirtualDisplay() {
+      if (!this.connected) return
+      await client.request("createVirtualDisplay", {})
+    },
+    async stopVirtualDisplay() {
+      if (!this.connected) return
+      await client.request("stopVirtualDisplay", {})
     },
     async setMuted(node: string, muted: boolean) {
       const target = this.nodeById(node)

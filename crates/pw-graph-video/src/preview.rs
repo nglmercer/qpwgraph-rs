@@ -133,7 +133,13 @@ pub fn video_frame_to_rgba_bytes(frame: &VideoFrame) -> Option<Vec<u8>> {
             out.copy_from_slice(frame.bytes());
         }
         VideoPixelFormat::Rgbx => {
-            for (src, dst) in frame.bytes().chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+            for (src, dst) in frame
+                .bytes()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(out.as_chunks_mut::<4>().0.iter_mut())
+            {
                 dst[0] = src[0];
                 dst[1] = src[1];
                 dst[2] = src[2];
@@ -141,7 +147,13 @@ pub fn video_frame_to_rgba_bytes(frame: &VideoFrame) -> Option<Vec<u8>> {
             }
         }
         VideoPixelFormat::Bgrx => {
-            for (src, dst) in frame.bytes().chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+            for (src, dst) in frame
+                .bytes()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(out.as_chunks_mut::<4>().0.iter_mut())
+            {
                 dst[0] = src[2];
                 dst[1] = src[1];
                 dst[2] = src[0];

@@ -1,11 +1,11 @@
 import type { UiSnapshot } from "./types"
 
-type CommandPayload = Record<string, string | number | boolean>
+type CommandPayload = Record<string, unknown>
 
 export class GraphClient {
   private socket: WebSocket | null = null
   private nextId = 1
-  private pending = new Map<number, { resolve: () => void; reject: (error: Error) => void }>()
+  private pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
   onSnapshot: ((snapshot: UiSnapshot) => void) | null = null
   onStatus: ((status: string) => void) | null = null
   onConnection: ((connected: boolean) => void) | null = null
@@ -42,7 +42,7 @@ export class GraphClient {
         this.pending.delete(message.id)
         if (message.ok) {
           if (message.snapshot) this.onSnapshot?.(message.snapshot)
-          pending.resolve()
+          pending.resolve(message)
         } else pending.reject(new Error(message.error ?? "request failed"))
       } else if (message.type === "event" && message.event === "snapshot") {
         this.onSnapshot?.(message.snapshot)
@@ -50,15 +50,15 @@ export class GraphClient {
     }
   }
 
-  request(type: string, payload: CommandPayload) {
+  request<T = void>(type: string, payload: CommandPayload): Promise<T> {
     const socket = this.socket
     if (!socket || socket.readyState !== WebSocket.OPEN) {
       return Promise.reject(new Error("service is not connected"))
     }
     const id = this.nextId++
     socket.send(JSON.stringify({ id, type, ...payload }))
-    return new Promise<void>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject })
+    return new Promise<T>((resolve, reject) => {
+      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject })
     })
   }
 }

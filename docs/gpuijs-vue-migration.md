@@ -1,22 +1,49 @@
 # Plan de migración a Vue + Tailwind + gpuijs
 
-Estado: primer slice funcional implementado; las fases de efectos, patchbay,
-preferencias, relay, grabación, vídeo, empaquetado y sustitución de Slint siguen
+Estado: el slice Vue ya cubre el shell visual, canvas avanzado, efectos,
+patchbay, grabación, vídeo y persistencia principal. Todavía no debe
+considerarse sustitución completa de Slint: relay real, metering nativo en vivo,
+recovery de grabaciones, i18n, tray, empaquetado multiplataforma y Windows siguen
 pendientes.
 
-## Estado del primer slice
+## Estado actual del slice
 
-Ya existe una implementación inicial en esta rama:
+Ya existe una implementación funcional en esta rama:
 
 - `crates/pw-graph-ui-protocol`: contrato serializable con IDs de grafo como
   strings para no perder precisión en JavaScript.
 - `crates/pw-graph-ui-service`: servicio local WebSocket/JSON con backend demo
-  y comandos `getSnapshot`, `connect`, `disconnect`, `moveNode`, `setVolume` y
-  `setMuted`.
+  o vivo. Expone grafo, volumen/mute, efectos, grabadores, patchbay con
+  reconciliación persistente, vídeo/captura/preview, apariencia de nodos,
+  posiciones y preferencias de configuración.
 - `apps/desktop`: app Vue 3 + Pinia + Tailwind con iteración Vite en navegador
   y entrada nativa gpuijs.
-- Canvas MVP con pan, zoom, selección, arrastre de nodos, conexión entre
-  puertos, desconexión con Delete/Backspace, volumen/mute y minimapa.
+- Canvas con pan, zoom, selección múltiple/box-select, arrastre de nodos,
+  conexión y reconexión de extremos, modo easy-connect, historial undo/redo,
+  volume/mute, minimapa, filtro por medio y búsqueda.
+- Shell con navigation rail, status bar, tooltips, toast, atajos y diálogos de
+  preferencias, historial, shortcuts, efectos/vídeo, apariencia, diagnósticos,
+  relay y preview de vídeo.
+
+Persistencia implementada en el servicio:
+
+- `Ctrl+S` guarda posiciones usando claves estables de nodo (`node_layout_key`),
+  zoom, filtros, escalas de texto, opciones de patchbay y preferencias de
+  grabación.
+- El panel de apariencia persiste nombre/color/collapse por clave estable, no
+  por ID transitorio.
+- Los perfiles patchbay pueden guardarse/cargarse desde la UI y las reglas se
+  pueden añadir, editar, fijar y eliminar.
+
+Restos conocidos antes de borrar Slint:
+
+1. Relay todavía es principalmente presentación; el protocolo no expresa
+   pairing/QR real, peers, PIN ni trust.
+2. Los medidores visuales derivan del volumen hasta exponer `audio_meters` como
+   stream de alta frecuencia.
+3. Recovery de recordings, file picker completo para patchbay, diagnósticos
+   nativos completos e i18n/tray/empaquetado siguen incompletos.
+4. gpuijs/npm Linux y Windows siguen siendo bloqueos de plataforma.
 
 Desarrollo local:
 

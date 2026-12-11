@@ -2,15 +2,25 @@ mod icons;
 
 use icons::icon_data_url_with_parent;
 use pw_graph_app_core::CompositeDriver;
-use pw_graph_backend::{DemoDriver, GraphDriver};
-use pw_graph_config::{config_path, AppConfig};
-use pw_graph_core::{Graph, LinkId, NodeId, PortId};
+use pw_graph_backend::{
+    video::{
+        ScreenCastRequest, ScreenCastSource, VideoDriver, VideoFilterRequest, VideoNodeState,
+        VirtualDisplayRequest,
+    },
+    DemoDriver, EffectDriver, EffectNodeRequest, GraphDriver, RecorderCreateRequest,
+    RecorderDriver, RecorderId,
+};
+use pw_graph_config::{config_path, node_layout_key, AppConfig};
+use pw_graph_core::{Graph, LinkId, NodeAppearance, NodeId, PortId};
+use pw_graph_effects::ChannelPolicy;
 use pw_graph_patchbay::{Patchbay, PatchbayReconciler};
 use pw_graph_ui_protocol::{
-    UiAudioState, UiCapabilities, UiLink, UiNode, UiPort, UiRequest, UiSnapshot,
-    UI_PROTOCOL_VERSION,
+    UiAudioState, UiCapabilities, UiEffectDescriptor, UiEffectInstance, UiEffectParameter, UiLink,
+    UiNode, UiPatchbayRule, UiPort, UiRecorder, UiRequest, UiScreenCastStatus, UiSettings,
+    UiSnapshot, UiVideoFilter, UiVirtualDisplayStatus, UI_PROTOCOL_VERSION,
 };
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
@@ -141,10 +151,286 @@ impl ServiceBackend {
         }
     }
 
+    fn node_capabilities(&self, node: NodeId) -> pw_graph_backend::NodeCapabilities {
+        match self {
+            Self::Demo(driver) => driver.node_capabilities(node),
+            Self::Live(driver) => driver.node_capabilities(node),
+        }
+    }
+
     fn refresh_if_needed(&mut self) -> pw_graph_backend::BackendResult<Vec<pw_graph_core::Node>> {
         match self {
             Self::Demo(driver) => driver.refresh_if_needed(),
             Self::Live(driver) => driver.refresh_if_needed(),
+        }
+    }
+
+    fn create_effect_node(
+        &mut self,
+        effect_id: &str,
+        x: Option<f32>,
+        y: Option<f32>,
+    ) -> pw_graph_backend::BackendResult<pw_graph_backend::EffectInstance> {
+        let descriptor = self
+            .effect_descriptors()
+            .into_iter()
+            .find(|descriptor| descriptor.id == effect_id)
+            .ok_or_else(|| {
+                pw_graph_backend::BackendError::Native(format!("unknown effect {effect_id}"))
+            })?;
+        let parameters = descriptor
+            .parameters
+            .iter()
+            .map(|parameter| (parameter.id.clone(), parameter.default))
+            .collect();
+        let effect_count = self.effect_instances().len();
+        let request = EffectNodeRequest {
+            instance_id: format!("{}-{}", effect_id, effect_count + 1),
+            effect_id: effect_id.to_owned(),
+            module_path: None,
+            enabled: true,
+            parameters,
+            channel_policy: ChannelPolicy::Auto,
+            position: [
+                x.unwrap_or(160.0 + effect_count as f32 * 48.0),
+                y.unwrap_or(120.0),
+            ],
+        };
+        match self {
+            Self::Demo(driver) => driver.create_effect_node(request),
+            Self::Live(driver) => driver.create_effect_node(request),
+        }
+    }
+
+    fn effect_descriptors(&self) -> Vec<pw_graph_effects::EffectDescriptor> {
+        match self {
+            Self::Demo(driver) => driver.effect_descriptors(),
+            Self::Live(driver) => driver.effect_descriptors(),
+        }
+    }
+
+    fn effect_instances(&self) -> Vec<pw_graph_backend::EffectInstance> {
+        match self {
+            Self::Demo(driver) => driver.effect_instances(),
+            Self::Live(driver) => driver.effect_instances(),
+        }
+    }
+
+    fn set_effect_enabled(
+        &mut self,
+        instance_id: &str,
+        enabled: bool,
+    ) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.set_effect_enabled(instance_id, enabled),
+            Self::Live(driver) => driver.set_effect_enabled(instance_id, enabled),
+        }
+    }
+
+    fn set_effect_parameter(
+        &mut self,
+        instance_id: &str,
+        parameter: &str,
+        value: f32,
+    ) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.set_effect_parameter(instance_id, parameter, value),
+            Self::Live(driver) => driver.set_effect_parameter(instance_id, parameter, value),
+        }
+    }
+
+    fn remove_effect(&mut self, instance_id: &str) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.remove_effect(instance_id),
+            Self::Live(driver) => driver.remove_effect(instance_id),
+        }
+    }
+
+    fn create_recorder(
+        &mut self,
+        x: Option<f32>,
+        y: Option<f32>,
+    ) -> pw_graph_backend::BackendResult<pw_graph_backend::RecorderInstance> {
+        let request = RecorderCreateRequest {
+            position: [x.unwrap_or(260.0), y.unwrap_or(180.0)],
+            ..RecorderCreateRequest::default()
+        };
+        match self {
+            Self::Demo(driver) => driver.create_recorder(request),
+            Self::Live(driver) => driver.create_recorder(request),
+        }
+    }
+
+    fn remove_recorder(&mut self, id: RecorderId) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.remove_recorder(id),
+            Self::Live(driver) => driver.remove_recorder(id),
+        }
+    }
+
+    fn start_recording(&mut self, id: RecorderId) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.start_recording(id),
+            Self::Live(driver) => driver.start_recording(id),
+        }
+    }
+
+    fn stop_recording(
+        &mut self,
+        id: RecorderId,
+    ) -> pw_graph_backend::BackendResult<pw_graph_backend::RecorderResult> {
+        match self {
+            Self::Demo(driver) => driver.stop_recording(id),
+            Self::Live(driver) => driver.stop_recording(id),
+        }
+    }
+
+    fn discard_recording(&mut self, id: RecorderId) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.discard_recording(id),
+            Self::Live(driver) => driver.discard_recording(id),
+        }
+    }
+
+    fn save_recording(
+        &mut self,
+        id: RecorderId,
+        destination: &std::path::Path,
+    ) -> pw_graph_backend::BackendResult<std::path::PathBuf> {
+        match self {
+            Self::Demo(driver) => driver.save_recording(id, destination),
+            Self::Live(driver) => driver.save_recording(id, destination),
+        }
+    }
+
+    fn recorder_status(
+        &self,
+        id: RecorderId,
+    ) -> pw_graph_backend::BackendResult<pw_graph_backend::RecorderStatus> {
+        match self {
+            Self::Demo(driver) => driver.recorder_status(id),
+            Self::Live(driver) => driver.recorder_status(id),
+        }
+    }
+
+    fn create_video_filter(
+        &mut self,
+        request: VideoFilterRequest,
+    ) -> pw_graph_backend::BackendResult<pw_graph_backend::video::VideoFilterInstance> {
+        match self {
+            Self::Demo(driver) => driver.create_video_filter(request),
+            Self::Live(driver) => driver.create_video_filter(request),
+        }
+    }
+
+    fn remove_video_filter(&mut self, instance_id: &str) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.remove_video_filter(instance_id),
+            Self::Live(driver) => driver.remove_video_filter(instance_id),
+        }
+    }
+
+    fn set_video_filter_enabled(
+        &mut self,
+        instance_id: &str,
+        enabled: bool,
+    ) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.set_video_filter_enabled(instance_id, enabled),
+            Self::Live(driver) => driver.set_video_filter_enabled(instance_id, enabled),
+        }
+    }
+
+    fn video_filters(&self) -> Vec<pw_graph_backend::video::VideoFilterInstance> {
+        match self {
+            Self::Demo(driver) => driver.video_filters(),
+            Self::Live(driver) => driver.video_filters(),
+        }
+    }
+
+    fn video_preview(
+        &self,
+        instance_id: &str,
+    ) -> Option<pw_graph_backend::video::VideoPreviewHandle> {
+        match self {
+            Self::Demo(driver) => driver.video_preview(instance_id),
+            Self::Live(driver) => driver.video_preview(instance_id),
+        }
+    }
+
+    fn screen_cast_preview(&self) -> Option<pw_graph_backend::video::VideoPreviewHandle> {
+        match self {
+            Self::Demo(driver) => driver.screen_cast_preview(),
+            Self::Live(driver) => driver.screen_cast_preview(),
+        }
+    }
+
+    fn screen_cast_node(&self) -> Option<NodeId> {
+        match self {
+            Self::Demo(driver) => driver.screen_cast_node(),
+            Self::Live(driver) => driver.screen_cast_node(),
+        }
+    }
+
+    fn video_node_info(&self, node: NodeId) -> Option<pw_graph_backend::video::VideoNodeInfo> {
+        match self {
+            Self::Demo(driver) => driver.video_node_info(node),
+            Self::Live(driver) => driver.video_node_info(node),
+        }
+    }
+
+    fn start_screen_cast(
+        &mut self,
+        request: ScreenCastRequest,
+    ) -> pw_graph_backend::BackendResult<pw_graph_backend::video::ScreenCastStatus> {
+        match self {
+            Self::Demo(driver) => driver.start_screen_cast(request),
+            Self::Live(driver) => driver.start_screen_cast(request),
+        }
+    }
+
+    fn stop_screen_cast(&mut self) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.stop_screen_cast(),
+            Self::Live(driver) => driver.stop_screen_cast(),
+        }
+    }
+
+    fn screen_cast_status(&self) -> pw_graph_backend::video::ScreenCastStatus {
+        match self {
+            Self::Demo(driver) => driver.screen_cast_status(),
+            Self::Live(driver) => driver.screen_cast_status(),
+        }
+    }
+
+    fn create_virtual_display(
+        &mut self,
+        request: VirtualDisplayRequest,
+    ) -> pw_graph_backend::BackendResult<pw_graph_backend::video::VirtualDisplayStatus> {
+        match self {
+            Self::Demo(driver) => driver.create_virtual_display(request),
+            Self::Live(driver) => driver.create_virtual_display(request),
+        }
+    }
+
+    fn stop_virtual_display(&mut self) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.stop_virtual_display(),
+            Self::Live(driver) => driver.stop_virtual_display(),
+        }
+    }
+
+    fn virtual_display_status(&self) -> pw_graph_backend::video::VirtualDisplayStatus {
+        match self {
+            Self::Demo(driver) => driver.virtual_display_status(),
+            Self::Live(driver) => driver.virtual_display_status(),
+        }
+    }
+
+    fn as_driver(&self) -> &dyn GraphDriver {
+        match self {
+            Self::Demo(driver) => driver.as_ref(),
+            Self::Live(driver) => driver,
         }
     }
 
@@ -161,13 +447,23 @@ struct ServiceState {
     patchbay: Patchbay,
     patchbay_path: Option<std::path::PathBuf>,
     reconciler: PatchbayReconciler,
+    patchbay_activated: bool,
     graph_generation: u64,
     last_snapshot_fingerprint: Option<u64>,
+    recorder_nodes: BTreeMap<RecorderId, NodeId>,
+    config: AppConfig,
+    config_path: Option<std::path::PathBuf>,
 }
 
 impl ServiceState {
     fn open(demo: bool) -> (Self, String) {
         let (backend, backend_name) = ServiceBackend::open(demo);
+        let (config, config_file) = if demo {
+            (AppConfig::default(), None)
+        } else {
+            let path = config_path("qpwgraph-rs");
+            (AppConfig::load_from(&path).unwrap_or_default(), Some(path))
+        };
         let (patchbay, patchbay_path) = if demo {
             (Patchbay::new("demo"), None)
         } else {
@@ -182,11 +478,24 @@ impl ServiceState {
                 patchbay,
                 patchbay_path,
                 reconciler,
+                patchbay_activated: config.patchbay_activated,
                 graph_generation: 0,
                 last_snapshot_fingerprint: None,
+                recorder_nodes: BTreeMap::new(),
+                config,
+                config_path: config_file,
             },
             backend_name,
         )
+    }
+
+    fn save_config(&self) {
+        let Some(path) = &self.config_path else {
+            return;
+        };
+        if let Err(error) = self.config.save_to(path) {
+            eprintln!("could not save config {}: {error}", path.display());
+        }
     }
 
     fn save_patchbay(&self) {
@@ -339,7 +648,7 @@ fn reconcile_loop(state: SharedState, peers: Peers) {
                 state.reconciler.mark_dirty(now);
             }
 
-            let reconcile_result = {
+            let reconcile_result = if state.patchbay_activated {
                 let service_state = &mut *state;
                 let patchbay = &service_state.patchbay;
                 let backend = &mut service_state.backend;
@@ -353,6 +662,8 @@ fn reconcile_loop(state: SharedState, peers: Peers) {
                     now,
                     graph_generation,
                 )
+            } else {
+                Ok(None)
             };
             match reconcile_result {
                 Ok(Some(report)) => {
@@ -371,7 +682,15 @@ fn reconcile_loop(state: SharedState, peers: Peers) {
                     json!({
                         "type": "event",
                         "event": "snapshot",
-                        "snapshot": snapshot(&state.backend),
+                        "snapshot": snapshot(
+                        &state.backend,
+                        &state.recorder_nodes,
+                        &state.patchbay,
+                        state.patchbay_activated,
+                        state.patchbay_path.as_deref(),
+                        state.reconciler.last_report(),
+                        &state.config,
+                    ),
                     })
                     .to_string(),
                 )
@@ -451,12 +770,52 @@ fn handle_client(stream: TcpStream, state: SharedState, peers: Peers, backend_na
             }
         };
         let request_id = request.id();
+        if let UiRequest::GetVideoPreview { target, .. } = &request {
+            match preview_response(&state, target) {
+                Ok((image, status)) => {
+                    send(
+                        &mut socket,
+                        json!({
+                            "type": "response",
+                            "id": request_id,
+                            "ok": true,
+                            "preview": {
+                                "image": image,
+                                "status": status,
+                            },
+                        })
+                        .to_string(),
+                    );
+                }
+                Err(error) => {
+                    send(
+                        &mut socket,
+                        json!({
+                            "type": "response",
+                            "id": request_id,
+                            "ok": false,
+                            "error": error,
+                        })
+                        .to_string(),
+                    );
+                }
+            }
+            continue;
+        }
         let result = process_request(request, &state);
         match result {
             Ok(()) => {
                 let response_snapshot = {
                     let state = state.lock().unwrap();
-                    snapshot(&state.backend)
+                    snapshot(
+                        &state.backend,
+                        &state.recorder_nodes,
+                        &state.patchbay,
+                        state.patchbay_activated,
+                        state.patchbay_path.as_deref(),
+                        state.reconciler.last_report(),
+                        &state.config,
+                    )
                 };
                 send(
                     &mut socket,
@@ -484,6 +843,75 @@ fn handle_client(stream: TcpStream, state: SharedState, peers: Peers, backend_na
             }
         }
     }
+}
+
+fn preview_response(state: &SharedState, target: &str) -> Result<(Option<String>, String), String> {
+    let state = state.lock().unwrap();
+    let preview = if target == "capture" {
+        state.backend.screen_cast_preview()
+    } else {
+        state.backend.video_preview(target)
+    };
+    let Some(preview) = preview else {
+        return Err("video preview is not available".to_owned());
+    };
+    let status = match preview.state() {
+        pw_graph_video::preview::PreviewState::Idle => "idle".to_owned(),
+        pw_graph_video::preview::PreviewState::Live => preview
+            .spec()
+            .map(|spec| {
+                format!(
+                    "{}x{}@{:.0} {}",
+                    spec.width,
+                    spec.height,
+                    spec.fps_f64(),
+                    spec.format.as_str()
+                )
+            })
+            .unwrap_or_else(|| "live".to_owned()),
+        pw_graph_video::preview::PreviewState::Ended => "ended".to_owned(),
+        pw_graph_video::preview::PreviewState::Error(error) => format!("error: {error}"),
+    };
+    let image = preview.latest().and_then(|frame| {
+        let rgba = pw_graph_video::preview::video_frame_to_rgba_bytes(&frame)?;
+        bmp_data_url(&rgba, frame.width(), frame.height())
+    });
+    Ok((image, status))
+}
+
+fn bmp_data_url(rgba: &[u8], width: u32, height: u32) -> Option<String> {
+    const MAX_DIMENSION: u32 = 640;
+    let scale = width.max(height).div_ceil(MAX_DIMENSION).max(1);
+    let out_width = (width / scale).max(1) as usize;
+    let out_height = (height / scale).max(1) as usize;
+    let row_size = out_width.checked_mul(3)?.checked_add(3)? & !3;
+    let pixel_bytes = row_size.checked_mul(out_height)?;
+    let file_size = 54usize.checked_add(pixel_bytes)?;
+    let mut bytes = vec![0u8; file_size];
+    bytes[0..2].copy_from_slice(b"BM");
+    bytes[2..6].copy_from_slice(&(file_size as u32).to_le_bytes());
+    bytes[10..14].copy_from_slice(&54u32.to_le_bytes());
+    bytes[14..18].copy_from_slice(&40u32.to_le_bytes());
+    bytes[18..22].copy_from_slice(&(out_width as i32).to_le_bytes());
+    bytes[22..26].copy_from_slice(&(out_height as i32).to_le_bytes());
+    bytes[26..28].copy_from_slice(&1u16.to_le_bytes());
+    bytes[28..30].copy_from_slice(&24u16.to_le_bytes());
+    for y in 0..out_height {
+        for x in 0..out_width {
+            let src_x = ((x as u32) * scale).min(width - 1) as usize;
+            let src_y = ((y as u32) * scale).min(height - 1) as usize;
+            let src = (src_y * width as usize + src_x) * 4;
+            let dst_y = out_height - 1 - y;
+            let dst = 54 + dst_y * row_size + x * 3;
+            bytes[dst] = rgba.get(src + 2).copied()?;
+            bytes[dst + 1] = rgba.get(src + 1).copied()?;
+            bytes[dst + 2] = rgba.get(src).copied()?;
+        }
+    }
+    Some(format!(
+        "data:image/bmp;base64,{}",
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
+    ))
 }
 
 fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String> {
@@ -558,7 +986,392 @@ fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String
                 .set_node_mute(node, muted)
                 .map_err(|error| error.to_string())
         }
+        UiRequest::CreateEffect {
+            effect_id, x, y, ..
+        } => state
+            .lock()
+            .unwrap()
+            .backend
+            .create_effect_node(&effect_id, x, y)
+            .map(|_| ())
+            .map_err(|error| error.to_string()),
+        UiRequest::SetEffectEnabled {
+            instance_id,
+            enabled,
+            ..
+        } => state
+            .lock()
+            .unwrap()
+            .backend
+            .set_effect_enabled(&instance_id, enabled)
+            .map_err(|error| error.to_string()),
+        UiRequest::SetEffectParameter {
+            instance_id,
+            parameter,
+            value,
+            ..
+        } => state
+            .lock()
+            .unwrap()
+            .backend
+            .set_effect_parameter(&instance_id, &parameter, value)
+            .map_err(|error| error.to_string()),
+        UiRequest::RemoveEffect { instance_id, .. } => state
+            .lock()
+            .unwrap()
+            .backend
+            .remove_effect(&instance_id)
+            .map_err(|error| error.to_string()),
+        UiRequest::CreateRecorder { x, y, .. } => {
+            let mut state = state.lock().unwrap();
+            let instance = state
+                .backend
+                .create_recorder(x, y)
+                .map_err(|error| error.to_string())?;
+            state.recorder_nodes.insert(instance.id, instance.node_id);
+            Ok(())
+        }
+        UiRequest::RemoveRecorder { recorder, .. } => {
+            let recorder = parse_recorder(&recorder)?;
+            let mut state = state.lock().unwrap();
+            state
+                .backend
+                .remove_recorder(recorder)
+                .map_err(|error| error.to_string())?;
+            state.recorder_nodes.remove(&recorder);
+            Ok(())
+        }
+        UiRequest::StartRecording { recorder, .. } => {
+            let recorder = parse_recorder(&recorder)?;
+            state
+                .lock()
+                .unwrap()
+                .backend
+                .start_recording(recorder)
+                .map_err(|error| error.to_string())
+        }
+        UiRequest::StopRecording { recorder, .. } => {
+            let recorder = parse_recorder(&recorder)?;
+            state
+                .lock()
+                .unwrap()
+                .backend
+                .stop_recording(recorder)
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        }
+        UiRequest::DiscardRecording { recorder, .. } => {
+            let recorder = parse_recorder(&recorder)?;
+            state
+                .lock()
+                .unwrap()
+                .backend
+                .discard_recording(recorder)
+                .map_err(|error| error.to_string())
+        }
+        UiRequest::SaveRecording { recorder, path, .. } => {
+            let recorder = parse_recorder(&recorder)?;
+            let path = path.map(std::path::PathBuf::from).unwrap_or_else(|| {
+                std::env::temp_dir().join(format!("qpwgraph-recording-{recorder}.wav"))
+            });
+            state
+                .lock()
+                .unwrap()
+                .backend
+                .save_recording(recorder, &path)
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        }
+        UiRequest::SavePatchbay { .. } => {
+            let state = state.lock().unwrap();
+            state.save_patchbay();
+            Ok(())
+        }
+        UiRequest::LoadPatchbay { .. } => {
+            let mut state = state.lock().unwrap();
+            let Some(path) = state.patchbay_path.clone() else {
+                return Err("demo patchbay has no file backing".to_owned());
+            };
+            state.patchbay = Patchbay::load_from(&path).map_err(|error| error.to_string())?;
+            state.reconciler.schedule_now(Instant::now());
+            Ok(())
+        }
+        UiRequest::SnapshotPatchbay { pinned, .. } => {
+            let mut state = state.lock().unwrap();
+            let pinned = pinned.unwrap_or(false);
+            let mut patchbay = state.patchbay.clone();
+            patchbay.snapshot_driver(state.backend.as_driver(), pinned);
+            state.patchbay = patchbay;
+            state.save_patchbay();
+            state.reconciler.schedule_now(Instant::now());
+            Ok(())
+        }
+        UiRequest::SetPatchbayActivated { activated, .. } => {
+            let mut state = state.lock().unwrap();
+            state.patchbay_activated = activated;
+            if activated {
+                state.reconciler.schedule_now(Instant::now());
+            }
+            Ok(())
+        }
+        UiRequest::SetPatchbayRulePinned { index, pinned, .. } => {
+            let mut state = state.lock().unwrap();
+            let Some(rule) = state.patchbay.connections.get_mut(index) else {
+                return Err(format!("unknown patchbay rule {index}"));
+            };
+            rule.pinned = pinned;
+            state.save_patchbay();
+            state.reconciler.schedule_now(Instant::now());
+            Ok(())
+        }
+        UiRequest::RemovePatchbayRule { index, .. } => {
+            let mut state = state.lock().unwrap();
+            if index >= state.patchbay.connections.len() {
+                return Err(format!("unknown patchbay rule {index}"));
+            }
+            state.patchbay.connections.remove(index);
+            state.save_patchbay();
+            Ok(())
+        }
+        UiRequest::SavePatchbayProfile { name, .. } => {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                return Err("profile name is empty".to_owned());
+            }
+            let mut state = state.lock().unwrap();
+            let Some(path) = state.patchbay_path.clone() else {
+                return Err("demo service has no patchbay path".to_owned());
+            };
+            state.patchbay.name = trimmed.to_owned();
+            state.save_patchbay();
+            state
+                .config
+                .patchbay_profiles
+                .insert(trimmed.to_owned(), path.clone());
+            state.config.active_patchbay_profile = trimmed.to_owned();
+            state.save_config();
+            Ok(())
+        }
+        UiRequest::LoadPatchbayProfile { name, .. } => {
+            let mut state = state.lock().unwrap();
+            let Some(path) = state.config.patchbay_profiles.get(name.trim()).cloned() else {
+                return Err(format!("unknown patchbay profile {name}"));
+            };
+            let patchbay = Patchbay::load_from(&path).map_err(|error| error.to_string())?;
+            state.patchbay = patchbay;
+            state.patchbay_path = Some(path);
+            state.config.active_patchbay_profile = name.trim().to_owned();
+            state.reconciler.schedule_now(Instant::now());
+            state.save_config();
+            Ok(())
+        }
+        UiRequest::SaveConfig { settings, .. } => {
+            let mut state = state.lock().unwrap();
+            state.config.language = settings.language.clone();
+            state.config.thumbnail_view = settings.thumbnail_view;
+            state.config.minimap_visible = settings.minimap_visible;
+            state.config.zoom = settings.zoom;
+            state.config.ui_text_scale = settings.ui_text_scale;
+            state.config.panel_text_scale = settings.panel_text_scale;
+            state.config.node_text_scale = settings.node_text_scale;
+            state.config.media_filter = settings.media_filter.clone();
+            state.config.graph_search = settings.graph_search.clone();
+            state.config.sort_type = settings.sort_type.clone();
+            state.config.sort_order = settings.sort_order.clone();
+            state.config.audio_meters = settings.audio_meters.clone();
+            state.config.repel_overlapping_nodes = settings.repel_overlapping_nodes;
+            state.config.connect_through_nodes = settings.connect_through_nodes;
+            state.config.connect_mode = settings.connect_mode.clone();
+            state.config.statusbar = settings.statusbar;
+            state.config.toolbar = settings.toolbar;
+            state.config.patchbay_toolbar = settings.patchbay_toolbar;
+            state.config.patchbay_auto_pin = settings.patchbay_auto_pin;
+            state.config.patchbay_auto_disconnect = settings.patchbay_auto_disconnect;
+            state.config.patchbay_exclusive = settings.patchbay_exclusive;
+            state.config.patchbay_activated = state.patchbay_activated;
+            state.config.recording_save_mode = settings.recording_save_mode.clone();
+            state.config.recording_filename_template = settings.recording_filename_template.clone();
+            state.config.recording_format = settings.recording_format.clone();
+            state.config.recording_dir = settings
+                .recording_dir
+                .as_ref()
+                .filter(|path| !path.trim().is_empty())
+                .map(std::path::PathBuf::from);
+            let mut key_counts = BTreeMap::<String, usize>::new();
+            for node in state.backend.graph().nodes.values() {
+                *key_counts.entry(node_layout_key(node)).or_default() += 1;
+            }
+            state.config.node_positions = state
+                .backend
+                .graph()
+                .nodes
+                .values()
+                .map(|node| (node.id.0.to_string(), node.position))
+                .collect();
+            state.config.node_positions_by_name = state
+                .backend
+                .graph()
+                .nodes
+                .values()
+                .filter_map(|node| {
+                    let key = node_layout_key(node);
+                    (key_counts.get(&key) == Some(&1)).then_some((key, node.position))
+                })
+                .collect();
+            state.save_config();
+            Ok(())
+        }
+        UiRequest::SetNodeAppearance {
+            node,
+            custom_name,
+            color,
+            collapsed,
+            ..
+        } => {
+            let node_id = parse_node(&node)?;
+            let mut state = state.lock().unwrap();
+            let Some(graph_node) = state.backend.graph().node(node_id) else {
+                return Err(format!("unknown node {node}"));
+            };
+            let key = node_layout_key(graph_node);
+            let color = if color.trim().is_empty() {
+                None
+            } else {
+                let hex = color.trim().trim_start_matches('#');
+                if hex.len() != 6 || !hex.chars().all(|character| character.is_ascii_hexdigit()) {
+                    return Err("invalid color; use #RRGGBB".to_owned());
+                }
+                let red = u8::from_str_radix(&hex[0..2], 16).map_err(|error| error.to_string())?;
+                let green =
+                    u8::from_str_radix(&hex[2..4], 16).map_err(|error| error.to_string())?;
+                let blue = u8::from_str_radix(&hex[4..6], 16).map_err(|error| error.to_string())?;
+                Some([red, green, blue, 255])
+            };
+            let existing = state
+                .config
+                .node_view_by_name
+                .get(&key)
+                .cloned()
+                .unwrap_or_default();
+            let appearance = NodeAppearance {
+                collapsed: collapsed.unwrap_or(existing.collapsed),
+                custom_name: (!custom_name.trim().is_empty())
+                    .then(|| custom_name.trim().to_owned()),
+                color,
+            };
+            if appearance == NodeAppearance::default() {
+                state.config.node_view_by_name.remove(&key);
+            } else {
+                state.config.node_view_by_name.insert(key, appearance);
+            }
+            state.save_config();
+            Ok(())
+        }
+        UiRequest::CreateVideoFilter {
+            filter_id,
+            crop,
+            scale,
+            x,
+            y,
+            ..
+        } => {
+            let params = pw_graph_video::filters::FilterParams {
+                crop: crop.map(|[x, y, width, height]| pw_graph_video::filters::CropRect {
+                    x,
+                    y,
+                    width,
+                    height,
+                }),
+                scale: scale
+                    .map(|[width, height]| pw_graph_video::filters::ScaleSize { width, height }),
+            };
+            let mut state = state.lock().unwrap();
+            let existing = state.backend.video_filters().len() + 1;
+            let request = VideoFilterRequest {
+                instance_id: format!("{filter_id}-{existing}"),
+                filter_id,
+                params,
+                position: [x.unwrap_or(260.0), y.unwrap_or(180.0)],
+            };
+            state
+                .backend
+                .create_video_filter(request)
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        }
+        UiRequest::RemoveVideoFilter { instance_id, .. } => state
+            .lock()
+            .unwrap()
+            .backend
+            .remove_video_filter(&instance_id)
+            .map_err(|error| error.to_string()),
+        UiRequest::SetVideoFilterEnabled {
+            instance_id,
+            enabled,
+            ..
+        } => state
+            .lock()
+            .unwrap()
+            .backend
+            .set_video_filter_enabled(&instance_id, enabled)
+            .map_err(|error| error.to_string()),
+        UiRequest::StartScreenCast { source, .. } => {
+            let source = match source.as_str() {
+                "window" => ScreenCastSource::Window,
+                "virtual" => ScreenCastSource::Virtual,
+                _ => ScreenCastSource::Monitor,
+            };
+            state
+                .lock()
+                .unwrap()
+                .backend
+                .start_screen_cast(ScreenCastRequest {
+                    source,
+                    show_cursor: true,
+                    multiple: false,
+                })
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        }
+        UiRequest::StopScreenCast { .. } => state
+            .lock()
+            .unwrap()
+            .backend
+            .stop_screen_cast()
+            .map_err(|error| error.to_string()),
+        UiRequest::CreateVirtualDisplay {
+            width,
+            height,
+            refresh_hz,
+            ..
+        } => {
+            let default = VirtualDisplayRequest::default();
+            state
+                .lock()
+                .unwrap()
+                .backend
+                .create_virtual_display(VirtualDisplayRequest {
+                    width: width.unwrap_or(default.width),
+                    height: height.unwrap_or(default.height),
+                    refresh_hz: refresh_hz.unwrap_or(default.refresh_hz),
+                })
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        }
+        UiRequest::StopVirtualDisplay { .. } => state
+            .lock()
+            .unwrap()
+            .backend
+            .stop_virtual_display()
+            .map_err(|error| error.to_string()),
+        UiRequest::GetVideoPreview { .. } => Ok(()),
     }
+}
+
+fn parse_recorder(value: &str) -> Result<RecorderId, String> {
+    value
+        .parse::<u64>()
+        .map_err(|_| format!("invalid recorder id: {value}"))
 }
 
 fn parse_node(value: &str) -> Result<NodeId, String> {
@@ -609,7 +1422,15 @@ fn drain_outgoing(socket: &mut WebSocket<TcpStream>, incoming: &Receiver<String>
 fn broadcast_snapshot(state: &SharedState, peers: &Peers) {
     let text = {
         let mut state = state.lock().unwrap();
-        let current_snapshot = snapshot(&state.backend);
+        let current_snapshot = snapshot(
+            &state.backend,
+            &state.recorder_nodes,
+            &state.patchbay,
+            state.patchbay_activated,
+            state.patchbay_path.as_deref(),
+            state.reconciler.last_report(),
+            &state.config,
+        );
         state.last_snapshot_fingerprint = Some(snapshot_fingerprint(&state.backend));
         json!({
             "type": "event",
@@ -636,13 +1457,26 @@ fn broadcast_text(text: String, peers: &Peers) {
     }
 }
 
-fn snapshot(driver: &ServiceBackend) -> UiSnapshot {
+fn snapshot(
+    driver: &ServiceBackend,
+    recorder_nodes: &BTreeMap<RecorderId, NodeId>,
+    patchbay: &Patchbay,
+    patchbay_activated: bool,
+    patchbay_path: Option<&std::path::Path>,
+    reconcile_report: &pw_graph_patchbay::ReconcileReport,
+    config: &AppConfig,
+) -> UiSnapshot {
     let capabilities = driver.capabilities();
     let graph = driver.graph();
+    let mut layout_key_counts = BTreeMap::<String, usize>::new();
+    for node in graph.nodes.values() {
+        *layout_key_counts.entry(node_layout_key(node)).or_default() += 1;
+    }
     let nodes = graph
         .nodes
         .values()
         .map(|node| {
+            let volume_max = driver.node_capabilities(node.id).volume_max;
             let audio = driver
                 .node_audio_state(node.id)
                 .map(|state| UiAudioState {
@@ -652,6 +1486,7 @@ fn snapshot(driver: &ServiceBackend) -> UiSnapshot {
                     volume_writable: state.volume_writable,
                     mute_readable: state.mute_readable,
                     mute_writable: state.mute_writable,
+                    volume_max,
                 })
                 .unwrap_or(UiAudioState {
                     volume: None,
@@ -660,6 +1495,7 @@ fn snapshot(driver: &ServiceBackend) -> UiSnapshot {
                     volume_writable: false,
                     mute_readable: false,
                     mute_writable: false,
+                    volume_max,
                 });
             let ports = node
                 .ports
@@ -675,6 +1511,12 @@ fn snapshot(driver: &ServiceBackend) -> UiSnapshot {
                     color: port.port_type.color_hex().to_owned(),
                 })
                 .collect();
+            let layout_key = node_layout_key(node);
+            let appearance = if layout_key_counts.get(&layout_key) == Some(&1) {
+                config.node_view_by_name.get(&layout_key)
+            } else {
+                None
+            };
             UiNode {
                 id: node.id.0.to_string(),
                 name: node.name.clone(),
@@ -689,6 +1531,11 @@ fn snapshot(driver: &ServiceBackend) -> UiSnapshot {
                 application_name: node.identity.application_name.clone(),
                 process_binary: node.identity.process_binary.clone(),
                 process_id: node.identity.process_id,
+                collapsed: appearance.map(|value| value.collapsed).unwrap_or(false),
+                custom_name: appearance.and_then(|value| value.custom_name.clone()),
+                custom_color: appearance
+                    .and_then(|value| value.color)
+                    .map(|[red, green, blue, _]| format!("#{red:02x}{green:02x}{blue:02x}")),
                 audio,
                 ports,
             }
@@ -704,6 +1551,176 @@ fn snapshot(driver: &ServiceBackend) -> UiSnapshot {
             mutable: driver.is_link_mutable(link.id),
         })
         .collect();
+    let effect_descriptors = driver
+        .effect_descriptors()
+        .into_iter()
+        .map(|descriptor| UiEffectDescriptor {
+            id: descriptor.id,
+            name: descriptor.name,
+            vendor: descriptor.vendor,
+            version: descriptor.version,
+            parameters: descriptor
+                .parameters
+                .into_iter()
+                .map(|parameter| UiEffectParameter {
+                    id: parameter.id,
+                    name: parameter.name,
+                    minimum: parameter.minimum,
+                    maximum: parameter.maximum,
+                    default: parameter.default,
+                    unit: parameter.unit,
+                })
+                .collect(),
+        })
+        .collect();
+    let effect_instances = driver
+        .effect_instances()
+        .into_iter()
+        .map(|instance| UiEffectInstance {
+            instance_id: instance.config.instance_id,
+            effect_id: instance.config.effect_id,
+            node_id: instance.node_id.0.to_string(),
+            enabled: instance.config.enabled,
+            parameters: instance.config.parameters,
+            lifecycle: format!("{:?}", instance.lifecycle),
+            health: format!("{:?}", instance.health),
+            error: instance.error,
+            diagnostics: instance.diagnostics,
+        })
+        .collect();
+    let patchbay_rules = patchbay
+        .connections
+        .iter()
+        .enumerate()
+        .map(|(index, rule)| {
+            let status = reconcile_report
+                .rules
+                .iter()
+                .find(|candidate| candidate.rule_index == index)
+                .map(|candidate| candidate.status.label().to_owned())
+                .unwrap_or_else(|| "Saved".to_owned());
+            UiPatchbayRule {
+                index,
+                output_node: rule.output_node.clone(),
+                output_port: rule.output_name.clone(),
+                input_node: rule.input_node.clone(),
+                input_port: rule.input_name.clone(),
+                pinned: rule.pinned,
+                status,
+            }
+        })
+        .collect();
+    let recorders = recorder_nodes
+        .iter()
+        .filter_map(|(id, node_id)| {
+            driver.recorder_status(*id).ok().map(|status| UiRecorder {
+                id: id.to_string(),
+                node_id: node_id.0.to_string(),
+                state: format!("{:?}", status.state),
+                writer_state: format!("{:?}", status.writer_state),
+                elapsed_frames: status.elapsed_frames,
+                sample_rate: status.sample_rate,
+                channels: status.channels,
+                dropped_frames: status.dropped_frames,
+                frames_written: status.frames_written,
+                file_bytes: status.file_bytes,
+                temporary_path: status
+                    .temporary_path
+                    .map(|path| path.to_string_lossy().into_owned()),
+                final_path: status
+                    .final_path
+                    .map(|path| path.to_string_lossy().into_owned()),
+                error: status.error,
+            })
+        })
+        .collect();
+    let video_filters = driver
+        .video_filters()
+        .into_iter()
+        .map(|filter| {
+            let info = driver.video_node_info(filter.node_id);
+            let state = info
+                .as_ref()
+                .map(|info| info.state)
+                .unwrap_or(VideoNodeState::Idle);
+            let counters = info.as_ref().and_then(|info| info.counters.as_ref());
+            let summary = info.as_ref().map(|_info| {
+                let format = counters
+                    .map(|counters| {
+                        if counters.width > 0 && counters.height > 0 {
+                            format!(
+                                "{}x{} · {} frames · {}",
+                                counters.width,
+                                counters.height,
+                                counters.frames_processed,
+                                counters.format
+                            )
+                        } else {
+                            format!("{} frames", counters.frames_processed)
+                        }
+                    })
+                    .unwrap_or_else(|| state.as_str().to_owned());
+                format!("{} · {}", state.as_str(), format)
+            });
+            UiVideoFilter {
+                instance_id: filter.instance_id,
+                node_id: filter.node_id.0.to_string(),
+                filter_id: filter.filter_id,
+                enabled: state != VideoNodeState::Bypassed,
+                state: state.as_str().to_owned(),
+                preview_state: info
+                    .as_ref()
+                    .map(|info| format!("{:?}", info.preview_state))
+                    .unwrap_or_else(|| "Idle".to_owned()),
+                summary,
+            }
+        })
+        .collect();
+    let screen_cast_status = driver.screen_cast_status();
+    let screen_cast = UiScreenCastStatus {
+        state: format!("{:?}", screen_cast_status.state),
+        node_id: driver.screen_cast_node().map(|node| node.0.to_string()),
+        source: screen_cast_status
+            .source
+            .map(|source| source.as_str().to_owned()),
+        error: screen_cast_status.error,
+    };
+    let virtual_display_status = driver.virtual_display_status();
+    let virtual_display = UiVirtualDisplayStatus {
+        supported: virtual_display_status.supported,
+        active: virtual_display_status.active,
+        error: virtual_display_status.error,
+    };
+    let settings = UiSettings {
+        language: config.language.clone(),
+        thumbnail_view: config.thumbnail_view,
+        minimap_visible: config.minimap_visible,
+        zoom: config.zoom,
+        ui_text_scale: config.ui_text_scale,
+        panel_text_scale: config.panel_text_scale,
+        node_text_scale: config.node_text_scale,
+        media_filter: config.media_filter.clone(),
+        graph_search: config.graph_search.clone(),
+        sort_type: config.sort_type.clone(),
+        sort_order: config.sort_order.clone(),
+        audio_meters: config.audio_meters.clone(),
+        repel_overlapping_nodes: config.repel_overlapping_nodes,
+        connect_through_nodes: config.connect_through_nodes,
+        connect_mode: config.connect_mode.clone(),
+        statusbar: config.statusbar,
+        toolbar: config.toolbar,
+        patchbay_toolbar: config.patchbay_toolbar,
+        patchbay_auto_pin: config.patchbay_auto_pin,
+        patchbay_auto_disconnect: config.patchbay_auto_disconnect,
+        patchbay_exclusive: config.patchbay_exclusive,
+        recording_save_mode: config.recording_save_mode.clone(),
+        recording_filename_template: config.recording_filename_template.clone(),
+        recording_format: config.recording_format.clone(),
+        recording_dir: config
+            .recording_dir
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned()),
+    };
     UiSnapshot {
         protocol_version: UI_PROTOCOL_VERSION,
         backend: driver.backend_name().to_owned(),
@@ -721,6 +1738,28 @@ fn snapshot(driver: &ServiceBackend) -> UiSnapshot {
         },
         nodes,
         links,
+        effect_descriptors,
+        effect_instances,
+        recorders,
+        patchbay_activated,
+        patchbay_path: patchbay_path.map(|path| path.to_string_lossy().into_owned()),
+        patchbay_active_profile: config.active_patchbay_profile.clone(),
+        patchbay_profiles: {
+            let mut profiles: Vec<_> = config.patchbay_profiles.keys().cloned().collect();
+            profiles.sort();
+            if !profiles
+                .iter()
+                .any(|name| name == &config.active_patchbay_profile)
+            {
+                profiles.insert(0, config.active_patchbay_profile.clone());
+            }
+            profiles
+        },
+        patchbay_rules,
+        video_filters,
+        screen_cast,
+        virtual_display,
+        settings,
     }
 }
 
@@ -742,8 +1781,12 @@ mod tests {
             patchbay: Patchbay::new("test"),
             patchbay_path: Some(patchbay_path),
             reconciler: PatchbayReconciler::new(),
+            patchbay_activated: true,
             graph_generation: 0,
             last_snapshot_fingerprint: None,
+            recorder_nodes: BTreeMap::new(),
+            config: AppConfig::default(),
+            config_path: None,
         }))
     }
 
@@ -756,7 +1799,15 @@ mod tests {
     #[test]
     fn snapshot_serializes_ids_as_strings() {
         let driver = ServiceBackend::Demo(Box::new(DemoDriver::demo()));
-        let snapshot = snapshot(&driver);
+        let snapshot = snapshot(
+            &driver,
+            &BTreeMap::new(),
+            &Patchbay::new("test"),
+            true,
+            None,
+            &pw_graph_patchbay::ReconcileReport::default(),
+            &AppConfig::default(),
+        );
         let json = serde_json::to_value(&snapshot).unwrap();
         assert!(json["nodes"][0]["id"].is_string());
         assert!(json["nodes"][0]["ports"][0]["id"].is_string());
@@ -774,7 +1825,15 @@ mod tests {
         node.icon_name = Some(icon_path.to_string_lossy().into_owned());
         let mut driver = DemoDriver::demo();
         driver.replace_graph(graph);
-        let snapshot = snapshot(&ServiceBackend::Demo(Box::new(driver)));
+        let snapshot = snapshot(
+            &ServiceBackend::Demo(Box::new(driver)),
+            &BTreeMap::new(),
+            &Patchbay::new("test"),
+            true,
+            None,
+            &pw_graph_patchbay::ReconcileReport::default(),
+            &AppConfig::default(),
+        );
         let icon_data_url = snapshot.nodes[0].icon_data_url.as_deref().unwrap();
         assert!(icon_data_url.starts_with("data:image/png;base64,"));
         let _ = std::fs::remove_dir_all(directory);
@@ -814,6 +1873,168 @@ mod tests {
         .unwrap();
         assert!(state.lock().unwrap().backend.graph().links.is_empty());
         assert!(state.lock().unwrap().patchbay.connections.is_empty());
+    }
+
+    #[test]
+    fn effect_recorder_and_patchbay_requests_update_snapshot_state() {
+        let state = test_state();
+        process_request(
+            UiRequest::Connect {
+                id: 1,
+                output_port: "1".into(),
+                input_port: "3".into(),
+            },
+            &state,
+        )
+        .unwrap();
+        process_request(
+            UiRequest::SetPatchbayRulePinned {
+                id: 2,
+                index: 0,
+                pinned: true,
+            },
+            &state,
+        )
+        .unwrap();
+        process_request(
+            UiRequest::CreateEffect {
+                id: 3,
+                effect_id: "builtin.noise-gate".into(),
+                x: Some(240.0),
+                y: Some(160.0),
+            },
+            &state,
+        )
+        .unwrap();
+        process_request(
+            UiRequest::CreateRecorder {
+                id: 4,
+                x: Some(420.0),
+                y: Some(220.0),
+            },
+            &state,
+        )
+        .unwrap();
+
+        let created_snapshot = {
+            let state = state.lock().unwrap();
+            snapshot(
+                &state.backend,
+                &state.recorder_nodes,
+                &state.patchbay,
+                state.patchbay_activated,
+                state.patchbay_path.as_deref(),
+                state.reconciler.last_report(),
+                &state.config,
+            )
+        };
+        assert_eq!(created_snapshot.patchbay_rules.len(), 1);
+        assert!(created_snapshot.patchbay_rules[0].pinned);
+        assert_eq!(created_snapshot.effect_instances.len(), 1);
+        assert_eq!(created_snapshot.recorders.len(), 1);
+        assert_eq!(created_snapshot.recorders[0].state, "Idle");
+
+        process_request(
+            UiRequest::StartRecording {
+                id: 5,
+                recorder: created_snapshot.recorders[0].id.clone(),
+            },
+            &state,
+        )
+        .unwrap();
+        let snapshot = {
+            let state = state.lock().unwrap();
+            snapshot(
+                &state.backend,
+                &state.recorder_nodes,
+                &state.patchbay,
+                state.patchbay_activated,
+                state.patchbay_path.as_deref(),
+                state.reconciler.last_report(),
+                &state.config,
+            )
+        };
+        assert_eq!(snapshot.recorders[0].state, "Recording");
+    }
+
+    #[test]
+    fn video_filter_capture_and_virtual_display_requests_update_snapshot_state() {
+        let state = test_state();
+        process_request(
+            UiRequest::CreateVideoFilter {
+                id: 1,
+                filter_id: "grayscale".into(),
+                crop: None,
+                scale: None,
+                x: Some(300.0),
+                y: Some(260.0),
+            },
+            &state,
+        )
+        .unwrap();
+        process_request(
+            UiRequest::StartScreenCast {
+                id: 2,
+                source: "monitor".into(),
+            },
+            &state,
+        )
+        .unwrap();
+        process_request(
+            UiRequest::CreateVirtualDisplay {
+                id: 3,
+                width: Some(1280),
+                height: Some(720),
+                refresh_hz: Some(60),
+            },
+            &state,
+        )
+        .unwrap();
+        let created_snapshot = {
+            let state = state.lock().unwrap();
+            snapshot(
+                &state.backend,
+                &state.recorder_nodes,
+                &state.patchbay,
+                state.patchbay_activated,
+                state.patchbay_path.as_deref(),
+                state.reconciler.last_report(),
+                &state.config,
+            )
+        };
+        assert_eq!(created_snapshot.video_filters.len(), 1);
+        assert_eq!(created_snapshot.video_filters[0].filter_id, "grayscale");
+        assert_eq!(created_snapshot.screen_cast.state, "Active");
+        assert!(created_snapshot.screen_cast.node_id.is_some());
+        assert_eq!(created_snapshot.virtual_display.supported, Some(true));
+        assert!(created_snapshot.virtual_display.active);
+
+        process_request(
+            UiRequest::SetVideoFilterEnabled {
+                id: 4,
+                instance_id: created_snapshot.video_filters[0].instance_id.clone(),
+                enabled: false,
+            },
+            &state,
+        )
+        .unwrap();
+        process_request(UiRequest::StopScreenCast { id: 5 }, &state).unwrap();
+        process_request(UiRequest::StopVirtualDisplay { id: 6 }, &state).unwrap();
+        let stopped_snapshot = {
+            let state = state.lock().unwrap();
+            snapshot(
+                &state.backend,
+                &state.recorder_nodes,
+                &state.patchbay,
+                state.patchbay_activated,
+                state.patchbay_path.as_deref(),
+                state.reconciler.last_report(),
+                &state.config,
+            )
+        };
+        assert!(!stopped_snapshot.video_filters[0].enabled);
+        assert_eq!(stopped_snapshot.screen_cast.state, "Idle");
+        assert!(!stopped_snapshot.virtual_display.active);
     }
 
     #[test]
@@ -869,5 +2090,92 @@ mod tests {
             assert_eq!(report.connected, 1);
         }
         assert_eq!(state.lock().unwrap().backend.graph().links.len(), 1);
+    }
+    #[test]
+    fn appearance_request_updates_snapshot() {
+        let state = test_state();
+        process_request(
+            UiRequest::SetNodeAppearance {
+                id: 1,
+                node: "1".into(),
+                custom_name: "Main capture".into(),
+                color: "#112233".into(),
+                collapsed: Some(true),
+            },
+            &state,
+        )
+        .unwrap();
+        let state = state.lock().unwrap();
+        let created_snapshot = snapshot(
+            &state.backend,
+            &state.recorder_nodes,
+            &state.patchbay,
+            state.patchbay_activated,
+            state.patchbay_path.as_deref(),
+            state.reconciler.last_report(),
+            &state.config,
+        );
+        let node = created_snapshot
+            .nodes
+            .iter()
+            .find(|node| node.id == "1")
+            .unwrap();
+        assert!(node.collapsed);
+        assert_eq!(node.custom_name.as_deref(), Some("Main capture"));
+        assert_eq!(node.custom_color.as_deref(), Some("#112233"));
+    }
+
+    #[test]
+    fn save_config_request_captures_positions_and_preferences() {
+        let state = test_state();
+        process_request(
+            UiRequest::MoveNode {
+                id: 1,
+                node: "1".into(),
+                x: 432.0,
+                y: 210.0,
+            },
+            &state,
+        )
+        .unwrap();
+        let settings = {
+            let state = state.lock().unwrap();
+            let current = snapshot(
+                &state.backend,
+                &state.recorder_nodes,
+                &state.patchbay,
+                state.patchbay_activated,
+                state.patchbay_path.as_deref(),
+                state.reconciler.last_report(),
+                &state.config,
+            );
+            pw_graph_ui_protocol::UiSettings {
+                minimap_visible: true,
+                zoom: 1.4,
+                media_filter: "audio".into(),
+                ..current.settings
+            }
+        };
+        process_request(
+            UiRequest::SaveConfig {
+                id: 2,
+                settings: Box::new(settings),
+            },
+            &state,
+        )
+        .unwrap();
+        let state = state.lock().unwrap();
+        assert!(state.config.minimap_visible);
+        assert_eq!(state.config.media_filter, "audio");
+        assert!(state
+            .config
+            .node_positions
+            .values()
+            .any(|position| *position == [432.0, 210.0]));
+        assert!(state
+            .config
+            .node_positions_by_name
+            .values()
+            .any(|position| *position == [432.0, 210.0]));
     }
 }
