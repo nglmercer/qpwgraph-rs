@@ -43,10 +43,11 @@ Este enlace es solo un workaround de desarrollo; desaparece cuando los paquetes
 npm Linux estén publicados y sincronizados con el host.
 
 Los bloqueos confirmados de gpuijs están documentados en
-[`gpuijs-upstream-issues.md`](./gpuijs-upstream-issues.md). El fork
-`nglmercer/gpuijs` tiene GitHub Issues deshabilitado en el momento de escribir
-esto, así que ese documento contiene los tickets listos para copiar cuando se
-activen.
+[`gpuijs-upstream-issues.md`](./gpuijs-upstream-issues.md) y ya están abiertos
+como issues en el fork: [#32](https://github.com/nglmercer/gpuijs/issues/32),
+[#33](https://github.com/nglmercer/gpuijs/issues/33),
+[#34](https://github.com/nglmercer/gpuijs/issues/34) y
+[#35](https://github.com/nglmercer/gpuijs/issues/35).
 
 ## Objetivo
 

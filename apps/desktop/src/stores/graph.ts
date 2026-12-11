@@ -45,6 +45,8 @@ export const useGraphStore = defineStore("graph", {
       client.connect(url)
     },
     async connectPorts(outputPort: string, inputPort: string) {
+      const exists = this.snapshot.links.some((link) => link.outputPort === outputPort && link.inputPort === inputPort)
+      if (exists) return
       if (!this.connected) {
         this.addLocalLink(outputPort, inputPort)
         return

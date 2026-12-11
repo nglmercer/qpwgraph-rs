@@ -4,4 +4,4 @@ export class Window {
   setTitle(title: string): void
 }
 
-export function render(app: unknown): void
+export function render(app: unknown, win?: Window): void

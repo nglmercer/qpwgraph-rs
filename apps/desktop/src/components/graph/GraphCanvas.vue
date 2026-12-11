@@ -7,9 +7,13 @@ import GraphNode from "./GraphNode.vue"
 const store = useGraphStore()
 const viewport = ref<HTMLElement | null>(null)
 const NODE_WIDTH = 232
-const HEADER_HEIGHT = 46
-const ROW_HEIGHT = 24
-const CONTROLS_HEIGHT = 31
+const NODE_BORDER = 1
+const HEADER_HEIGHT = 44
+const ROW_STRIDE = 28
+const CONTROLS_HEIGHT = 41
+const PORT_LIST_PADDING_Y = 8
+const PORT_ROW_CENTER = 12
+const PORT_CENTER_X_INSET = 15
 
 type PanDrag = { kind: "pan"; startX: number; startY: number; panX: number; panY: number }
 type NodeDrag = { kind: "node"; node: string; offsetX: number; offsetY: number; x: number; y: number }
@@ -32,8 +36,8 @@ function portPosition(portId: string) {
   const index = Math.max(0, sameDirection.findIndex((candidate) => candidate.id === port.id))
   const controls = node.audio.volumeWritable ? CONTROLS_HEIGHT : 0
   return {
-    x: node.x + (port.direction === "Source" ? NODE_WIDTH : 0),
-    y: node.y + HEADER_HEIGHT + controls + index * ROW_HEIGHT + 13,
+    x: node.x + (port.direction === "Source" ? NODE_WIDTH - PORT_CENTER_X_INSET : PORT_CENTER_X_INSET),
+    y: node.y + NODE_BORDER + HEADER_HEIGHT + controls + PORT_LIST_PADDING_Y + index * ROW_STRIDE + PORT_ROW_CENTER,
   }
 }
 
@@ -103,6 +107,7 @@ function startPan(event: PointerEvent) {
   }
   store.clearSelection()
   drag.current = { kind: "pan", startX: event.clientX, startY: event.clientY, panX: store.pan.x, panY: store.pan.y }
+  // nglmercer/gpuijs#35: delegated document listeners are reliable in native gpuijs.
   document.addEventListener("pointermove", onPointerMove)
   document.addEventListener("pointerup", endDrag, { once: true })
 }

@@ -1,11 +1,9 @@
 # gpuijs blockers found during the qpwgraph-rs migration
 
-`nglmercer/gpuijs` currently has GitHub Issues disabled, and the Devin GitHub
-integration has no repository permission there, so these could not be filed as
-issues automatically. Once Issues are enabled, create the following tickets in
-`nglmercer/gpuijs` (or upstream `Gpuijs/gpuijs`, if preferred).
+These blockers are filed in `nglmercer/gpuijs`. The verification notes below
+keep the migration-specific reproduction context in one place.
 
-## 1. Linux npm packages are missing although the runtime supports Linux
+## 1. [#32](https://github.com/nglmercer/gpuijs/issues/32): Linux npm packages are missing although the runtime supports Linux
 
 **Evidence**
 
@@ -23,7 +21,7 @@ Publish Linux host packages and include them in `optionalDependencies`, or
 clearly document that Linux users must build the host from source and set
 `GPUIJS_HOST`.
 
-## 2. Vue adapter startup race opens a default window before `new Window`
+## 2. [#33](https://github.com/nglmercer/gpuijs/issues/33): Vue adapter startup race opens a default window before `new Window`
 
 **Reproduction**
 
@@ -55,7 +53,7 @@ Either defer implicit window creation until render time, or let an explicit
 window constructor reconfigure/claim the auto-created default window instead of
 throwing.
 
-## 3. CSS background tiling support is limited
+## 3. [#34](https://github.com/nglmercer/gpuijs/issues/34): CSS background tiling support is limited
 
 **Evidence**
 
@@ -73,7 +71,7 @@ Support explicit `background-size` values and larger virtual canvases, or expose
 documented limits so graph applications can choose a supported grid rendering
 strategy.
 
-## 4. `window` pointermove/pointerup listeners are not equivalent to browser listeners
+## 4. [#35](https://github.com/nglmercer/gpuijs/issues/35): `window` pointermove/pointerup listeners are not equivalent to browser listeners
 
 **Evidence**
 
