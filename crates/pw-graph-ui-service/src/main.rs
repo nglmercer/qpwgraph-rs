@@ -16,11 +16,12 @@ use pw_graph_effects::ChannelPolicy;
 use pw_graph_patchbay::{Patchbay, PatchbayReconciler};
 use pw_graph_ui_protocol::{
     UiAudioState, UiCapabilities, UiEffectDescriptor, UiEffectInstance, UiEffectParameter, UiLink,
-    UiNode, UiPatchbayRule, UiPort, UiRecorder, UiRequest, UiScreenCastStatus, UiSettings,
-    UiSnapshot, UiVideoFilter, UiVirtualDisplayStatus, UI_PROTOCOL_VERSION,
+    UiNode, UiPatchbayRule, UiPort, UiRecorder, UiRecoveredRecording, UiRequest,
+    UiScreenCastStatus, UiSettings, UiSnapshot, UiVideoFilter, UiVirtualDisplayStatus,
+    UI_PROTOCOL_VERSION,
 };
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
@@ -453,11 +454,14 @@ struct ServiceState {
     recorder_nodes: BTreeMap<RecorderId, NodeId>,
     config: AppConfig,
     config_path: Option<std::path::PathBuf>,
+    meter_cache: BTreeMap<NodeId, pw_graph_backend::AudioMeter>,
+    last_meter_fingerprint: u64,
+    last_meter_broadcast: Instant,
 }
 
 impl ServiceState {
     fn open(demo: bool) -> (Self, String) {
-        let (backend, backend_name) = ServiceBackend::open(demo);
+        let (mut backend, backend_name) = ServiceBackend::open(demo);
         let (config, config_file) = if demo {
             (AppConfig::default(), None)
         } else {
@@ -470,6 +474,12 @@ impl ServiceState {
             let (patchbay, path) = load_patchbay();
             (patchbay, Some(path))
         };
+        let meter_policy = match config.audio_meters.as_str() {
+            "off" | "disabled" => pw_graph_backend::MeterPolicy::Disabled,
+            "always" => pw_graph_backend::MeterPolicy::Always,
+            _ => pw_graph_backend::MeterPolicy::OnDemand,
+        };
+        let _ = backend.as_driver_mut().set_meter_policy(meter_policy);
         let mut reconciler = PatchbayReconciler::new();
         reconciler.schedule_now(Instant::now());
         (
@@ -484,6 +494,9 @@ impl ServiceState {
                 recorder_nodes: BTreeMap::new(),
                 config,
                 config_path: config_file,
+                meter_cache: BTreeMap::new(),
+                last_meter_fingerprint: 0,
+                last_meter_broadcast: Instant::now(),
             },
             backend_name,
         )
@@ -573,6 +586,18 @@ fn snapshot_fingerprint(driver: &ServiceBackend) -> u64 {
             audio.mute_readable.hash(&mut hasher);
             audio.mute_writable.hash(&mut hasher);
         }
+    }
+    hasher.finish()
+}
+
+fn meter_fingerprint(meters: &BTreeMap<NodeId, pw_graph_backend::AudioMeter>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for (node, meter) in meters {
+        node.0.hash(&mut hasher);
+        ((meter.rms.clamp(0.0, 1.0) * 100.0).round() as u32).hash(&mut hasher);
+        ((meter.peak.clamp(0.0, 1.0) * 100.0).round() as u32).hash(&mut hasher);
+        meter.available.hash(&mut hasher);
     }
     hasher.finish()
 }
@@ -675,9 +700,50 @@ fn reconcile_loop(state: SharedState, peers: Peers) {
                 Err(error) => eprintln!("patchbay reconcile failed: {error}"),
             }
 
+            if now.duration_since(state.last_meter_broadcast) >= Duration::from_millis(200) {
+                let meter_nodes: BTreeSet<NodeId> = state
+                    .backend
+                    .graph()
+                    .nodes
+                    .values()
+                    .filter(|node| {
+                        node.ports.iter().any(|port| {
+                            state.backend.graph().port(*port).is_some_and(|port| {
+                                port.port_type == pw_graph_core::PortType::Audio
+                            })
+                        })
+                    })
+                    .map(|node| node.id)
+                    .collect();
+                let _ = state.backend.as_driver_mut().request_meters(&meter_nodes);
+                if let Ok(meters) = state.backend.as_driver_mut().audio_meters() {
+                    state.meter_cache.clear();
+                    for meter in meters {
+                        if meter.available {
+                            state
+                                .meter_cache
+                                .entry(meter.node_id)
+                                .and_modify(|current| {
+                                    current.rms = current.rms.max(meter.rms);
+                                    current.peak = current.peak.max(meter.peak);
+                                    current.age_ms = current.age_ms.min(meter.age_ms);
+                                })
+                                .or_insert(meter);
+                        }
+                    }
+                }
+            }
+
+            let meter_fingerprint = meter_fingerprint(&state.meter_cache);
+            let meter_changed = state.last_meter_fingerprint != meter_fingerprint;
             let fingerprint = snapshot_fingerprint(&state.backend);
-            if state.last_snapshot_fingerprint != Some(fingerprint) {
+            if state.last_snapshot_fingerprint != Some(fingerprint)
+                || (meter_changed
+                    && now.duration_since(state.last_meter_broadcast) >= Duration::from_millis(200))
+            {
                 state.last_snapshot_fingerprint = Some(fingerprint);
+                state.last_meter_fingerprint = meter_fingerprint;
+                state.last_meter_broadcast = now;
                 Some(
                     json!({
                         "type": "event",
@@ -690,6 +756,7 @@ fn reconcile_loop(state: SharedState, peers: Peers) {
                         state.patchbay_path.as_deref(),
                         state.reconciler.last_report(),
                         &state.config,
+                        &state.meter_cache,
                     ),
                     })
                     .to_string(),
@@ -815,6 +882,7 @@ fn handle_client(stream: TcpStream, state: SharedState, peers: Peers, backend_na
                         state.patchbay_path.as_deref(),
                         state.reconciler.last_report(),
                         &state.config,
+                        &state.meter_cache,
                     )
                 };
                 send(
@@ -912,6 +980,24 @@ fn bmp_data_url(rgba: &[u8], width: u32, height: u32) -> Option<String> {
         "data:image/bmp;base64,{}",
         base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
     ))
+}
+
+fn recovered_recording_at(
+    state: &ServiceState,
+    index: usize,
+) -> Result<pw_graph_backend::router::RecoveredRecording, String> {
+    let recording_root = state
+        .config
+        .recording_dir
+        .clone()
+        .unwrap_or_else(|| pw_graph_config::config_dir("qpwgraph-rs").join("recordings"));
+    pw_graph_backend::router::scan_pending_recordings(
+        pw_graph_backend::router::pending_recording_dir(recording_root),
+    )
+    .map_err(|error| error.to_string())?
+    .into_iter()
+    .nth(index)
+    .ok_or_else(|| format!("unknown recovered recording {index}"))
 }
 
 fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String> {
@@ -1165,6 +1251,18 @@ fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String
             state.save_config();
             Ok(())
         }
+        UiRequest::SaveRecoveredRecording { index, path, .. } => {
+            let state = state.lock().unwrap();
+            let recording = recovered_recording_at(&state, index)?;
+            pw_graph_backend::router::copy_recording(&recording.path, std::path::Path::new(&path))
+                .map_err(|error| error.to_string())?;
+            Ok(())
+        }
+        UiRequest::DiscardRecoveredRecording { index, .. } => {
+            let state = state.lock().unwrap();
+            let recording = recovered_recording_at(&state, index)?;
+            std::fs::remove_file(&recording.path).map_err(|error| error.to_string())
+        }
         UiRequest::SaveConfig { settings, .. } => {
             let mut state = state.lock().unwrap();
             state.config.language = settings.language.clone();
@@ -1197,6 +1295,12 @@ fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String
                 .as_ref()
                 .filter(|path| !path.trim().is_empty())
                 .map(std::path::PathBuf::from);
+            let meter_policy = match state.config.audio_meters.as_str() {
+                "off" | "disabled" => pw_graph_backend::MeterPolicy::Disabled,
+                "always" => pw_graph_backend::MeterPolicy::Always,
+                _ => pw_graph_backend::MeterPolicy::OnDemand,
+            };
+            let _ = state.backend.as_driver_mut().set_meter_policy(meter_policy);
             let mut key_counts = BTreeMap::<String, usize>::new();
             for node in state.backend.graph().nodes.values() {
                 *key_counts.entry(node_layout_key(node)).or_default() += 1;
@@ -1430,6 +1534,7 @@ fn broadcast_snapshot(state: &SharedState, peers: &Peers) {
             state.patchbay_path.as_deref(),
             state.reconciler.last_report(),
             &state.config,
+            &state.meter_cache,
         );
         state.last_snapshot_fingerprint = Some(snapshot_fingerprint(&state.backend));
         json!({
@@ -1457,6 +1562,7 @@ fn broadcast_text(text: String, peers: &Peers) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn snapshot(
     driver: &ServiceBackend,
     recorder_nodes: &BTreeMap<RecorderId, NodeId>,
@@ -1465,6 +1571,7 @@ fn snapshot(
     patchbay_path: Option<&std::path::Path>,
     reconcile_report: &pw_graph_patchbay::ReconcileReport,
     config: &AppConfig,
+    meter_cache: &BTreeMap<NodeId, pw_graph_backend::AudioMeter>,
 ) -> UiSnapshot {
     let capabilities = driver.capabilities();
     let graph = driver.graph();
@@ -1487,6 +1594,14 @@ fn snapshot(
                     mute_readable: state.mute_readable,
                     mute_writable: state.mute_writable,
                     volume_max,
+                    meter_rms: meter_cache
+                        .get(&node.id)
+                        .map(|meter| meter.rms)
+                        .unwrap_or(0.0),
+                    meter_peak: meter_cache
+                        .get(&node.id)
+                        .map(|meter| meter.peak)
+                        .unwrap_or(0.0),
                 })
                 .unwrap_or(UiAudioState {
                     volume: None,
@@ -1496,6 +1611,14 @@ fn snapshot(
                     mute_readable: false,
                     mute_writable: false,
                     volume_max,
+                    meter_rms: meter_cache
+                        .get(&node.id)
+                        .map(|meter| meter.rms)
+                        .unwrap_or(0.0),
+                    meter_peak: meter_cache
+                        .get(&node.id)
+                        .map(|meter| meter.peak)
+                        .unwrap_or(0.0),
                 });
             let ports = node
                 .ports
@@ -1721,6 +1844,27 @@ fn snapshot(
             .as_ref()
             .map(|path| path.to_string_lossy().into_owned()),
     };
+    let recording_root = config
+        .recording_dir
+        .clone()
+        .unwrap_or_else(|| pw_graph_config::config_dir("qpwgraph-rs").join("recordings"));
+    let recovered_recordings = pw_graph_backend::router::scan_pending_recordings(
+        pw_graph_backend::router::pending_recording_dir(recording_root),
+    )
+    .unwrap_or_default()
+    .into_iter()
+    .map(|recording| UiRecoveredRecording {
+        path: recording.path.to_string_lossy().into_owned(),
+        sample_rate: recording.header.sample_rate,
+        channels: recording.header.channels,
+        frames: recording.header.frames,
+        file_bytes: recording.header.file_bytes,
+        modified_unix_ms: recording
+            .modified
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis() as u64),
+    })
+    .collect();
     UiSnapshot {
         protocol_version: UI_PROTOCOL_VERSION,
         backend: driver.backend_name().to_owned(),
@@ -1760,6 +1904,7 @@ fn snapshot(
         screen_cast,
         virtual_display,
         settings,
+        recovered_recordings,
     }
 }
 
@@ -1787,6 +1932,9 @@ mod tests {
             recorder_nodes: BTreeMap::new(),
             config: AppConfig::default(),
             config_path: None,
+            meter_cache: BTreeMap::new(),
+            last_meter_fingerprint: 0,
+            last_meter_broadcast: Instant::now(),
         }))
     }
 
@@ -1807,6 +1955,7 @@ mod tests {
             None,
             &pw_graph_patchbay::ReconcileReport::default(),
             &AppConfig::default(),
+            &BTreeMap::new(),
         );
         let json = serde_json::to_value(&snapshot).unwrap();
         assert!(json["nodes"][0]["id"].is_string());
@@ -1833,6 +1982,7 @@ mod tests {
             None,
             &pw_graph_patchbay::ReconcileReport::default(),
             &AppConfig::default(),
+            &BTreeMap::new(),
         );
         let icon_data_url = snapshot.nodes[0].icon_data_url.as_deref().unwrap();
         assert!(icon_data_url.starts_with("data:image/png;base64,"));
@@ -1926,6 +2076,7 @@ mod tests {
                 state.patchbay_path.as_deref(),
                 state.reconciler.last_report(),
                 &state.config,
+                &state.meter_cache,
             )
         };
         assert_eq!(created_snapshot.patchbay_rules.len(), 1);
@@ -1952,6 +2103,7 @@ mod tests {
                 state.patchbay_path.as_deref(),
                 state.reconciler.last_report(),
                 &state.config,
+                &state.meter_cache,
             )
         };
         assert_eq!(snapshot.recorders[0].state, "Recording");
@@ -2000,6 +2152,7 @@ mod tests {
                 state.patchbay_path.as_deref(),
                 state.reconciler.last_report(),
                 &state.config,
+                &state.meter_cache,
             )
         };
         assert_eq!(created_snapshot.video_filters.len(), 1);
@@ -2030,6 +2183,7 @@ mod tests {
                 state.patchbay_path.as_deref(),
                 state.reconciler.last_report(),
                 &state.config,
+                &state.meter_cache,
             )
         };
         assert!(!stopped_snapshot.video_filters[0].enabled);
@@ -2114,6 +2268,7 @@ mod tests {
             state.patchbay_path.as_deref(),
             state.reconciler.last_report(),
             &state.config,
+            &state.meter_cache,
         );
         let node = created_snapshot
             .nodes
@@ -2148,6 +2303,7 @@ mod tests {
                 state.patchbay_path.as_deref(),
                 state.reconciler.last_report(),
                 &state.config,
+                &state.meter_cache,
             );
             pw_graph_ui_protocol::UiSettings {
                 minimap_visible: true,
@@ -2177,5 +2333,38 @@ mod tests {
             .node_positions_by_name
             .values()
             .any(|position| *position == [432.0, 210.0]));
+    }
+    #[test]
+    fn snapshot_embeds_backend_audio_meter_levels() {
+        let driver = ServiceBackend::Demo(Box::new(DemoDriver::demo()));
+        let mut meters = BTreeMap::new();
+        meters.insert(
+            NodeId(1),
+            pw_graph_backend::AudioMeter {
+                node_id: NodeId(1),
+                port_id: None,
+                rms: 0.25,
+                peak: 0.75,
+                age_ms: 8,
+                available: true,
+            },
+        );
+        let created_snapshot = snapshot(
+            &driver,
+            &BTreeMap::new(),
+            &Patchbay::new("test"),
+            true,
+            None,
+            &pw_graph_patchbay::ReconcileReport::default(),
+            &AppConfig::default(),
+            &meters,
+        );
+        let node = created_snapshot
+            .nodes
+            .iter()
+            .find(|node| node.id == "1")
+            .unwrap();
+        assert_eq!(node.audio.meter_rms, 0.25);
+        assert_eq!(node.audio.meter_peak, 0.75);
     }
 }

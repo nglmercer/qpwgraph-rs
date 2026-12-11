@@ -54,6 +54,8 @@ pub struct UiSnapshot {
     pub virtual_display: UiVirtualDisplayStatus,
     #[serde(default)]
     pub settings: UiSettings,
+    #[serde(default)]
+    pub recovered_recordings: Vec<UiRecoveredRecording>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -132,6 +134,18 @@ pub struct UiPatchbayRule {
     pub input_port: String,
     pub pinned: bool,
     pub status: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiRecoveredRecording {
+    pub path: String,
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub frames: u64,
+    pub file_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified_unix_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -235,6 +249,10 @@ pub struct UiAudioState {
     pub mute_writable: bool,
     #[serde(default = "default_volume_max")]
     pub volume_max: f32,
+    #[serde(default)]
+    pub meter_rms: f32,
+    #[serde(default)]
+    pub meter_peak: f32,
 }
 
 fn default_volume_max() -> f32 {
@@ -353,6 +371,10 @@ pub enum UiRequest {
     SavePatchbayProfile { id: u64, name: String },
     #[serde(rename = "loadPatchbayProfile")]
     LoadPatchbayProfile { id: u64, name: String },
+    #[serde(rename = "saveRecoveredRecording")]
+    SaveRecoveredRecording { id: u64, index: usize, path: String },
+    #[serde(rename = "discardRecoveredRecording")]
+    DiscardRecoveredRecording { id: u64, index: usize },
     #[serde(rename = "saveConfig")]
     SaveConfig { id: u64, settings: Box<UiSettings> },
     #[serde(rename = "setNodeAppearance")]
@@ -432,6 +454,8 @@ impl UiRequest {
             | Self::RemovePatchbayRule { id, .. }
             | Self::SavePatchbayProfile { id, .. }
             | Self::LoadPatchbayProfile { id, .. }
+            | Self::SaveRecoveredRecording { id, .. }
+            | Self::DiscardRecoveredRecording { id, .. }
             | Self::SaveConfig { id, .. }
             | Self::SetNodeAppearance { id, .. }
             | Self::CreateVideoFilter { id, .. }

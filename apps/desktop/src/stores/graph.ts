@@ -224,6 +224,14 @@ export const useGraphStore = defineStore("graph", {
       if (!this.connected) return
       await client.request("setVideoFilterEnabled", { instanceId, enabled })
     },
+    async saveRecoveredRecording(index: number, path: string) {
+      if (!this.connected) throw new Error("service is not connected")
+      await client.request("saveRecoveredRecording", { index, path })
+    },
+    async discardRecoveredRecording(index: number) {
+      if (!this.connected) throw new Error("service is not connected")
+      await client.request("discardRecoveredRecording", { index })
+    },
     async saveConfig(settings: UiSettings) {
       if (!this.connected) throw new Error("service is not connected")
       await client.request("saveConfig", { settings })

@@ -72,6 +72,7 @@ export const useAppStore = defineStore("app", {
     videoPreviewTarget: "capture",
     videoPreviewImage: "",
     settingsHydrated: false,
+    recoveryAutoOpened: false,
   }),
   getters: {
     modalOpen: (state) => state.openDialog !== null,
@@ -308,6 +309,7 @@ export const useAppStore = defineStore("app", {
         case "history": this.toggleDialog("history"); break
         case "shortcuts": this.toggleDialog("shortcuts"); break
         case "effects": this.toggleDialog("effects"); break
+        case "recovery": this.toggleDialog("recovery"); break
         case "node-editor": {
           const node = [...graph.selectedNodeIds][0]
           if (node) this.openNodeEditor(node)

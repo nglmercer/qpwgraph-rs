@@ -49,9 +49,9 @@ function bodyPointerDown(event: PointerEvent) {
 }
 
 function meterSegments() {
-  const volume = props.node.audio.volume ?? 0
+  const level = props.node.audio.meterPeak ?? props.node.audio.meterRms ?? props.node.audio.volume ?? 0
   return Array.from({ length: 31 }, (_, index) => {
-    const active = props.node.audio.muted ? false : index / 31 < Math.min(1, volume)
+    const active = props.node.audio.muted ? false : index / 31 < Math.min(1, level)
     const tone = index < 22 ? (active ? "#39a6e0" : "#183443") : index < 28 ? (active ? "#dca44c" : "#46371f") : active ? "#dd4b48" : "#452423"
     return tone
   })

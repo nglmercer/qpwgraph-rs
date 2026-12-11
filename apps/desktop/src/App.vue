@@ -86,6 +86,12 @@ watch(() => graph.snapshot.settings, (settings) => {
 watch(() => graph.snapshot.nodes, () => {
   if (graph.connected) app.syncNodeAppearance(graph.snapshot)
 }, { deep: true })
+watch(() => graph.snapshot.recoveredRecordings?.length ?? 0, (count) => {
+  if (count > 0 && graph.connected && !app.recoveryAutoOpened) {
+    app.recoveryAutoOpened = true
+    app.open("recovery")
+  }
+})
 
 onMounted(() => {
   void graph.connectService()

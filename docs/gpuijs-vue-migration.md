@@ -39,11 +39,10 @@ Restos conocidos antes de borrar Slint:
 
 1. Relay todavía es principalmente presentación; el protocolo no expresa
    pairing/QR real, peers, PIN ni trust.
-2. Los medidores visuales derivan del volumen hasta exponer `audio_meters` como
-   stream de alta frecuencia.
-3. Recovery de recordings, file picker completo para patchbay, diagnósticos
-   nativos completos e i18n/tray/empaquetado siguen incompletos.
-4. gpuijs/npm Linux y Windows siguen siendo bloqueos de plataforma.
+2. Recovery de recordings ya está expuesto; el file picker completo para
+   patchbay, diagnósticos nativos completos e i18n/tray/empaquetado siguen
+   incompletos.
+3. gpuijs/npm Linux y Windows siguen siendo bloqueos de plataforma.
 
 Desarrollo local:
 

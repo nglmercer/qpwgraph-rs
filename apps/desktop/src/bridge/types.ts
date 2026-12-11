@@ -19,6 +19,8 @@ export interface UiAudioState {
   muteReadable: boolean
   muteWritable: boolean
   volumeMax: number
+  meterRms?: number
+  meterPeak?: number
 }
 
 export interface UiPort {
@@ -83,6 +85,15 @@ export interface UiEffectInstance {
   health: string
   error?: string | null
   diagnostics?: string | null
+}
+
+export interface UiRecoveredRecording {
+  path: string
+  sampleRate: number
+  channels: number
+  frames: number
+  fileBytes: number
+  modifiedUnixMs?: number
 }
 
 export interface UiRecorder {
@@ -180,6 +191,7 @@ export interface UiSnapshot {
   screenCast: UiScreenCastStatus
   virtualDisplay: UiVirtualDisplayStatus
   settings: UiSettings
+  recoveredRecordings: UiRecoveredRecording[]
 }
 
 type ResponseMessage = {
