@@ -121,7 +121,7 @@ function fillTarget(address: string) {
             </div>
             <div class="flex items-center justify-between rounded border border-[#3d4a58] bg-[#1d252e] px-2 py-2">
               <span class="text-[11px] text-[#aebdca]">LAN discovery {{ relay.discoveryActive ? "active" : "inactive" }}</span>
-              <AppButton compact :enabled="canUseRelay && !busy" @click="relay.discoveryActive ? run(() => graph.stopRelayDiscovery()) : run(() => graph.startRelayDiscovery())">{{ relay.discoveryActive ? "Stop discovery" : "Start discovery" }}</AppButton>
+              <AppButton compact :enabled="graph.connected && !busy" @click="relay.discoveryActive ? run(() => graph.stopRelayDiscovery()) : run(() => graph.startRelayDiscovery())">{{ relay.discoveryActive ? "Stop discovery" : "Start discovery" }}</AppButton>
             </div>
           </template>
           <div class="grid grid-cols-3 gap-3">
@@ -131,9 +131,9 @@ function fillTarget(address: string) {
           </div>
           <div class="flex justify-end gap-2 pt-1">
             <AppButton v-if="app.relayTab === 0" :enabled="Boolean(relay.qrPayload)" @click="app.open('qr')">QR</AppButton>
-            <AppButton v-if="app.relayTab === 0 && relay.hostActive" :enabled="canUseRelay && !busy" @click="run(() => graph.stopRelayHost())">Stop host</AppButton>
-            <AppButton v-else-if="app.relayTab === 0" selected :enabled="canUseRelay && !busy" @click="startHost">Start host</AppButton>
-            <AppButton v-else selected :enabled="canUseRelay && !busy && Boolean(target.trim())" @click="connect">Connect</AppButton>
+            <AppButton v-if="app.relayTab === 0 && relay.hostActive" :enabled="graph.connected && !busy" @click="run(() => graph.stopRelayHost())">Stop host</AppButton>
+            <AppButton v-else-if="app.relayTab === 0" selected :enabled="graph.connected && !busy" @click="startHost">Start host</AppButton>
+            <AppButton v-else selected :enabled="graph.connected && !busy && Boolean(target.trim())" @click="connect">Connect</AppButton>
           </div>
         </div>
       </section>
