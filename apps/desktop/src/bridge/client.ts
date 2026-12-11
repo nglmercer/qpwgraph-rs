@@ -23,6 +23,9 @@ function emptyRelayStatus(): UiRelayStatus {
     receiveSink: "default-output",
     sendSources: [],
     receiveSinks: [],
+    connecting: null,
+    reconnectPending: null,
+    directionSwitch: null,
     playback: {
       state: "disabled",
       gain: 1,
@@ -48,6 +51,9 @@ function normalizeSnapshot(snapshot: UiSnapshot): UiSnapshot {
     snapshot.relay.receiveSink ??= fallback.receiveSink
     snapshot.relay.sendSources ??= fallback.sendSources
     snapshot.relay.receiveSinks ??= fallback.receiveSinks
+    snapshot.relay.connecting ??= fallback.connecting
+    snapshot.relay.reconnectPending ??= fallback.reconnectPending
+    snapshot.relay.directionSwitch ??= fallback.directionSwitch
     snapshot.relay.playback ??= fallback.playback
   }
   return snapshot

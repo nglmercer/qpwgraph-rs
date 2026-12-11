@@ -57,10 +57,11 @@ Either defer implicit window creation until render time, or let an explicit
 window constructor reconfigure/claim the auto-created default window instead of
 throwing.
 
-**2026-12-11 verification against gpuijs `4a8258e`:** still unresolved. Using
-`new Window({ width, height, title })` in the qpwgraph-rs Vue entry still exits
-before rendering with `gpuijs: create the Window before rendering or touching
-the document`; the no-options constructor workaround remains necessary.
+**2026-12-11 verification against gpuijs `4a8258e`:** still unresolved.
+
+**Current verification against gpuijs `1b1d291`:** fixed for qpwgraph-rs.
+`new Window({ width, height, title })` now starts the Vue app natively and the
+no-options constructor workaround has been removed.
 
 ## 3. [#34](https://github.com/nglmercer/gpuijs/issues/34): CSS background tiling support is limited
 
@@ -131,6 +132,11 @@ its global keyboard shortcuts are not the cause of the remaining failure.
 Make native input editing and Vue `v-model` synchronization exactly match browser
 semantics for typing, selection, Ctrl+A and Backspace.
 
+**Current retest against gpuijs `1b1d291`:** still unresolved. Graph search in
+qpwgraph improved after an app-side `document.activeElement` fallback, but the
+Relay target input can remain unfocused, drop keystrokes into global shortcuts,
+or become invisible/inaccessible while editing.
+
 ## 6. [#44](https://github.com/nglmercer/gpuijs/issues/44): Native Vue dialogs can become invisible after interacting with controls
 
 **Evidence**
@@ -146,6 +152,10 @@ centering as an app-side workaround, but these two reproductions remain.
 Fix the fixed/absolute overlay restyle/occlusion path so interaction-triggered
 repaints do not drop the whole dialog while it remains logically open.
 
+**Current retest against gpuijs `1b1d291`:** still unresolved. Relay and
+Preferences can still become invisible or inaccessible when interacting with
+their inputs/tabs even though the same Vue state renders in Chrome/Vite.
+
 ## 7. [#45](https://github.com/nglmercer/gpuijs/issues/45): Native hit testing does not cover full button/control boxes
 
 **Evidence**
@@ -159,6 +169,11 @@ full-box hit testing in Chrome/Vite.
 
 Hit-test the full visible border/content box of interactive elements, matching
 browser behavior.
+
+**Current retest against gpuijs `1b1d291`:** still unresolved. Rail buttons,
+inputs, tabs and dialog controls still often require glyph-precise clicks;
+padding/background clicks miss and the Relay target input can fail to receive
+focus.
 
 **2026-12-11 retest:** qpwgraph-rs commit `c6cb727` avoids the original reproductions by
 replacing percentage-translate dialog centering with flex centering. Preferences,
@@ -178,3 +193,7 @@ shows no JS exception.
 
 Present JS-triggered state changes immediately instead of waiting for later pointer
 or input events.
+
+**Current retest against gpuijs `1b1d291`:** still unresolved. Some state changes
+paint only after another pointer/input stimulus, and open panels can remain
+invisible until the native presentation catches up.

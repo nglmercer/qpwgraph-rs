@@ -2,9 +2,10 @@
 
 Estado: el slice Vue ya cubre el shell visual, canvas avanzado, efectos,
 patchbay, grabación, vídeo, persistencia principal y el primer slice real de
-relay (host/cliente, PIN/QR, discovery, sesiones y trusted peers cuando el
-backend nativo lo soporta). Todavía no debe considerarse sustitución completa
-de Slint: validación en vivo, relay avanzado, i18n, tray, empaquetado
+relay (host/cliente, PIN/QR, discovery, sesiones, trusted peers, cancelación,
+reconexión automática y negociación modo/dirección cuando el backend nativo lo
+soporta). Todavía no debe considerarse sustitución completa de Slint:
+validación en vivo, file pickers nativos, i18n, tray, empaquetado
 multiplataforma y Windows siguen pendientes.
 
 ## Estado actual del slice
@@ -17,8 +18,9 @@ Ya existe una implementación funcional en esta rama:
   o vivo. Expone grafo, volumen/mute, efectos, grabadores, patchbay con
   reconciliación persistente, vídeo/captura/preview, apariencia de nodos,
   posiciones, preferencias de configuración y relay host/cliente con PIN/QR,
-  discovery, sesiones, enrollment, trusted peers, endpoints de envío/recepción
-  y playback local con gain/mute/meters.
+  discovery, sesiones, enrollment, trusted peers, endpoints de envío/recepción,
+  playback local con gain/mute/meters, cancelación de intentos, reconexión de
+  trusted peers y conmutación modo/dirección en dos fases.
 - `apps/desktop`: app Vue 3 + Pinia + Tailwind con iteración Vite en navegador
   y entrada nativa gpuijs.
 - Canvas con pan, zoom, selección múltiple/box-select, arrastre de nodos,
@@ -40,13 +42,12 @@ Persistencia implementada en el servicio:
 
 Restos conocidos antes de borrar Slint:
 
-1. Relay ya tiene endpoints/playback expuestos y la UI avanzada por tabs, pero
-   falta validarlo contra PipeWire/Windows vivo y migrar la negociación
-   avanzada de modo/dirección, cambio de endpoints en dos fases durante una
-   conexión activa, cancelación de intentos y reconexión automática completa
-   de Slint. Demo no emula pairing de red.
-2. Recovery de recordings ya está expuesto; el file picker completo para
-   patchbay, diagnósticos nativos completos e i18n/tray/empaquetado siguen
+1. Relay ya tiene endpoints/playback, UI avanzada por tabs, cancelación,
+   reconexión automática con backoff/candidatos rechazados, hotplug USB y
+   negociación modo/dirección en dos fases, pero falta validarlo contra
+   PipeWire/Windows vivo. Demo no emula pairing de red.
+2. Recovery de recordings y file pickers de patchbay/recording ya están
+   expuestos; diagnósticos nativos completos e i18n/tray/empaquetado siguen
    incompletos.
 3. gpuijs/npm Linux y Windows siguen siendo bloqueos de plataforma.
 

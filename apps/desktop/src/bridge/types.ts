@@ -242,6 +242,28 @@ export interface UiRelayPlaybackStatus {
   peakDbfs: number
 }
 
+export interface UiRelayConnectionAttempt {
+  target: string
+  session: string
+  peerId?: string | null
+  trusted: boolean
+}
+
+export interface UiRelayReconnectPending {
+  peerId: string
+  peerName: string
+  peerAddress: string
+  retryInMs: number
+}
+
+export interface UiRelayDirectionSwitch {
+  from: string
+  target: string
+  generation: number
+  pendingSessions: string[]
+  resolvedSessions: string[]
+}
+
 export interface UiRelayStatus {
   available: boolean
   devicesActive: boolean
@@ -269,6 +291,9 @@ export interface UiRelayStatus {
   sendSources: UiRelayEndpoint[]
   receiveSinks: UiRelayEndpoint[]
   playback: UiRelayPlaybackStatus
+  connecting?: UiRelayConnectionAttempt | null
+  reconnectPending?: UiRelayReconnectPending | null
+  directionSwitch?: UiRelayDirectionSwitch | null
 }
 
 export interface UiSnapshot {

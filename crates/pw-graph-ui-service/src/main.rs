@@ -11,22 +11,23 @@ use pw_graph_backend::{
     RecorderDriver, RecorderId, RelayDriver, RelayHostRequest, RelayReceiveSink, RelaySendSource,
     RelaySessionId,
 };
-use pw_graph_config::{config_path, node_layout_key, AppConfig};
+use pw_graph_config::{config_path, node_layout_key, AppConfig, RelayMode as ConfigRelayMode};
 use pw_graph_core::{Graph, LinkId, NodeAppearance, NodeId, PortId};
 use pw_graph_effects::ChannelPolicy;
 use pw_graph_patchbay::{Patchbay, PatchbayReconciler};
 use pw_graph_ui_protocol::{
     UiAudioState, UiCapabilities, UiEffectDescriptor, UiEffectInstance, UiEffectParameter, UiLink,
-    UiNode, UiPatchbayRule, UiPort, UiRecorder, UiRecoveredRecording, UiRelayEndpoint,
-    UiRelayEnrollment, UiRelayLocalLink, UiRelayPeer, UiRelayPlaybackStatus, UiRelaySession,
-    UiRelayStatus, UiRelayTrustedPeer, UiRequest, UiScreenCastStatus, UiSettings, UiSnapshot,
-    UiVideoFilter, UiVirtualDisplayStatus, UI_PROTOCOL_VERSION,
+    UiNode, UiPatchbayRule, UiPort, UiRecorder, UiRecoveredRecording, UiRelayConnectionAttempt,
+    UiRelayDirectionSwitch, UiRelayEndpoint, UiRelayEnrollment, UiRelayLocalLink, UiRelayPeer,
+    UiRelayPlaybackStatus, UiRelayReconnectPending, UiRelaySession, UiRelayStatus,
+    UiRelayTrustedPeer, UiRequest, UiScreenCastStatus, UiSettings, UiSnapshot, UiVideoFilter,
+    UiVirtualDisplayStatus, UI_PROTOCOL_VERSION,
 };
 use pw_graph_utils::hex::{hex_decode, hex_encode};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
-use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -500,6 +501,18 @@ impl ServiceBackend {
         }
     }
 
+    fn relay_offer_mode(
+        &mut self,
+        session: RelaySessionId,
+        mode: pw_graph_backend::RelayMode,
+        generation: u64,
+    ) -> pw_graph_backend::BackendResult<()> {
+        match self {
+            Self::Demo(driver) => driver.relay_offer_mode(session, mode, generation),
+            Self::Live(driver) => driver.relay_offer_mode(session, mode, generation),
+        }
+    }
+
     fn relay_disconnect(&mut self, session: RelaySessionId) -> pw_graph_backend::BackendResult<()> {
         match self {
             Self::Demo(driver) => driver.relay_disconnect(session),
@@ -579,6 +592,20 @@ impl ServiceBackend {
         match self {
             Self::Demo(driver) => driver.relay_discovery_stop(),
             Self::Live(driver) => driver.relay_discovery_stop(),
+        }
+    }
+
+    fn relay_discovery_usb_link_lost(&mut self) {
+        match self {
+            Self::Demo(driver) => driver.relay_discovery_usb_link_lost(),
+            Self::Live(driver) => driver.relay_discovery_usb_link_lost(),
+        }
+    }
+
+    fn relay_usb_link_present(&self) -> bool {
+        match self {
+            Self::Demo(driver) => driver.relay_usb_link_present(),
+            Self::Live(driver) => driver.relay_usb_link_present(),
         }
     }
 
@@ -673,6 +700,46 @@ impl ServiceBackend {
     }
 }
 
+#[derive(Clone, Debug)]
+struct RelayConnectionAttemptState {
+    target: String,
+    session: u64,
+    peer_id: Option<String>,
+    trusted: bool,
+}
+
+#[derive(Clone, Debug)]
+struct RelaySessionPeerState {
+    peer_id: String,
+    peer_name: String,
+    peer_addr: String,
+}
+
+#[derive(Clone, Debug)]
+struct RelayReconnectPendingState {
+    peer_id: String,
+    peer_name: String,
+    peer_addr: String,
+    next_retry: Instant,
+}
+
+#[derive(Clone, Debug)]
+struct RelayDirectionSwitchState {
+    from: ConfigRelayMode,
+    target: ConfigRelayMode,
+    generation: u64,
+    sessions: BTreeSet<u64>,
+    resolved_sessions: BTreeSet<u64>,
+    resolved: bool,
+    peer_id: Option<String>,
+    peer_name: Option<String>,
+    peer_addr: Option<String>,
+    started_at: Instant,
+}
+
+const RELAY_DIRECTION_SWITCH_TIMEOUT: Duration = Duration::from_secs(5);
+const RELAY_RECONNECT_RETRY_INTERVAL: Duration = Duration::from_secs(5);
+
 struct ServiceState {
     backend: ServiceBackend,
     patchbay: Patchbay,
@@ -690,6 +757,17 @@ struct ServiceState {
     relay_discovery_active: bool,
     relay_pending_enrollment: Option<UiRelayEnrollment>,
     relay_levels: BTreeMap<u64, f32>,
+    relay_session_peers: BTreeMap<u64, RelaySessionPeerState>,
+    relay_connecting: Option<RelayConnectionAttemptState>,
+    relay_reconnect_pending: Option<RelayReconnectPendingState>,
+    relay_direction_switch: Option<RelayDirectionSwitchState>,
+    relay_manual_disconnects: BTreeSet<u64>,
+    relay_trusted_candidate_failures: BTreeMap<(String, String), (u32, Instant)>,
+    relay_trusted_refused: BTreeSet<(String, String)>,
+    relay_trusted_auto_attempt_at: Option<Instant>,
+    relay_usb_last_poll: Option<Instant>,
+    relay_usb_present: bool,
+    relay_usb_auto_attempted: bool,
     last_relay_status_debug: String,
 }
 
@@ -733,6 +811,17 @@ impl ServiceState {
             relay_discovery_active: false,
             relay_pending_enrollment: None,
             relay_levels: BTreeMap::new(),
+            relay_session_peers: BTreeMap::new(),
+            relay_connecting: None,
+            relay_reconnect_pending: None,
+            relay_direction_switch: None,
+            relay_manual_disconnects: BTreeSet::new(),
+            relay_trusted_candidate_failures: BTreeMap::new(),
+            relay_trusted_refused: BTreeSet::new(),
+            relay_trusted_auto_attempt_at: None,
+            relay_usb_last_poll: None,
+            relay_usb_present: false,
+            relay_usb_auto_attempted: false,
             last_relay_status_debug: String::new(),
         };
         if service.backend.relay_available() {
@@ -760,6 +849,22 @@ impl ServiceState {
             eprintln!("could not save patchbay {}: {error}", path.display());
         }
     }
+}
+
+fn select_patchbay_path(state: &mut ServiceState, path: std::path::PathBuf) {
+    state.config.patchbay_dir = path.parent().map(std::path::PathBuf::from);
+    state
+        .config
+        .recent_patchbay_paths
+        .retain(|item| item != &path);
+    state.config.recent_patchbay_paths.insert(0, path.clone());
+    state.config.recent_patchbay_paths.truncate(8);
+    state.config.patchbay_path = Some(path.clone());
+    state
+        .config
+        .patchbay_profiles
+        .insert(state.config.active_patchbay_profile.clone(), path.clone());
+    state.patchbay_path = Some(path);
 }
 
 fn load_patchbay() -> (Patchbay, std::path::PathBuf) {
@@ -975,10 +1080,11 @@ fn reconcile_loop(state: SharedState, peers: Peers) {
                 }
             }
 
+            poll_relay_usb_hotplug(&mut state);
             let relay_events_changed = relay_events_pending(&mut state);
             let relay_playback = state.backend.relay_playback_status();
             let relay_status_debug = format!(
-                "{:?}|{:?}|{}|{}|{}|{}|{:.2}|{:.2}|{:.2}|{:.2}",
+                "{:?}|{:?}|{}|{}|{}|{}|{:.2}|{:.2}|{:.2}|{:.2}|{:?}|{:?}|{:?}",
                 state.backend.relay_status(),
                 relay_playback.state,
                 relay_playback.sink_name.as_deref().unwrap_or(""),
@@ -989,6 +1095,9 @@ fn reconcile_loop(state: SharedState, peers: Peers) {
                 relay_playback.meters.input_peak,
                 relay_playback.meters.output_rms,
                 relay_playback.meters.output_peak,
+                state.relay_connecting,
+                state.relay_reconnect_pending,
+                state.relay_direction_switch,
             );
             let relay_changed =
                 relay_events_changed || state.last_relay_status_debug != relay_status_debug;
@@ -1011,7 +1120,7 @@ fn reconcile_loop(state: SharedState, peers: Peers) {
                     json!({
                         "type": "event",
                         "event": "snapshot",
-                        "snapshot": snapshot(
+                        "snapshot": snapshot_with_relay_state(
                         &state.backend,
                         &state.recorder_nodes,
                         &state.patchbay,
@@ -1023,6 +1132,9 @@ fn reconcile_loop(state: SharedState, peers: Peers) {
                         state.relay_discovery_active,
                         state.relay_pending_enrollment.clone(),
                         &state.relay_levels,
+                        state.relay_connecting.as_ref(),
+                        state.relay_reconnect_pending.as_ref(),
+                        state.relay_direction_switch.as_ref(),
                     ),
                     })
                     .to_string(),
@@ -1140,7 +1252,7 @@ fn handle_client(stream: TcpStream, state: SharedState, peers: Peers, backend_na
             Ok(()) => {
                 let response_snapshot = {
                     let state = state.lock().unwrap();
-                    snapshot(
+                    snapshot_with_relay_state(
                         &state.backend,
                         &state.recorder_nodes,
                         &state.patchbay,
@@ -1152,6 +1264,9 @@ fn handle_client(stream: TcpStream, state: SharedState, peers: Peers, backend_na
                         state.relay_discovery_active,
                         state.relay_pending_enrollment.clone(),
                         &state.relay_levels,
+                        state.relay_connecting.as_ref(),
+                        state.relay_reconnect_pending.as_ref(),
+                        state.relay_direction_switch.as_ref(),
                     )
                 };
                 send(
@@ -1437,18 +1552,40 @@ fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String
                 .map(|_| ())
                 .map_err(|error| error.to_string())
         }
-        UiRequest::SavePatchbay { .. } => {
-            let state = state.lock().unwrap();
+        UiRequest::SavePatchbay { path, .. } => {
+            let mut state = state.lock().unwrap();
+            if let Some(path) = path.filter(|path| !path.trim().is_empty()) {
+                select_patchbay_path(&mut state, std::path::PathBuf::from(path));
+                state.save_config()?;
+            }
             state.save_patchbay();
             Ok(())
         }
-        UiRequest::LoadPatchbay { .. } => {
+        UiRequest::LoadPatchbay { path, .. } => {
             let mut state = state.lock().unwrap();
-            let Some(path) = state.patchbay_path.clone() else {
+            let explicit_path = path.filter(|path| !path.trim().is_empty());
+            let Some(path) = explicit_path
+                .clone()
+                .map(std::path::PathBuf::from)
+                .or_else(|| state.patchbay_path.clone())
+            else {
                 return Err("demo patchbay has no file backing".to_owned());
             };
             state.patchbay = Patchbay::load_from(&path).map_err(|error| error.to_string())?;
+            if explicit_path.is_some() {
+                select_patchbay_path(&mut state, path);
+                state.save_config()?;
+            }
             state.reconciler.schedule_now(Instant::now());
+            Ok(())
+        }
+        UiRequest::SetPatchbayDirectory { path, .. } => {
+            let mut state = state.lock().unwrap();
+            if path.trim().is_empty() {
+                return Err("patchbay directory is empty".to_owned());
+            }
+            state.config.patchbay_dir = Some(std::path::PathBuf::from(path));
+            state.save_config()?;
             Ok(())
         }
         UiRequest::SnapshotPatchbay { pinned, .. } => {
@@ -1770,34 +1907,13 @@ fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String
             state.config.relay_frame_ms = pw_graph_backend::relay_normalize_frame_ms(frame_ms);
             state.config.relay_transport = transport;
             state.config.relay_auto_connect_trusted = auto_connect_trusted;
-            if state.config.relay_mode != pw_graph_config::RelayMode::Receiver {
-                let generation = state.config.relay_mode_generation.saturating_add(1);
-                state
-                    .config
-                    .set_relay_mode(pw_graph_config::RelayMode::Receiver, generation);
-            }
             state.save_config()?;
-            let device_id = ensure_relay_identity(&mut state)?;
-            let request = RelayHostRequest {
-                device_id,
-                trusted_peers: configured_trusted_peers(&state.config),
-                trust_new_peers: true,
-                device_name: state.config.relay_device_name.clone(),
-                pin: state.config.relay_host_pin.clone(),
-                port: state.config.relay_host_port,
-                codec: relay_codec(&state.config.relay_codec),
-                frame_ms: state.config.relay_frame_ms,
-                transport: relay_transport(&state.config.relay_transport),
-                direction: backend_relay_direction(state.config.relay_mode.audio_direction()),
-                direction_generation: state.config.relay_mode_generation,
-                mode: backend_relay_mode(state.config.relay_mode),
-                mode_generation: state.config.relay_mode_generation,
-            };
-            state
-                .backend
-                .relay_start_host(request)
-                .map(|_| ())
-                .map_err(|error| error.to_string())
+            if state.config.relay_mode != ConfigRelayMode::Receiver
+                && !begin_relay_mode_switch(&mut state, ConfigRelayMode::Receiver)?
+            {
+                return Ok(());
+            }
+            start_relay_host_with_config(&mut state)
         }
         UiRequest::StopRelayHost { .. } => state
             .lock()
@@ -1811,60 +1927,58 @@ fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String
             mode: requested_mode,
             ..
         } => {
-            let (target, target_text, qr_pin) = parse_relay_target(&target)?;
             let mut state = state.lock().unwrap();
             if !state.backend.relay_available() {
                 return Err("audio relay is not available for this backend".into());
             }
-            if let Some(mode) = requested_mode.as_deref() {
-                let mode = pw_graph_config::RelayMode::parse(mode)
-                    .ok_or_else(|| format!("invalid relay mode '{mode}'"))?;
-                if mode != state.config.relay_mode {
-                    let generation = state.config.relay_mode_generation.saturating_add(1);
-                    state.config.set_relay_mode(mode, generation);
-                }
-            }
-            state.config.relay_client_target = target_text;
+            let (target, target_text, qr_pin) = parse_relay_target(&target)?;
+            let requested_mode = requested_mode
+                .as_deref()
+                .map(|mode| {
+                    ConfigRelayMode::parse(mode)
+                        .ok_or_else(|| format!("invalid relay mode '{mode}'"))
+                })
+                .transpose()?;
+            state.config.relay_client_target = target_text.clone();
             if let Some(qr_pin) = qr_pin {
                 state.config.relay_client_pin = qr_pin;
             } else if !pin.trim().is_empty() {
                 state.config.relay_client_pin = pin.trim().to_owned();
             }
             state.save_config()?;
-            ensure_relay_identity(&mut state)?;
-            let mode = backend_relay_mode(state.config.relay_mode);
-            let generation = state.config.relay_mode_generation;
-            let trusted = state
-                .backend
-                .relay_peers()
-                .into_iter()
-                .find(|peer| peer.addr == target)
-                .and_then(|peer| {
-                    trusted_secret_for(&state.config, &peer.id).map(|secret| (peer.id, secret))
-                });
-            let result = if let Some((peer_id, secret)) = trusted {
-                state
-                    .backend
-                    .relay_connect_trusted_mode(target, &peer_id, secret, mode, generation)
-            } else {
-                let pin = state.config.relay_client_pin.trim().to_owned();
-                if pin.is_empty() {
-                    return Err("relay PIN is required".into());
+            if let Some(mode) = requested_mode {
+                if mode != state.config.relay_mode && !begin_relay_mode_switch(&mut state, mode)? {
+                    return Ok(());
                 }
-                state
+            }
+            let pin = state.config.relay_client_pin.clone();
+            connect_relay_endpoint(&mut state, target, target_text, Some(pin))
+        }
+        UiRequest::CancelRelayConnect { .. } => {
+            let mut state = state.lock().unwrap();
+            if let Some(attempt) = state.relay_connecting.take() {
+                state.relay_manual_disconnects.insert(attempt.session);
+                let _ = state
                     .backend
-                    .relay_connect_mode(target, &pin, mode, generation)
-            };
-            result.map(|_| ()).map_err(|error| error.to_string())
+                    .relay_disconnect(RelaySessionId(attempt.session));
+                if let Some(peer_id) = attempt.peer_id {
+                    note_trusted_candidate_failure(&mut state, &peer_id, &attempt.target);
+                }
+            }
+            if let Some(pending) = state.relay_reconnect_pending.take() {
+                note_trusted_candidate_failure(&mut state, &pending.peer_id, &pending.peer_addr);
+            }
+            state.relay_trusted_auto_attempt_at = Some(Instant::now());
+            Ok(())
         }
         UiRequest::DisconnectRelay { session, .. } => {
             let session = session
                 .parse::<u64>()
                 .map(RelaySessionId)
                 .map_err(|_| format!("invalid relay session id: {session}"))?;
+            let mut state = state.lock().unwrap();
+            state.relay_manual_disconnects.insert(session.0);
             state
-                .lock()
-                .unwrap()
                 .backend
                 .relay_disconnect(session)
                 .map_err(|error| error.to_string())
@@ -2045,7 +2159,7 @@ fn drain_outgoing(socket: &mut WebSocket<TcpStream>, incoming: &Receiver<String>
 fn broadcast_snapshot(state: &SharedState, peers: &Peers) {
     let text = {
         let mut state = state.lock().unwrap();
-        let current_snapshot = snapshot(
+        let current_snapshot = snapshot_with_relay_state(
             &state.backend,
             &state.recorder_nodes,
             &state.patchbay,
@@ -2057,6 +2171,9 @@ fn broadcast_snapshot(state: &SharedState, peers: &Peers) {
             state.relay_discovery_active,
             state.relay_pending_enrollment.clone(),
             &state.relay_levels,
+            state.relay_connecting.as_ref(),
+            state.relay_reconnect_pending.as_ref(),
+            state.relay_direction_switch.as_ref(),
         );
         state.last_snapshot_fingerprint = Some(snapshot_fingerprint(&state.backend));
         json!({
@@ -2221,6 +2338,662 @@ fn ensure_relay_identity(state: &mut ServiceState) -> Result<String, String> {
     Ok(device_id)
 }
 
+fn preferred_mode_for_peer(config: &AppConfig, peer_id: &str) -> ConfigRelayMode {
+    config
+        .relay_trusted_peers
+        .iter()
+        .find(|stored| stored.peer_id == peer_id)
+        .and_then(|stored| stored.preferred_mode)
+        .unwrap_or(config.relay_mode)
+}
+
+fn remember_preferred_mode(state: &mut ServiceState, peer_id: &str, mode: ConfigRelayMode) {
+    let Some(stored) = state
+        .config
+        .relay_trusted_peers
+        .iter_mut()
+        .find(|stored| stored.peer_id == peer_id)
+    else {
+        return;
+    };
+    if stored.preferred_mode != Some(mode) {
+        stored.preferred_mode = Some(mode);
+        if let Err(error) = state.save_config() {
+            eprintln!("{error}");
+        }
+    }
+}
+
+fn start_relay_host_with_config(state: &mut ServiceState) -> Result<(), String> {
+    let device_id = ensure_relay_identity(state)?;
+    let request = RelayHostRequest {
+        device_id,
+        trusted_peers: configured_trusted_peers(&state.config),
+        trust_new_peers: true,
+        device_name: state.config.relay_device_name.clone(),
+        pin: state.config.relay_host_pin.clone(),
+        port: state.config.relay_host_port,
+        codec: relay_codec(&state.config.relay_codec),
+        frame_ms: state.config.relay_frame_ms,
+        transport: relay_transport(&state.config.relay_transport),
+        direction: backend_relay_direction(state.config.relay_mode.audio_direction()),
+        direction_generation: state.config.relay_mode_generation,
+        mode: backend_relay_mode(state.config.relay_mode),
+        mode_generation: state.config.relay_mode_generation,
+    };
+    state
+        .backend
+        .relay_start_host(request)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+fn connect_relay_endpoint(
+    state: &mut ServiceState,
+    target: SocketAddr,
+    target_text: String,
+    pin: Option<String>,
+) -> Result<(), String> {
+    ensure_relay_identity(state)?;
+    let trusted = state
+        .backend
+        .relay_peers()
+        .into_iter()
+        .find(|peer| peer.addr == target)
+        .and_then(|peer| {
+            trusted_secret_for(&state.config, &peer.id).map(|secret| (peer.id, secret))
+        });
+    let mode = backend_relay_mode(state.config.relay_mode);
+    let generation = state.config.relay_mode_generation;
+    let result = if let Some((peer_id, secret)) = trusted {
+        state
+            .backend
+            .relay_connect_trusted_mode(target, &peer_id, secret, mode, generation)
+            .map(|session| (session, Some(peer_id), true))
+    } else {
+        let pin = pin
+            .filter(|pin| !pin.trim().is_empty())
+            .unwrap_or_else(|| state.config.relay_client_pin.trim().to_owned());
+        if pin.is_empty() {
+            return Err("relay PIN is required".into());
+        }
+        state
+            .backend
+            .relay_connect_mode(target, &pin, mode, generation)
+            .map(|session| (session, None, false))
+    };
+    match result {
+        Ok((session, peer_id, trusted)) => {
+            state.relay_connecting = Some(RelayConnectionAttemptState {
+                target: target_text,
+                session: session.0,
+                peer_id,
+                trusted,
+            });
+            Ok(())
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn session_or_attempt_for_peer(
+    state: &ServiceState,
+    peer: &pw_graph_backend::RelayPeerInfo,
+) -> bool {
+    state.backend.relay_status().sessions.iter().any(|session| {
+        (!peer.id.is_empty() && session.peer.id == peer.id) || session.peer.addr == peer.addr
+    }) || state.relay_connecting.as_ref().is_some_and(|attempt| {
+        attempt.peer_id.as_deref() == Some(peer.id.as_str())
+            || attempt.target == peer.addr.to_string()
+    })
+}
+
+fn trusted_candidate_allowed(
+    state: &mut ServiceState,
+    peer: &pw_graph_backend::RelayPeerInfo,
+) -> bool {
+    let key = (peer.id.clone(), peer.addr.to_string());
+    if state.relay_trusted_refused.contains(&key) {
+        return false;
+    }
+    let Some((_, retry_at)) = state.relay_trusted_candidate_failures.get(&key) else {
+        return true;
+    };
+    if *retry_at <= Instant::now() {
+        state.relay_trusted_candidate_failures.remove(&key);
+        true
+    } else {
+        false
+    }
+}
+
+fn note_trusted_candidate_refused(state: &mut ServiceState, peer_id: &str, address: &str) {
+    if peer_id.is_empty() || address.is_empty() {
+        return;
+    }
+    state
+        .relay_trusted_refused
+        .insert((peer_id.to_owned(), address.to_owned()));
+}
+
+fn clear_trusted_candidate_refused(state: &mut ServiceState, peer_id: &str, address: &str) {
+    state
+        .relay_trusted_refused
+        .remove(&(peer_id.to_owned(), address.to_owned()));
+}
+
+fn note_trusted_candidate_failure(state: &mut ServiceState, peer_id: &str, address: &str) {
+    const MAX_FAILURES: usize = 256;
+    let now = Instant::now();
+    let key = (peer_id.to_owned(), address.to_owned());
+    if !state.relay_trusted_candidate_failures.contains_key(&key)
+        && state.relay_trusted_candidate_failures.len() >= MAX_FAILURES
+    {
+        state
+            .relay_trusted_candidate_failures
+            .retain(|_, (_, retry_at)| *retry_at > now);
+        if state.relay_trusted_candidate_failures.len() >= MAX_FAILURES {
+            if let Some(oldest) = state
+                .relay_trusted_candidate_failures
+                .iter()
+                .min_by_key(|(_, (_, retry_at))| *retry_at)
+                .map(|(key, _)| key.clone())
+            {
+                state.relay_trusted_candidate_failures.remove(&oldest);
+            }
+        }
+    }
+    let count = state
+        .relay_trusted_candidate_failures
+        .get(&key)
+        .map(|(count, _)| count.saturating_add(1))
+        .unwrap_or(1)
+        .min(7);
+    let delay = Duration::from_millis(500u64.saturating_mul(1u64 << (count - 1)));
+    state
+        .relay_trusted_candidate_failures
+        .insert(key, (count, now + delay.min(Duration::from_secs(30))));
+}
+
+fn trusted_candidate_rank(
+    state: &ServiceState,
+    peer: &pw_graph_backend::RelayPeerInfo,
+) -> (u8, SocketAddr) {
+    if state
+        .config
+        .relay_trusted_peers
+        .iter()
+        .find(|stored| stored.peer_id == peer.id)
+        .and_then(|stored| stored.address.parse::<SocketAddr>().ok())
+        == Some(peer.addr)
+    {
+        return (0, peer.addr);
+    }
+    if let IpAddr::V4(address) = peer.addr.ip() {
+        let octets = address.octets();
+        if (octets[0] == 192 && octets[1] == 168 && octets[2] == 42)
+            || (octets[0] == 10 && octets[1] == 42)
+        {
+            return (1, peer.addr);
+        }
+        if state
+            .backend
+            .relay_local_links()
+            .iter()
+            .any(|link| link.contains(address))
+        {
+            return (2, peer.addr);
+        }
+    }
+    (3, peer.addr)
+}
+
+fn connection_refused(error: &str) -> bool {
+    error.contains("refused")
+        || error.contains("Connection refused")
+        || error.contains("os error 111")
+        || error.contains("unreachable")
+        || error.contains("No route to host")
+        || error.contains("os error 113")
+        || error.contains("os error 101")
+        || error.contains("os error 10061")
+        || error.contains("os error 10051")
+}
+
+fn connect_trusted_peer(
+    state: &mut ServiceState,
+    peer: &pw_graph_backend::RelayPeerInfo,
+    automatic: bool,
+) -> bool {
+    let Some(secret) = trusted_secret_for(&state.config, &peer.id) else {
+        return false;
+    };
+    if automatic {
+        if !trusted_candidate_allowed(state, peer) {
+            return false;
+        }
+        state.relay_trusted_auto_attempt_at = Some(Instant::now());
+    }
+    if session_or_attempt_for_peer(state, peer) {
+        return true;
+    }
+    if ensure_relay_identity(state).is_err() {
+        return true;
+    }
+    let mode = preferred_mode_for_peer(&state.config, &peer.id);
+    let generation = state.config.relay_mode_generation;
+    match state.backend.relay_connect_trusted_mode(
+        peer.addr,
+        &peer.id,
+        secret,
+        backend_relay_mode(mode),
+        generation,
+    ) {
+        Ok(session) => {
+            remember_preferred_mode(state, &peer.id, mode);
+            state.relay_connecting = Some(RelayConnectionAttemptState {
+                target: peer.addr.to_string(),
+                session: session.0,
+                peer_id: Some(peer.id.clone()),
+                trusted: true,
+            });
+        }
+        Err(error) => {
+            let error = error.to_string();
+            if automatic {
+                note_trusted_candidate_failure(state, &peer.id, &peer.addr.to_string());
+                if connection_refused(&error) {
+                    note_trusted_candidate_refused(state, &peer.id, &peer.addr.to_string());
+                }
+            }
+            eprintln!("trusted relay connect failed: {error}");
+        }
+    }
+    true
+}
+
+fn begin_relay_mode_switch(
+    state: &mut ServiceState,
+    target: ConfigRelayMode,
+) -> Result<bool, String> {
+    if state.config.relay_mode == target {
+        return Ok(true);
+    }
+    let status = state.backend.relay_status();
+    let live_sessions = status
+        .sessions
+        .iter()
+        .map(|session| session.id.0)
+        .collect::<BTreeSet<_>>();
+    if live_sessions.is_empty() {
+        if let Some(attempt) = state.relay_connecting.take() {
+            state.relay_manual_disconnects.insert(attempt.session);
+            let _ = state
+                .backend
+                .relay_disconnect(RelaySessionId(attempt.session));
+        }
+        if state.config.relay_mode == ConfigRelayMode::Receiver
+            && target == ConfigRelayMode::Emitter
+            && status.host_active
+        {
+            let _ = state.backend.relay_stop_host();
+        }
+        let generation = state.config.relay_mode_generation.saturating_add(1);
+        state.config.set_relay_mode(target, generation);
+        state.save_config()?;
+        return Ok(true);
+    }
+
+    for peer_id in status
+        .sessions
+        .iter()
+        .map(|session| session.peer.id.as_str())
+        .filter(|peer_id| !peer_id.is_empty())
+        .collect::<Vec<_>>()
+    {
+        remember_preferred_mode(state, peer_id, target);
+    }
+    let generation = state.config.relay_mode_generation.saturating_add(1);
+    let first_peer = status.sessions.first().map(|session| session.peer.clone());
+    let switch = if let Some(switch) = state.relay_direction_switch.as_mut() {
+        switch.target = target;
+        switch.generation = generation;
+        switch.sessions = live_sessions.clone();
+        switch.resolved_sessions.clear();
+        switch.resolved = false;
+        switch.peer_id = first_peer
+            .as_ref()
+            .map(|peer| peer.id.clone())
+            .or_else(|| switch.peer_id.clone());
+        switch.peer_name = first_peer
+            .as_ref()
+            .map(|peer| peer.name.clone())
+            .or_else(|| switch.peer_name.clone());
+        switch.peer_addr = first_peer
+            .as_ref()
+            .map(|peer| peer.addr.to_string())
+            .or_else(|| switch.peer_addr.clone());
+        switch.started_at = Instant::now();
+        switch.clone()
+    } else {
+        RelayDirectionSwitchState {
+            from: state.config.relay_mode,
+            target,
+            generation,
+            sessions: live_sessions.clone(),
+            resolved_sessions: BTreeSet::new(),
+            resolved: false,
+            peer_id: first_peer.as_ref().map(|peer| peer.id.clone()),
+            peer_name: first_peer.as_ref().map(|peer| peer.name.clone()),
+            peer_addr: first_peer.as_ref().map(|peer| peer.addr.to_string()),
+            started_at: Instant::now(),
+        }
+    };
+
+    let mut offered = false;
+    let mut last_error = None;
+    for session in &switch.sessions {
+        match state.backend.relay_offer_mode(
+            RelaySessionId(*session),
+            backend_relay_mode(target),
+            generation,
+        ) {
+            Ok(()) => offered = true,
+            Err(error) => last_error = Some(error.to_string()),
+        }
+    }
+    if !offered {
+        let mut switch = switch;
+        switch.resolved = true;
+        state.relay_direction_switch = Some(switch);
+        advance_relay_direction_switch(state);
+        if let Some(error) = last_error {
+            eprintln!("relay mode offer failed; falling back to local switch: {error}");
+        }
+    } else {
+        state.relay_direction_switch = Some(switch);
+    }
+    Ok(false)
+}
+
+fn advance_relay_direction_switch(state: &mut ServiceState) {
+    let live = state
+        .backend
+        .relay_status()
+        .sessions
+        .into_iter()
+        .map(|session| session.id.0)
+        .collect::<BTreeSet<_>>();
+    let mut disconnect = Vec::new();
+    let mut finish = None;
+    let mut take_switch = false;
+    if let Some(switch) = state.relay_direction_switch.as_mut() {
+        switch.sessions.retain(|session| live.contains(session));
+        if switch.resolved {
+            disconnect.extend(switch.sessions.iter().copied());
+            take_switch = switch.sessions.is_empty();
+        }
+    }
+    if take_switch {
+        finish = state.relay_direction_switch.take();
+    }
+    for session in disconnect {
+        state.relay_manual_disconnects.insert(session);
+        let _ = state.backend.relay_disconnect(RelaySessionId(session));
+    }
+    if let Some(switch) = finish {
+        finish_relay_direction_switch(state, switch);
+    }
+}
+
+fn finish_relay_direction_switch(state: &mut ServiceState, switch: RelayDirectionSwitchState) {
+    if let Some(peer_id) = switch.peer_id.as_deref() {
+        remember_preferred_mode(state, peer_id, switch.target);
+    }
+    let generation = state.config.relay_mode_generation.max(switch.generation);
+    state.config.set_relay_mode(switch.target, generation);
+    if let Err(error) = state.save_config() {
+        eprintln!("{error}");
+    }
+
+    match switch.target {
+        ConfigRelayMode::Receiver => {
+            if state.backend.relay_status().host_active {
+                let _ = state.backend.relay_stop_host();
+            }
+            if let Err(error) = start_relay_host_with_config(state) {
+                eprintln!("could not restart relay host after mode switch: {error}");
+            }
+        }
+        ConfigRelayMode::Emitter => {
+            if state.backend.relay_status().host_active {
+                let _ = state.backend.relay_stop_host();
+            }
+            let target_text = switch
+                .peer_addr
+                .filter(|target| !target.trim().is_empty())
+                .unwrap_or_else(|| state.config.relay_client_target.clone());
+            let target = target_text
+                .to_socket_addrs()
+                .ok()
+                .and_then(|mut addrs| addrs.next());
+            if let Some(target) = target {
+                state.config.relay_client_target = target_text.clone();
+                if let Err(error) = state.save_config() {
+                    eprintln!("{error}");
+                }
+                let trusted = switch.peer_id.as_deref().and_then(|peer_id| {
+                    trusted_secret_for(&state.config, peer_id)
+                        .map(|secret| (peer_id.to_owned(), secret))
+                });
+                if let Some((peer_id, secret)) = trusted {
+                    let result = ensure_relay_identity(state).and_then(|_| {
+                        state
+                            .backend
+                            .relay_connect_trusted_mode(
+                                target,
+                                &peer_id,
+                                secret,
+                                backend_relay_mode(switch.target),
+                                generation,
+                            )
+                            .map_err(|error| error.to_string())
+                    });
+                    match result {
+                        Ok(session) => {
+                            state.relay_connecting = Some(RelayConnectionAttemptState {
+                                target: target_text,
+                                session: session.0,
+                                peer_id: Some(peer_id),
+                                trusted: true,
+                            });
+                        }
+                        Err(error) => {
+                            eprintln!("could not reconnect relay after mode switch: {error}");
+                        }
+                    }
+                } else if let Err(error) =
+                    connect_relay_endpoint(state, target, target_text.clone(), None)
+                {
+                    eprintln!("could not reconnect relay after mode switch: {error}");
+                }
+            }
+        }
+    }
+}
+
+fn adopt_remote_relay_mode(
+    state: &mut ServiceState,
+    resolved_session: RelaySessionId,
+    generation: u64,
+    mode: ConfigRelayMode,
+) {
+    let from = state.config.relay_mode;
+    if mode == from {
+        if generation > state.config.relay_mode_generation {
+            state.config.relay_mode_generation = generation;
+            state.config.relay_direction_generation = generation;
+            if let Err(error) = state.save_config() {
+                eprintln!("{error}");
+            }
+        }
+        return;
+    }
+
+    let status = state.backend.relay_status();
+    let sessions = status
+        .sessions
+        .iter()
+        .map(|session| session.id.0)
+        .collect::<BTreeSet<_>>();
+    let next_generation = state.config.relay_mode_generation.max(generation);
+    state.config.set_relay_mode(mode, next_generation);
+    if let Err(error) = state.save_config() {
+        eprintln!("{error}");
+    }
+    if sessions.is_empty() {
+        return;
+    }
+
+    let peer = status
+        .sessions
+        .iter()
+        .find(|session| session.id == resolved_session)
+        .or_else(|| status.sessions.first())
+        .map(|session| session.peer.clone());
+    let mut resolved_sessions = BTreeSet::new();
+    resolved_sessions.insert(resolved_session.0);
+    let resolved = resolved_sessions.len() == sessions.len();
+    state.relay_direction_switch = Some(RelayDirectionSwitchState {
+        from,
+        target: mode,
+        generation,
+        sessions: sessions.clone(),
+        resolved_sessions,
+        resolved,
+        peer_id: peer.as_ref().map(|peer| peer.id.clone()),
+        peer_name: peer.as_ref().map(|peer| peer.name.clone()),
+        peer_addr: peer.as_ref().map(|peer| peer.addr.to_string()),
+        started_at: Instant::now(),
+    });
+    for session in sessions {
+        if session == resolved_session.0 {
+            continue;
+        }
+        let _ = state.backend.relay_offer_mode(
+            RelaySessionId(session),
+            backend_relay_mode(mode),
+            generation,
+        );
+    }
+    advance_relay_direction_switch(state);
+}
+
+fn poll_relay_direction_switch_timeout(state: &mut ServiceState) {
+    let expired = state
+        .relay_direction_switch
+        .as_ref()
+        .is_some_and(|switch| switch.started_at.elapsed() >= RELAY_DIRECTION_SWITCH_TIMEOUT);
+    if !expired {
+        return;
+    }
+    if let Some(switch) = state.relay_direction_switch.as_mut() {
+        switch.resolved = true;
+        switch.resolved_sessions = switch.sessions.clone();
+    }
+    advance_relay_direction_switch(state);
+}
+
+fn trusted_peer_candidates(
+    state: &ServiceState,
+    peer_id_filter: Option<&str>,
+) -> Vec<pw_graph_backend::RelayPeerInfo> {
+    let mut peers = state.backend.relay_peers();
+    for stored in &state.config.relay_trusted_peers {
+        if peer_id_filter.is_some_and(|peer_id| stored.peer_id != peer_id) {
+            continue;
+        }
+        let Ok(address) = stored.address.parse::<SocketAddr>() else {
+            continue;
+        };
+        if !peers
+            .iter()
+            .any(|peer| peer.id == stored.peer_id && peer.addr == address)
+        {
+            peers.push(pw_graph_backend::RelayPeerInfo {
+                id: stored.peer_id.clone(),
+                name: stored.name.clone(),
+                kind: pw_graph_backend::RelayDeviceKind::Other,
+                addr: address,
+            });
+        }
+    }
+    peers
+}
+
+fn retry_pending_relay_reconnect(state: &mut ServiceState) {
+    if let Some(pending) = state.relay_reconnect_pending.clone() {
+        if Instant::now() < pending.next_retry || state.relay_connecting.is_some() {
+            return;
+        }
+        if !state.config.relay_auto_connect_trusted
+            || trusted_secret_for(&state.config, &pending.peer_id).is_none()
+        {
+            state.relay_reconnect_pending = None;
+            return;
+        }
+        let mut peers = trusted_peer_candidates(state, Some(&pending.peer_id));
+        peers.retain(|peer| {
+            peer.id == pending.peer_id && trusted_secret_for(&state.config, &peer.id).is_some()
+        });
+        let all_refused = !peers.is_empty()
+            && peers.iter().all(|peer| {
+                state
+                    .relay_trusted_refused
+                    .contains(&(peer.id.clone(), peer.addr.to_string()))
+            });
+        if all_refused {
+            state.relay_reconnect_pending = None;
+            return;
+        }
+        peers.retain(|peer| trusted_candidate_allowed(state, peer));
+        peers.sort_by_key(|peer| trusted_candidate_rank(state, peer));
+        if let Some(peer) = peers.into_iter().next() {
+            state.relay_reconnect_pending = None;
+            let _ = connect_trusted_peer(state, &peer, true);
+        } else if let Some(pending) = state.relay_reconnect_pending.as_mut() {
+            pending.next_retry = Instant::now() + RELAY_RECONNECT_RETRY_INTERVAL;
+        }
+        return;
+    }
+
+    if !state.config.relay_auto_connect_trusted
+        || state.relay_connecting.is_some()
+        || state.backend.relay_status().sessions.iter().any(|session| {
+            state
+                .config
+                .relay_trusted_peers
+                .iter()
+                .any(|trusted| trusted.peer_id == session.peer.id)
+        })
+        || state
+            .relay_trusted_auto_attempt_at
+            .is_some_and(|last| last.elapsed() < RELAY_RECONNECT_RETRY_INTERVAL)
+    {
+        return;
+    }
+
+    let mut peers = trusted_peer_candidates(state, None);
+    peers.retain(|peer| {
+        trusted_secret_for(&state.config, &peer.id).is_some()
+            && trusted_candidate_allowed(state, peer)
+    });
+    peers.sort_by_key(|peer| trusted_candidate_rank(state, peer));
+    if let Some(peer) = peers.into_iter().next() {
+        let _ = connect_trusted_peer(state, &peer, true);
+    }
+}
+
 fn remember_trusted_peer(
     state: &mut ServiceState,
     peer_id: &str,
@@ -2352,12 +3125,16 @@ fn ui_relay_playback_status(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn ui_relay_status(
     driver: &ServiceBackend,
     config: &AppConfig,
     discovery_active: bool,
     pending_enrollment: Option<UiRelayEnrollment>,
     levels: &BTreeMap<u64, f32>,
+    connecting: Option<&RelayConnectionAttemptState>,
+    reconnect_pending: Option<&RelayReconnectPendingState>,
+    direction_switch: Option<&RelayDirectionSwitchState>,
 ) -> UiRelayStatus {
     let status = driver.relay_status();
     let peers = driver.relay_peers();
@@ -2477,11 +3254,127 @@ fn ui_relay_status(
         send_sources,
         receive_sinks,
         playback,
+        connecting: connecting.map(|attempt| UiRelayConnectionAttempt {
+            target: attempt.target.clone(),
+            session: attempt.session.to_string(),
+            peer_id: attempt.peer_id.clone(),
+            trusted: attempt.trusted,
+        }),
+        reconnect_pending: reconnect_pending.map(|pending| UiRelayReconnectPending {
+            peer_id: pending.peer_id.clone(),
+            peer_name: pending.peer_name.clone(),
+            peer_address: pending.peer_addr.clone(),
+            retry_in_ms: pending
+                .next_retry
+                .saturating_duration_since(Instant::now())
+                .as_millis() as u64,
+        }),
+        direction_switch: direction_switch.map(|switch| UiRelayDirectionSwitch {
+            from: switch.from.as_str().to_owned(),
+            target: switch.target.as_str().to_owned(),
+            generation: switch.generation,
+            pending_sessions: switch
+                .sessions
+                .iter()
+                .map(|session| session.to_string())
+                .collect(),
+            resolved_sessions: switch
+                .resolved_sessions
+                .iter()
+                .map(|session| session.to_string())
+                .collect(),
+        }),
+    }
+}
+
+fn handle_relay_mode_resolved(
+    state: &mut ServiceState,
+    id: RelaySessionId,
+    generation: u64,
+    mode: ConfigRelayMode,
+) {
+    let mut ready = false;
+    if let Some(switch) = state.relay_direction_switch.as_mut() {
+        if switch.sessions.contains(&id.0) && generation == switch.generation {
+            switch.target = mode;
+            switch.resolved_sessions.insert(id.0);
+            if switch.resolved_sessions.len() >= switch.sessions.len() {
+                switch.resolved = true;
+                ready = true;
+            }
+        }
+    }
+    if ready {
+        advance_relay_direction_switch(state);
+    } else if state.relay_direction_switch.is_none() && mode != state.config.relay_mode {
+        adopt_remote_relay_mode(state, id, generation, mode);
+    } else if generation > state.config.relay_mode_generation && mode == state.config.relay_mode {
+        state.config.relay_mode_generation = generation;
+        state.config.relay_direction_generation = generation;
+        if let Err(error) = state.save_config() {
+            eprintln!("{error}");
+        }
+    }
+}
+
+fn schedule_relay_reconnect(
+    state: &mut ServiceState,
+    peer_id: String,
+    peer_name: String,
+    peer_addr: String,
+) {
+    if peer_id.is_empty()
+        || !state.config.relay_auto_connect_trusted
+        || trusted_secret_for(&state.config, &peer_id).is_none()
+    {
+        return;
+    }
+    state.relay_reconnect_pending = Some(RelayReconnectPendingState {
+        peer_id,
+        peer_name,
+        peer_addr,
+        next_retry: Instant::now() + RELAY_RECONNECT_RETRY_INTERVAL,
+    });
+}
+
+fn poll_relay_usb_hotplug(state: &mut ServiceState) {
+    const POLL_INTERVAL: Duration = Duration::from_secs(1);
+    if state
+        .relay_usb_last_poll
+        .is_some_and(|last| last.elapsed() < POLL_INTERVAL)
+    {
+        return;
+    }
+    state.relay_usb_last_poll = Some(Instant::now());
+    let present = state.backend.relay_usb_link_present();
+    let appeared = present && !state.relay_usb_present;
+    let disappeared = !present && state.relay_usb_present;
+    state.relay_usb_present = present;
+    if disappeared {
+        state.backend.relay_discovery_usb_link_lost();
+        state.relay_usb_auto_attempted = false;
+    }
+    if appeared {
+        state.relay_usb_auto_attempted = false;
+    }
+    if appeared && !state.relay_usb_auto_attempted {
+        state.relay_usb_auto_attempted = true;
+        if !state.relay_discovery_active {
+            match state.backend.relay_discovery_start() {
+                Ok(()) => state.relay_discovery_active = true,
+                Err(error) => eprintln!("relay USB discovery failed: {error}"),
+            }
+        }
     }
 }
 
 fn relay_events_pending(state: &mut ServiceState) -> bool {
     let mut changed = false;
+    let runtime_before = (
+        state.relay_connecting.is_some(),
+        state.relay_reconnect_pending.is_some(),
+        state.relay_direction_switch.is_some(),
+    );
     for event in state.backend.relay_events() {
         changed = true;
         match event {
@@ -2489,23 +3382,19 @@ fn relay_events_pending(state: &mut ServiceState) -> bool {
             | pw_graph_backend::RelayEvent::HostStopped
             | pw_graph_backend::RelayEvent::PeerLost { .. } => {}
             pw_graph_backend::RelayEvent::PeerDiscovered { peer } => {
+                clear_trusted_candidate_refused(state, &peer.id, &peer.addr.to_string());
+                let pending_for_peer = state
+                    .relay_reconnect_pending
+                    .as_ref()
+                    .is_some_and(|pending| pending.peer_id == peer.id);
                 let should_auto_connect = state.config.relay_auto_connect_trusted
-                    && trusted_secret_for(&state.config, &peer.id).is_some()
-                    && !state
-                        .backend
-                        .relay_status()
-                        .sessions
-                        .iter()
-                        .any(|session| session.peer.id == peer.id);
-                if should_auto_connect {
-                    let _ = ensure_relay_identity(state);
-                    if let Some(secret) = trusted_secret_for(&state.config, &peer.id) {
-                        let mode = backend_relay_mode(state.config.relay_mode);
-                        let generation = state.config.relay_mode_generation;
-                        let _ = state.backend.relay_connect_trusted_mode(
-                            peer.addr, &peer.id, secret, mode, generation,
-                        );
+                    && state.relay_direction_switch.is_none()
+                    && trusted_secret_for(&state.config, &peer.id).is_some();
+                if should_auto_connect && (pending_for_peer || state.relay_connecting.is_none()) {
+                    if pending_for_peer {
+                        state.relay_reconnect_pending = None;
                     }
+                    let _ = connect_trusted_peer(state, &peer, true);
                 }
             }
             pw_graph_backend::RelayEvent::TrustedPeerAvailable {
@@ -2546,7 +3435,31 @@ fn relay_events_pending(state: &mut ServiceState) -> bool {
                     let _ = accept_relay_enrollment_transaction(state, transaction_id);
                 }
             }
-            pw_graph_backend::RelayEvent::SessionEstablished { peer, .. } => {
+            pw_graph_backend::RelayEvent::SessionEstablished { id, peer, .. } => {
+                state.relay_session_peers.insert(
+                    id.0,
+                    RelaySessionPeerState {
+                        peer_id: peer.id.clone(),
+                        peer_name: peer.name.clone(),
+                        peer_addr: peer.addr.to_string(),
+                    },
+                );
+                if state.relay_connecting.as_ref().is_some_and(|attempt| {
+                    attempt.session == id.0
+                        || attempt.peer_id.as_deref() == Some(peer.id.as_str())
+                        || attempt.target == peer.addr.to_string()
+                }) {
+                    state.relay_connecting = None;
+                }
+                if state
+                    .relay_reconnect_pending
+                    .as_ref()
+                    .is_some_and(|pending| pending.peer_id == peer.id)
+                {
+                    state.relay_reconnect_pending = None;
+                }
+                state.relay_manual_disconnects.remove(&id.0);
+                clear_trusted_candidate_refused(state, &peer.id, &peer.addr.to_string());
                 if let Some(stored) = state
                     .config
                     .relay_trusted_peers
@@ -2562,57 +3475,110 @@ fn relay_events_pending(state: &mut ServiceState) -> bool {
                         }
                     }
                 }
+                remember_preferred_mode(state, &peer.id, state.config.relay_mode);
             }
             pw_graph_backend::RelayEvent::FlowResolved {
-                generation, mode, ..
+                id,
+                generation,
+                mode,
+                ..
             } => {
                 let mode = match mode {
-                    pw_graph_backend::RelayMode::Emitter => pw_graph_config::RelayMode::Emitter,
-                    pw_graph_backend::RelayMode::Receiver => pw_graph_config::RelayMode::Receiver,
+                    pw_graph_backend::RelayMode::Emitter => ConfigRelayMode::Emitter,
+                    pw_graph_backend::RelayMode::Receiver => ConfigRelayMode::Receiver,
                 };
-                if mode != state.config.relay_mode
-                    || generation > state.config.relay_mode_generation
-                {
-                    let generation = generation.max(state.config.relay_mode_generation);
-                    state.config.set_relay_mode(mode, generation);
-                    if let Err(error) = state.save_config() {
-                        eprintln!("{error}");
-                    }
-                }
+                handle_relay_mode_resolved(state, id, generation, mode);
             }
             pw_graph_backend::RelayEvent::DirectionResolved {
+                id,
                 generation,
                 direction,
                 ..
             } => {
                 let mode = match direction {
-                    pw_graph_backend::RelayDirection::MobileToDesktop => {
-                        pw_graph_config::RelayMode::Receiver
-                    }
-                    pw_graph_backend::RelayDirection::DesktopToMobile => {
-                        pw_graph_config::RelayMode::Emitter
-                    }
+                    pw_graph_backend::RelayDirection::MobileToDesktop => ConfigRelayMode::Receiver,
+                    pw_graph_backend::RelayDirection::DesktopToMobile => ConfigRelayMode::Emitter,
                 };
-                if mode != state.config.relay_mode
-                    || generation > state.config.relay_mode_generation
-                {
-                    let generation = generation.max(state.config.relay_mode_generation);
-                    state.config.set_relay_mode(mode, generation);
-                    if let Err(error) = state.save_config() {
-                        eprintln!("{error}");
+                handle_relay_mode_resolved(state, id, generation, mode);
+            }
+            pw_graph_backend::RelayEvent::SessionLost { id, reason } => {
+                state.relay_levels.remove(&id.0);
+                let manual = state.relay_manual_disconnects.remove(&id.0);
+                let session_peer = state.relay_session_peers.remove(&id.0);
+                let mut advance_switch = false;
+                if let Some(switch) = state.relay_direction_switch.as_mut() {
+                    if switch.sessions.remove(&id.0) {
+                        if switch.sessions.is_empty() && !switch.resolved {
+                            switch.resolved = true;
+                        }
+                        advance_switch = switch.resolved;
                     }
                 }
-            }
-            pw_graph_backend::RelayEvent::SessionLost { id, .. } => {
-                state.relay_levels.remove(&id.0);
+                if state
+                    .relay_connecting
+                    .as_ref()
+                    .is_some_and(|attempt| attempt.session == id.0)
+                {
+                    if let Some(attempt) = state.relay_connecting.take() {
+                        if !manual && attempt.trusted {
+                            if let Some(peer_id) = attempt.peer_id {
+                                note_trusted_candidate_failure(state, &peer_id, &attempt.target);
+                                if connection_refused(&reason) {
+                                    note_trusted_candidate_refused(
+                                        state,
+                                        &peer_id,
+                                        &attempt.target,
+                                    );
+                                } else {
+                                    let peer_name = state
+                                        .config
+                                        .relay_trusted_peers
+                                        .iter()
+                                        .find(|peer| peer.peer_id == peer_id)
+                                        .map(|peer| peer.name.clone())
+                                        .filter(|name| !name.is_empty())
+                                        .unwrap_or_else(|| peer_id.clone());
+                                    schedule_relay_reconnect(
+                                        state,
+                                        peer_id,
+                                        peer_name,
+                                        attempt.target,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                } else if !manual {
+                    if let Some(peer) = session_peer {
+                        schedule_relay_reconnect(
+                            state,
+                            peer.peer_id,
+                            peer.peer_name,
+                            peer.peer_addr,
+                        );
+                    }
+                }
+                if advance_switch {
+                    advance_relay_direction_switch(state);
+                }
             }
             pw_graph_backend::RelayEvent::AudioLevel { id, rms } => {
                 state.relay_levels.insert(id.0, rms.clamp(0.0, 1.0));
             }
-            pw_graph_backend::RelayEvent::Error { .. } => {}
+            pw_graph_backend::RelayEvent::Error { message } => {
+                eprintln!("relay error: {message}");
+                state.relay_connecting = None;
+            }
         }
     }
-    changed
+    poll_relay_direction_switch_timeout(state);
+    retry_pending_relay_reconnect(state);
+    let runtime_after = (
+        state.relay_connecting.is_some(),
+        state.relay_reconnect_pending.is_some(),
+        state.relay_direction_switch.is_some(),
+    );
+    changed || runtime_before != runtime_after
 }
 
 fn accept_relay_enrollment_transaction(
@@ -2678,6 +3644,7 @@ fn parse_relay_target(raw_target: &str) -> Result<(SocketAddr, String, Option<St
     Ok((target, target_text, qr_pin))
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn snapshot(
     driver: &ServiceBackend,
@@ -2691,6 +3658,41 @@ fn snapshot(
     relay_discovery_active: bool,
     relay_pending_enrollment: Option<UiRelayEnrollment>,
     relay_levels: &BTreeMap<u64, f32>,
+) -> UiSnapshot {
+    snapshot_with_relay_state(
+        driver,
+        recorder_nodes,
+        patchbay,
+        patchbay_activated,
+        patchbay_path,
+        reconcile_report,
+        config,
+        meter_cache,
+        relay_discovery_active,
+        relay_pending_enrollment,
+        relay_levels,
+        None,
+        None,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn snapshot_with_relay_state(
+    driver: &ServiceBackend,
+    recorder_nodes: &BTreeMap<RecorderId, NodeId>,
+    patchbay: &Patchbay,
+    patchbay_activated: bool,
+    patchbay_path: Option<&std::path::Path>,
+    reconcile_report: &pw_graph_patchbay::ReconcileReport,
+    config: &AppConfig,
+    meter_cache: &BTreeMap<NodeId, pw_graph_backend::AudioMeter>,
+    relay_discovery_active: bool,
+    relay_pending_enrollment: Option<UiRelayEnrollment>,
+    relay_levels: &BTreeMap<u64, f32>,
+    relay_connecting: Option<&RelayConnectionAttemptState>,
+    relay_reconnect_pending: Option<&RelayReconnectPendingState>,
+    relay_direction_switch: Option<&RelayDirectionSwitchState>,
 ) -> UiSnapshot {
     let capabilities = driver.capabilities();
     let graph = driver.graph();
@@ -2990,6 +3992,9 @@ fn snapshot(
         relay_discovery_active,
         relay_pending_enrollment,
         relay_levels,
+        relay_connecting,
+        relay_reconnect_pending,
+        relay_direction_switch,
     );
     UiSnapshot {
         protocol_version: UI_PROTOCOL_VERSION,
@@ -3065,6 +4070,17 @@ mod tests {
             relay_discovery_active: false,
             relay_pending_enrollment: None,
             relay_levels: BTreeMap::new(),
+            relay_session_peers: BTreeMap::new(),
+            relay_connecting: None,
+            relay_reconnect_pending: None,
+            relay_direction_switch: None,
+            relay_manual_disconnects: BTreeSet::new(),
+            relay_trusted_candidate_failures: BTreeMap::new(),
+            relay_trusted_refused: BTreeSet::new(),
+            relay_trusted_auto_attempt_at: None,
+            relay_usb_last_poll: None,
+            relay_usb_present: false,
+            relay_usb_auto_attempted: false,
             last_relay_status_debug: String::new(),
         }))
     }
@@ -3621,5 +4637,89 @@ mod tests {
         assert_eq!(json["relay"]["receiveSinks"][0]["id"], "default-output");
         assert_eq!(json["relay"]["playback"]["state"], "disabled");
         assert!(json["relay"]["sessions"].is_array());
+    }
+
+    #[test]
+    fn explicit_patchbay_save_and_load_paths_update_file_state() {
+        let state = test_state();
+        let directory =
+            std::env::temp_dir().join(format!("qpwgraph-patchbay-picker-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("chosen.qpwgraph");
+        process_request(
+            UiRequest::SavePatchbay {
+                id: 31,
+                path: Some(path.display().to_string()),
+            },
+            &state,
+        )
+        .unwrap();
+        {
+            let state = state.lock().unwrap();
+            assert_eq!(state.patchbay_path.as_deref(), Some(path.as_path()));
+            assert_eq!(
+                state.config.recent_patchbay_paths.first(),
+                Some(&path.clone())
+            );
+        }
+        process_request(
+            UiRequest::LoadPatchbay {
+                id: 32,
+                path: Some(path.display().to_string()),
+            },
+            &state,
+        )
+        .unwrap();
+        process_request(
+            UiRequest::SetPatchbayDirectory {
+                id: 33,
+                path: directory.display().to_string(),
+            },
+            &state,
+        )
+        .unwrap();
+        let state = state.lock().unwrap();
+        assert_eq!(
+            state.config.patchbay_dir.as_deref(),
+            Some(directory.as_path())
+        );
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&directory);
+    }
+
+    #[test]
+    fn relay_mode_switch_without_sessions_updates_mode_immediately() {
+        let state = test_state();
+        let mut state = state.lock().unwrap();
+        assert_eq!(state.config.relay_mode, ConfigRelayMode::Receiver);
+        assert!(begin_relay_mode_switch(&mut state, ConfigRelayMode::Emitter).unwrap());
+        assert_eq!(state.config.relay_mode, ConfigRelayMode::Emitter);
+        assert_eq!(state.config.relay_mode_generation, 1);
+        assert!(state.relay_direction_switch.is_none());
+    }
+
+    #[test]
+    fn cancel_relay_connect_clears_attempt_and_pending_retry() {
+        let state = test_state();
+        {
+            let mut state = state.lock().unwrap();
+            state.relay_connecting = Some(RelayConnectionAttemptState {
+                target: "127.0.0.1:48123".into(),
+                session: 77,
+                peer_id: Some("peer".into()),
+                trusted: true,
+            });
+            state.relay_reconnect_pending = Some(RelayReconnectPendingState {
+                peer_id: "peer".into(),
+                peer_name: "Peer".into(),
+                peer_addr: "127.0.0.1:48123".into(),
+                next_retry: Instant::now() + Duration::from_secs(5),
+            });
+        }
+        process_request(UiRequest::CancelRelayConnect { id: 9 }, &state).unwrap();
+        let state = state.lock().unwrap();
+        assert!(state.relay_connecting.is_none());
+        assert!(state.relay_reconnect_pending.is_none());
+        assert!(state.relay_manual_disconnects.contains(&77));
     }
 }

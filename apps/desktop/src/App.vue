@@ -20,12 +20,18 @@ import { useGraphStore } from "@/stores/graph"
 const app = useAppStore()
 const graph = useGraphStore()
 
-function editingText(target: EventTarget | null) {
+function editableElement(target: EventTarget | null) {
   // gpuijs host nodes are DOM-compatible objects but do not always satisfy the
   // browser's HTMLElement/HTMLInputElement instanceof constructors.
   const element = target as { tagName?: string; isContentEditable?: boolean } | null
   const tag = element?.tagName?.toLowerCase()
   return tag === "input" || tag === "textarea" || tag === "select" || element?.isContentEditable === true
+}
+
+function editingText(target: EventTarget | null) {
+  // Native gpuijs keyboard events can arrive with a broader/window-ish target
+  // while `document.activeElement` still tracks the focused editing control.
+  return editableElement(target) || editableElement(document.activeElement)
 }
 
 function onKeydown(event: KeyboardEvent) {

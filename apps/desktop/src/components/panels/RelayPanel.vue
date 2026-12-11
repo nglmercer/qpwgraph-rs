@@ -29,6 +29,8 @@ watch(() => relay.value.clientTarget, (value) => {
 
 const activeCount = computed(() => relay.value.sessions.length)
 const canUseRelay = computed(() => graph.snapshot.capabilities.relay && relay.value.available)
+const directionSwitching = computed(() => relay.value.directionSwitch)
+const connectPending = computed(() => Boolean(relay.value.connecting || relay.value.reconnectPending))
 const inputMeter = computed(() => Math.round(Math.max(0, Math.min(1, relay.value.playback.inputRms)) * 100))
 const outputMeter = computed(() => Math.round(Math.max(0, Math.min(1, relay.value.playback.outputRms)) * 100))
 
@@ -66,7 +68,11 @@ function startHost() {
 }
 
 function connect() {
-  void run(() => graph.connectRelay(target.value, clientPin.value, "emitter"))
+  if (relay.value.connecting || relay.value.reconnectPending) {
+    void run(() => graph.cancelRelayConnect())
+  } else {
+    void run(() => graph.connectRelay(target.value, clientPin.value, "emitter"))
+  }
 }
 
 function fillTarget(address: string) {
@@ -110,6 +116,17 @@ function updatePlaybackGain(event: Event) {
         Relay is not available in the current backend. Run the UI service with a PipeWire or Windows backend built with relay support; demo mode intentionally does not emulate network pairing.
       </div>
       <div v-if="error" class="mb-3 rounded border border-[#83504f] bg-[#392426] p-2.5 text-[11px] text-[#f0b8b5]">{{ error }}</div>
+      <div v-if="directionSwitching" class="mb-3 rounded border border-[#526b85] bg-[#1e2d3a] p-3 text-[11px] leading-5 text-[#b8d4ea]">
+        Switching relay mode from {{ directionSwitching.from }} to {{ directionSwitching.target }} · generation {{ directionSwitching.generation }} · {{ directionSwitching.resolvedSessions.length }}/{{ directionSwitching.pendingSessions.length }} sessions resolved
+      </div>
+      <div v-if="relay.connecting" class="mb-3 flex items-center justify-between gap-3 rounded border border-[#526b85] bg-[#1e2d3a] p-3 text-[11px] text-[#b8d4ea]">
+        <span>Connecting to {{ relay.connecting.target }} · session {{ relay.connecting.session }} · {{ relay.connecting.trusted ? "trusted" : "PIN" }}</span>
+        <AppButton compact :enabled="!busy" @click="run(() => graph.cancelRelayConnect())">Cancel</AppButton>
+      </div>
+      <div v-else-if="relay.reconnectPending" class="mb-3 flex items-center justify-between gap-3 rounded border border-[#8b7440] bg-[#342c1c] p-3 text-[11px] text-[#d9c28b]">
+        <span>Reconnecting to {{ relay.reconnectPending.peerName }} in {{ Math.ceil(relay.reconnectPending.retryInMs / 1000) }}s</span>
+        <AppButton compact :enabled="!busy" @click="run(() => graph.cancelRelayConnect())">Cancel</AppButton>
+      </div>
       <div v-if="relay.pendingEnrollment" class="mb-3 rounded border border-[#8b7440] bg-[#342c1c] p-3">
         <div class="text-[12px] font-semibold text-[#f2dc9e]">Pairing request</div>
         <div class="mt-1 text-[11px] leading-4 text-[#d9c28b]">{{ relay.pendingEnrollment.peerName }} · {{ relay.pendingEnrollment.peerAddress }}</div>
@@ -141,7 +158,7 @@ function updatePlaybackGain(event: Event) {
           </label>
           <div class="grid grid-cols-[1fr_150px] gap-3">
             <label><span class="mb-1 block text-[10px] text-[#8798a7]">PIN</span><input v-model="clientPin" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3]" /></label>
-            <div class="flex items-end"><AppButton class="w-full" selected :enabled="graph.connected && !busy && Boolean(target.trim())" @click="connect">Connect</AppButton></div>
+            <div class="flex items-end"><AppButton class="w-full" :selected="!connectPending" :enabled="graph.connected && !busy && !directionSwitching && (connectPending || Boolean(target.trim()))" @click="connect">{{ connectPending ? "Cancel" : "Connect" }}</AppButton></div>
           </div>
           <div class="flex items-center justify-between rounded border border-[#3d4a58] bg-[#1d252e] px-2 py-2">
             <span class="text-[11px] text-[#aebdca]">LAN discovery {{ relay.discoveryActive ? "active" : "inactive" }}</span>
@@ -192,8 +209,8 @@ function updatePlaybackGain(event: Event) {
           </div>
           <div class="flex justify-end gap-2 pt-1">
             <AppButton :enabled="Boolean(relay.qrPayload)" @click="app.open('qr')">QR</AppButton>
-            <AppButton v-if="relay.hostActive" :enabled="graph.connected && !busy" @click="run(() => graph.stopRelayHost())">Stop host</AppButton>
-            <AppButton v-else selected :enabled="graph.connected && !busy" @click="startHost">Start host</AppButton>
+            <AppButton v-if="relay.hostActive" :enabled="graph.connected && !busy && !directionSwitching" @click="run(() => graph.stopRelayHost())">Stop host</AppButton>
+            <AppButton v-else selected :enabled="graph.connected && !busy && !directionSwitching" @click="startHost">Start host</AppButton>
           </div>
           <div class="text-[10px] leading-4" :class="relay.hostActive ? 'text-[#9bd9b3]' : 'text-[#8798a7]'">
             {{ relay.hostActive ? `Listening on ${relay.hostAddress ?? "0.0.0.0"}:${relay.hostPort} · PIN ${relay.hostPin}` : "Host stopped" }}
@@ -212,7 +229,7 @@ function updatePlaybackGain(event: Event) {
           <ToggleRow v-model="autoConnectTrusted" label="Auto-connect trusted peers" description="Trusted clients may reconnect without another PIN. Applied the next time a host starts." @update="autoConnectTrusted = $event" />
         </div>
         <div class="mt-3 rounded border border-[#3d4a58] bg-[#1d252e] p-3 text-[10px] leading-5 text-[#8798a7]">
-          Codec, frame size and transport are used when starting a host. Active mode renegotiation and endpoint switching still use the backend session lifecycle.
+          Codec, frame size and transport are used when starting a host. Active sessions negotiate mode changes before the local endpoint is recreated.
         </div>
       </section>
 

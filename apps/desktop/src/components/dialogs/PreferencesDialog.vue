@@ -5,6 +5,7 @@ import SelectRow from "@/components/ui/SelectRow.vue"
 import ToggleRow from "@/components/ui/ToggleRow.vue"
 import { useAppStore } from "@/stores/app"
 import { useGraphStore } from "@/stores/graph"
+import { chooseOpenPath, chooseSavePath } from "@/bridge/nativeDialog"
 
 const app = useAppStore()
 const graph = useGraphStore()
@@ -47,24 +48,60 @@ async function loadProfile(event: Event) {
   }
 }
 async function chooseRecordingDirectory() {
-  const native = (window as unknown as {
-    gpuijsNative?: {
-      dialog: { showOpenDialog: (window: unknown, options: Record<string, unknown>) => Promise<{ canceled: boolean; filePaths?: string[] }> }
-      window: unknown
-    }
-  }).gpuijsNative
-  if (native) {
-    const result = await native.dialog.showOpenDialog(native.window, {
-      title: "Choose recording directory",
-      defaultPath: app.recordingDirectory || undefined,
-      properties: ["openDirectory", "createDirectory"],
-    })
-    if (!result.canceled && result.filePaths?.[0]) app.recordingDirectory = result.filePaths[0]
-    return
-  }
-  const path = window.prompt("Recording directory", app.recordingDirectory)
-  if (path !== null) app.recordingDirectory = path.trim()
+  const path = await chooseOpenPath({
+    title: "Choose recording directory",
+    defaultPath: app.recordingDirectory || undefined,
+    properties: ["openDirectory", "createDirectory"],
+  }, "Recording directory", app.recordingDirectory)
+  if (path) app.recordingDirectory = path
 }
+async function choosePatchbayDirectory() {
+  const currentDirectory = graph.snapshot.patchbayPath?.split(/[\\/]/).slice(0, -1).join("/") || ""
+  const path = await chooseOpenPath({
+    title: "Choose patchbay directory",
+    defaultPath: currentDirectory || undefined,
+    properties: ["openDirectory", "createDirectory"],
+  }, "Patchbay directory", currentDirectory)
+  if (!path) return
+  try {
+    await graph.setPatchbayDirectory(path)
+    app.notify("Patchbay directory updated")
+  } catch (error) {
+    app.notify(error instanceof Error ? error.message : String(error), true)
+  }
+}
+async function savePatchbayAs() {
+  const currentPath = graph.snapshot.patchbayPath || "default.qpwgraph"
+  const path = await chooseSavePath({
+    title: "Save patchbay",
+    defaultPath: currentPath,
+    filters: [{ name: "QPWGraph patchbay", extensions: ["qpwgraph", "json", "xml"] }],
+  }, "Save patchbay as", currentPath)
+  if (!path) return
+  try {
+    await graph.patchbayAction("savePatchbay", undefined, path)
+    app.notify("Patchbay saved")
+  } catch (error) {
+    app.notify(error instanceof Error ? error.message : String(error), true)
+  }
+}
+async function loadPatchbayFrom() {
+  const currentPath = graph.snapshot.patchbayPath || "default.qpwgraph"
+  const path = await chooseOpenPath({
+    title: "Load patchbay",
+    defaultPath: currentPath,
+    properties: ["openFile"],
+    filters: [{ name: "QPWGraph patchbay", extensions: ["qpwgraph", "json", "xml"] }],
+  }, "Load patchbay from", currentPath)
+  if (!path) return
+  try {
+    await graph.patchbayAction("loadPatchbay", undefined, path)
+    app.notify("Patchbay loaded")
+  } catch (error) {
+    app.notify(error instanceof Error ? error.message : String(error), true)
+  }
+}
+
 function setPatchbayActivated(activated: boolean) {
   app.patchbayActivated = activated
   void graph.setPatchbayActivated(activated)
@@ -153,9 +190,9 @@ function scaleInput(event: Event, key: "uiTextScale" | "panelTextScale" | "nodeT
               <AppButton compact @click="saveProfile()">Save profile</AppButton>
             </div>
             <div class="flex gap-2 p-2">
-              <AppButton compact @click="app.unsupported('Choose patchbay directory')">Choose directory</AppButton>
-              <AppButton compact :enabled="graph.connected" @click="app.action('load-patchbay')">Load</AppButton>
-              <AppButton compact :enabled="graph.connected" @click="app.action('save-patchbay')">Save</AppButton>
+              <AppButton compact :enabled="graph.connected" @click="choosePatchbayDirectory()">Choose directory</AppButton>
+              <AppButton compact :enabled="graph.connected" @click="loadPatchbayFrom()">Load</AppButton>
+              <AppButton compact :enabled="graph.connected" @click="savePatchbayAs()">Save</AppButton>
             </div>
           </section>
           <section class="rounded border border-[#42505e] bg-[#252e38] p-2">

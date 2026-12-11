@@ -174,9 +174,16 @@ export const useGraphStore = defineStore("graph", {
         this.status = error instanceof Error ? error.message : String(error)
       }
     },
-    async patchbayAction(action: "savePatchbay" | "loadPatchbay" | "snapshotPatchbay", pinned?: boolean) {
+    async patchbayAction(action: "savePatchbay" | "loadPatchbay" | "snapshotPatchbay", pinned?: boolean, path?: string) {
       if (!this.connected) throw new Error("service is not connected")
-      await client.request(action, { ...(pinned === undefined ? {} : { pinned }) })
+      await client.request(action, {
+        ...(pinned === undefined ? {} : { pinned }),
+        ...(path === undefined ? {} : { path }),
+      })
+    },
+    async setPatchbayDirectory(path: string) {
+      if (!this.connected) throw new Error("service is not connected")
+      await client.request("setPatchbayDirectory", { path })
     },
     async setPatchbayActivated(activated: boolean) {
       if (!this.connected) return
@@ -282,6 +289,10 @@ export const useGraphStore = defineStore("graph", {
     async connectRelay(target: string, pin: string, mode?: string) {
       if (!this.connected) throw new Error("service is not connected")
       await client.request("connectRelay", { target, pin, mode })
+    },
+    async cancelRelayConnect() {
+      if (!this.connected) return
+      await client.request("cancelRelayConnect", {})
     },
     async disconnectRelay(session: string) {
       if (!this.connected) return

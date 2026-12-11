@@ -3,6 +3,7 @@ import DialogShell from "@/components/ui/DialogShell.vue"
 import AppButton from "@/components/ui/AppButton.vue"
 import { useAppStore } from "@/stores/app"
 import { useGraphStore } from "@/stores/graph"
+import { chooseSavePath as pickSavePath } from "@/bridge/nativeDialog"
 
 const app = useAppStore()
 const graph = useGraphStore()
@@ -20,23 +21,11 @@ function fileName(path: string) {
 async function chooseSavePath(index: number) {
   const recording = graph.snapshot.recoveredRecordings[index]
   if (!recording) return
-  const native = (window as unknown as {
-    gpuijsNative?: {
-      dialog: { showSaveDialog: (window: unknown, options: Record<string, unknown>) => Promise<{ canceled: boolean; filePath?: string }> }
-      window: unknown
-    }
-  }).gpuijsNative
-  let destination: string | null | undefined
-  if (native) {
-    const result = await native.dialog.showSaveDialog(native.window, {
-      title: "Save recovered recording",
-      defaultPath: `${app.recordingDirectory || ""}/${fileName(recording.path)}`,
-      filters: [{ name: "WAV audio", extensions: ["wav"] }],
-    })
-    destination = result.canceled ? null : result.filePath
-  } else {
-    destination = window.prompt("Save recovered recording as", fileName(recording.path))
-  }
+  let destination = await pickSavePath({
+    title: "Save recovered recording",
+    defaultPath: `${app.recordingDirectory || ""}/${fileName(recording.path)}`,
+    filters: [{ name: "WAV audio", extensions: ["wav"] }],
+  }, "Save recovered recording as", fileName(recording.path))
   if (!destination) return
   if (!destination.toLowerCase().endsWith(".wav")) destination += ".wav"
   try {
@@ -46,6 +35,7 @@ async function chooseSavePath(index: number) {
     app.notify(error instanceof Error ? error.message : String(error), true)
   }
 }
+
 async function discard(index: number) {
   try {
     await graph.discardRecoveredRecording(index)

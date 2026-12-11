@@ -106,6 +106,41 @@ pub struct UiRelayStatus {
     pub receive_sinks: Vec<UiRelayEndpoint>,
     #[serde(default)]
     pub playback: UiRelayPlaybackStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connecting: Option<UiRelayConnectionAttempt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconnect_pending: Option<UiRelayReconnectPending>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction_switch: Option<UiRelayDirectionSwitch>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiRelayConnectionAttempt {
+    pub target: String,
+    pub session: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_id: Option<String>,
+    pub trusted: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiRelayReconnectPending {
+    pub peer_id: String,
+    pub peer_name: String,
+    pub peer_address: String,
+    pub retry_in_ms: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UiRelayDirectionSwitch {
+    pub from: String,
+    pub target: String,
+    pub generation: u64,
+    pub pending_sessions: Vec<String>,
+    pub resolved_sessions: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -492,9 +527,19 @@ pub enum UiRequest {
         path: Option<String>,
     },
     #[serde(rename = "savePatchbay")]
-    SavePatchbay { id: u64 },
+    SavePatchbay {
+        id: u64,
+        #[serde(default)]
+        path: Option<String>,
+    },
     #[serde(rename = "loadPatchbay")]
-    LoadPatchbay { id: u64 },
+    LoadPatchbay {
+        id: u64,
+        #[serde(default)]
+        path: Option<String>,
+    },
+    #[serde(rename = "setPatchbayDirectory")]
+    SetPatchbayDirectory { id: u64, path: String },
     #[serde(rename = "snapshotPatchbay")]
     SnapshotPatchbay { id: u64, pinned: Option<bool> },
     #[serde(rename = "setPatchbayActivated")]
@@ -583,6 +628,8 @@ pub enum UiRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mode: Option<String>,
     },
+    #[serde(rename = "cancelRelayConnect")]
+    CancelRelayConnect { id: u64 },
     #[serde(rename = "disconnectRelay")]
     DisconnectRelay { id: u64, session: String },
     #[serde(rename = "startRelayDiscovery")]
@@ -642,6 +689,7 @@ impl UiRequest {
             | Self::SaveRecording { id, .. }
             | Self::SavePatchbay { id, .. }
             | Self::LoadPatchbay { id, .. }
+            | Self::SetPatchbayDirectory { id, .. }
             | Self::SnapshotPatchbay { id, .. }
             | Self::SetPatchbayActivated { id, .. }
             | Self::SetPatchbayRulePinned { id, .. }
@@ -662,6 +710,7 @@ impl UiRequest {
             | Self::StartRelayHost { id, .. }
             | Self::StopRelayHost { id, .. }
             | Self::ConnectRelay { id, .. }
+            | Self::CancelRelayConnect { id, .. }
             | Self::DisconnectRelay { id, .. }
             | Self::StartRelayDiscovery { id, .. }
             | Self::StopRelayDiscovery { id, .. }
