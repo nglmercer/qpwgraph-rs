@@ -66,9 +66,10 @@ Restos conocidos antes de borrar Slint:
    comparte los JSON canónicos con Rust, aunque algunos mensajes backend y
    catálogos profundos siguen incompletos. Diagnósticos nativos completos y
    empaquetado siguen incompletos. Atajos ya están en `shortcuts.ts` testeable;
-   el menú Linux ya usa `Menu.mountApplicationMenu` de gpuijs y el tray ya usa
-   la nueva API `Tray`, aunque el tray real requiere validación en un escritorio
-   con StatusNotifierHost y Windows sigue pendiente de validación runtime.
+   el menú Linux ya usa `Menu.mountApplicationMenu` de gpuijs y cambia de
+   idioma en runtime junto con la app; el tray ya usa la nueva API `Tray`,
+   aunque el tray real requiere validación en un escritorio con
+   StatusNotifierHost y Windows sigue pendiente de validación runtime.
 3. gpuijs/npm Linux y Windows siguen siendo bloqueos de plataforma.
 
 Desarrollo local:
@@ -110,8 +111,10 @@ startup/grid/eventos fueron corregidos en gpuijs; siguen abiertos
 [#52](https://github.com/nglmercer/gpuijs/issues/52),
 [#53](https://github.com/nglmercer/gpuijs/issues/53),
 [#55](https://github.com/nglmercer/gpuijs/issues/55),
-[#56](https://github.com/nglmercer/gpuijs/issues/56) y
-[#57](https://github.com/nglmercer/gpuijs/issues/57).
+[#56](https://github.com/nglmercer/gpuijs/issues/56),
+[#57](https://github.com/nglmercer/gpuijs/issues/57),
+[#58](https://github.com/nglmercer/gpuijs/issues/58) y
+[#59](https://github.com/nglmercer/gpuijs/issues/59).
 
 ## Objetivo
 

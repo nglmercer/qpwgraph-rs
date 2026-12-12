@@ -11,6 +11,7 @@ import en_help from "../../../../crates/pw-graph-i18n/locales/en/help.json"
 import en_history from "../../../../crates/pw-graph-i18n/locales/en/history.json"
 import en_inspector from "../../../../crates/pw-graph-i18n/locales/en/inspector.json"
 import en_language from "../../../../crates/pw-graph-i18n/locales/en/language.json"
+import en_menu from "../../../../crates/pw-graph-i18n/locales/en/menu.json"
 import en_meters from "../../../../crates/pw-graph-i18n/locales/en/meters.json"
 import en_nav from "../../../../crates/pw-graph-i18n/locales/en/nav.json"
 import en_patchbay from "../../../../crates/pw-graph-i18n/locales/en/patchbay.json"
@@ -37,6 +38,7 @@ import es_help from "../../../../crates/pw-graph-i18n/locales/es/help.json"
 import es_history from "../../../../crates/pw-graph-i18n/locales/es/history.json"
 import es_inspector from "../../../../crates/pw-graph-i18n/locales/es/inspector.json"
 import es_language from "../../../../crates/pw-graph-i18n/locales/es/language.json"
+import es_menu from "../../../../crates/pw-graph-i18n/locales/es/menu.json"
 import es_meters from "../../../../crates/pw-graph-i18n/locales/es/meters.json"
 import es_nav from "../../../../crates/pw-graph-i18n/locales/es/nav.json"
 import es_patchbay from "../../../../crates/pw-graph-i18n/locales/es/patchbay.json"
@@ -63,6 +65,7 @@ import fr_help from "../../../../crates/pw-graph-i18n/locales/fr/help.json"
 import fr_history from "../../../../crates/pw-graph-i18n/locales/fr/history.json"
 import fr_inspector from "../../../../crates/pw-graph-i18n/locales/fr/inspector.json"
 import fr_language from "../../../../crates/pw-graph-i18n/locales/fr/language.json"
+import fr_menu from "../../../../crates/pw-graph-i18n/locales/fr/menu.json"
 import fr_meters from "../../../../crates/pw-graph-i18n/locales/fr/meters.json"
 import fr_nav from "../../../../crates/pw-graph-i18n/locales/fr/nav.json"
 import fr_patchbay from "../../../../crates/pw-graph-i18n/locales/fr/patchbay.json"
@@ -92,6 +95,7 @@ const en: Catalog = {
   ...en_history,
   ...en_inspector,
   ...en_language,
+  ...en_menu,
   ...en_meters,
   ...en_nav,
   ...en_patchbay,
@@ -120,6 +124,7 @@ const es: Catalog = {
   ...es_history,
   ...es_inspector,
   ...es_language,
+  ...es_menu,
   ...es_meters,
   ...es_nav,
   ...es_patchbay,
@@ -148,6 +153,7 @@ const fr: Catalog = {
   ...fr_history,
   ...fr_inspector,
   ...fr_language,
+  ...fr_menu,
   ...fr_meters,
   ...fr_nav,
   ...fr_patchbay,

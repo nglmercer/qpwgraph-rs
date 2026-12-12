@@ -38,13 +38,13 @@ const win = new Window({ width: 1180, height: 780, title: "QPWGraph" })
     window: InstanceType<typeof Window>
     mountApplicationMenu?: (container: HTMLElement) => (() => void) | undefined
     setTrayLanguage?: (language: string) => void
+    setMenuLanguage?: (language: string) => void
   }
 }).gpuijsNative = {
   dialog,
   window: win,
   mountApplicationMenu: (container) => nativeMenu.mountApplicationMenu?.(container),
 }
-
 
 function trayMenu(language: string) {
   return nativeMenu.buildFromTemplate([
@@ -54,6 +54,65 @@ function trayMenu(language: string) {
     { label: translate(language, "tray.quit"), click: () => nativeApp.quit() },
   ])
 }
+
+function menuAction(action: string) {
+  window.dispatchEvent(new CustomEvent("qpwgraph:menu-action", { detail: action }))
+}
+function menuItem(language: string, key: string, action: string, accelerator?: string): NativeMenuItem {
+  return { label: translate(language, key), sublabel: accelerator, click: () => menuAction(action) }
+}
+function applicationMenu(language: string) {
+  return nativeMenu.buildFromTemplate([
+    {
+      label: translate(language, "menu.file"),
+      submenu: [
+        menuItem(language, "menu.save_configuration", "save-config", "CmdOrCtrl+S"),
+        menuItem(language, "menu.load_patchbay", "load-patchbay", "CmdOrCtrl+O"),
+        menuItem(language, "menu.save_patchbay_as", "save-patchbay", "CmdOrCtrl+Shift+S"),
+        { type: "separator" },
+        { label: translate(language, "menu.quit"), accelerator: "CmdOrCtrl+Q", click: () => nativeApp.quit() },
+      ],
+    },
+    {
+      label: translate(language, "menu.edit"),
+      submenu: [
+        menuItem(language, "menu.undo", "undo", "CmdOrCtrl+Z"),
+        menuItem(language, "menu.redo", "redo", "CmdOrCtrl+Shift+Z"),
+        { type: "separator" },
+        menuItem(language, "menu.delete_selection", "delete-selection", "Delete"),
+      ],
+    },
+    {
+      label: translate(language, "menu.view"),
+      submenu: [
+        menuItem(language, "menu.refresh", "refresh", "R"),
+        menuItem(language, "menu.arrange_graph", "arrange", "A"),
+        menuItem(language, "menu.toggle_thumbnails", "toggle-thumbnail", "T"),
+        { type: "separator" },
+        menuItem(language, "menu.zoom_in", "zoom-in", "+"),
+        menuItem(language, "menu.zoom_out", "zoom-out", "-"),
+        menuItem(language, "menu.minimap", "minimap"),
+        { type: "separator" },
+        menuItem(language, "menu.all_media", "filter-all", "0"),
+        menuItem(language, "menu.audio", "filter-audio", "1"),
+        menuItem(language, "menu.video", "filter-video", "2"),
+        menuItem(language, "menu.midi", "filter-midi", "3"),
+      ],
+    },
+    {
+      label: translate(language, "menu.window"),
+      submenu: [
+        menuItem(language, "menu.relay", "relay"),
+        menuItem(language, "menu.effects", "effects"),
+        menuItem(language, "menu.preferences", "preferences"),
+        menuItem(language, "menu.history", "history"),
+        menuItem(language, "menu.keyboard_shortcuts", "shortcuts", "F1"),
+      ],
+    },
+  ])
+}
+nativeMenu.setApplicationMenu(applicationMenu("en"))
+
 const tray = native.Tray ? new native.Tray("/tray.png") : null
 if (tray) {
   tray.setToolTip("QPWGraph")
@@ -67,65 +126,17 @@ if (tray) {
     event.preventDefault()
     win.hide()
   })
-  const nativeShell = (window as unknown as { gpuijsNative?: { setTrayLanguage?: (language: string) => void } }).gpuijsNative
-  if (nativeShell) nativeShell.setTrayLanguage = (language) => tray.setContextMenu(trayMenu(language))
 }
-
-function menuAction(action: string) {
-  window.dispatchEvent(new CustomEvent("qpwgraph:menu-action", { detail: action }))
+const nativeShell = (window as unknown as {
+  gpuijsNative?: {
+    setTrayLanguage?: (language: string) => void
+    setMenuLanguage?: (language: string) => void
+  }
+}).gpuijsNative
+if (nativeShell) {
+  if (tray) nativeShell.setTrayLanguage = (language) => tray.setContextMenu(trayMenu(language))
+  nativeShell.setMenuLanguage = (language) => nativeMenu.setApplicationMenu(applicationMenu(language))
 }
-function menuItem(label: string, action: string, accelerator?: string) {
-  return { label, sublabel: accelerator, click: () => menuAction(action) }
-}
-const applicationMenu = nativeMenu.buildFromTemplate([
-  {
-    label: "File",
-    submenu: [
-      menuItem("Save configuration", "save-config", "CmdOrCtrl+S"),
-      menuItem("Load patchbay…", "load-patchbay", "CmdOrCtrl+O"),
-      menuItem("Save patchbay as…", "save-patchbay", "CmdOrCtrl+Shift+S"),
-      { type: "separator" },
-      { label: "Quit", accelerator: "CmdOrCtrl+Q", click: () => nativeApp.quit() },
-    ],
-  },
-  {
-    label: "Edit",
-    submenu: [
-      menuItem("Undo", "undo", "CmdOrCtrl+Z"),
-      menuItem("Redo", "redo", "CmdOrCtrl+Shift+Z"),
-      { type: "separator" },
-      menuItem("Delete selection", "delete-selection", "Delete"),
-    ],
-  },
-  {
-    label: "View",
-    submenu: [
-      menuItem("Refresh", "refresh", "R"),
-      menuItem("Arrange graph", "arrange", "A"),
-      menuItem("Toggle thumbnails", "toggle-thumbnail", "T"),
-      { type: "separator" },
-      menuItem("Zoom in", "zoom-in", "+"),
-      menuItem("Zoom out", "zoom-out", "-"),
-      menuItem("Minimap", "minimap"),
-      { type: "separator" },
-      menuItem("All media", "filter-all", "0"),
-      menuItem("Audio", "filter-audio", "1"),
-      menuItem("Video", "filter-video", "2"),
-      menuItem("MIDI", "filter-midi", "3"),
-    ],
-  },
-  {
-    label: "Window",
-    submenu: [
-      menuItem("Relay", "relay"),
-      menuItem("Effects", "effects"),
-      menuItem("Preferences", "preferences"),
-      menuItem("History", "history"),
-      menuItem("Keyboard shortcuts", "shortcuts", "F1"),
-    ],
-  },
-])
-nativeMenu.setApplicationMenu(applicationMenu)
 
 const [{ createPinia }, { createApp }, { default: App }] = await Promise.all([
   import("pinia"),

@@ -269,3 +269,22 @@ statusbar toggle hits a stale `section` and does not change state. Waiting
 roughly 1.8 seconds makes the same coordinate hit the actual `button` and the
 toggle works. This is distinct from the geometric full-box hit testing problem
 closed in #45.
+
+## 15. [#58](https://github.com/nglmercer/gpuijs/issues/58): Native application menu dropdown is obscured by modal overlays
+
+With a Vue modal open, clicking the mounted Linux application menu creates the
+dropdown rows in the DOM, but the dropdown does not paint above the modal
+overlay. qpwgraph now gives its menu slot `relative z-50` while the modal uses
+`z-40`; native paint order is still wrong. Moving the pointer can repaint a
+stale or inverted state. This is not a hit-testing failure: the menu button is
+hit and the rows exist. The upstream compositor/stacking behavior remains
+broken, so the menu is reliable only when no modal is open.
+
+## 16. [#59](https://github.com/nglmercer/gpuijs/issues/59): Native select does not receive focus when clicked
+
+After avoiding the stale-hit window from #57, a single physical click opens a
+native `<select>`, but `document.activeElement` remains `body` and the bench
+bridge reports no native/JS focus target. Mouse selection can still work after
+the layout settles, but keyboard operation and focus-dependent behavior are
+unreliable. qpwgraph does not currently carry a workaround for this upstream
+focus defect.
