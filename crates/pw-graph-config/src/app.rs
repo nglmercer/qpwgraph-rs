@@ -346,6 +346,47 @@ impl Default for AppConfig {
         }
     }
 }
+/// Stable backend-independent layout key shared by positional and visual
+/// node overrides. Keep this exactly aligned with the Slint migration's
+/// legacy matching rules: durable effect/application/process identity first,
+/// object path as a hardware fallback, then type+name.
+pub fn node_layout_key(node: &pw_graph_core::Node) -> String {
+    use pw_graph_core::NodeType;
+
+    let identity = node.matching_identity();
+    let kind = match node.node_type {
+        NodeType::PipeWire => "PipeWire",
+        NodeType::Effect => "Effect",
+        NodeType::Recorder => "Recorder",
+        NodeType::AlsaMidi => "AlsaMidi",
+        NodeType::WindowsAudioEndpoint => "WindowsAudioEndpoint",
+        NodeType::WindowsAudioSession => "WindowsAudioSession",
+        NodeType::WindowsMidi => "WindowsMidi",
+        NodeType::Unknown => "Unknown",
+    };
+    if let Some(effect_instance_id) = identity.effect_instance_id {
+        return format!("v2:effect:{effect_instance_id}");
+    }
+    if let Some(application_id) = identity.application_id {
+        return format!(
+            "v2:application:{kind}:{application_id}:{}",
+            identity.media_role.unwrap_or_default()
+        );
+    }
+    if identity.process_binary.is_some() || identity.application_name.is_some() {
+        return format!(
+            "v2:process:{kind}:{}:{}:{}",
+            identity.process_binary.unwrap_or_default(),
+            identity.application_name.unwrap_or_default(),
+            identity.media_role.unwrap_or_default()
+        );
+    }
+    if let Some(object_path) = identity.object_path {
+        return format!("v2:path:{kind}:{object_path}");
+    }
+    format!("{kind}:{}", node.name)
+}
+
 impl AppConfig {
     /// Resolve the most specific enabled persisted Windows application route
     /// for a live stable selector.  A PID is deliberately absent from this

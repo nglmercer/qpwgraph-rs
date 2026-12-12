@@ -57,5 +57,7 @@
   "effects.unknown_provider": "Fournisseur d’effets inconnu",
   "effects.update_failed": "Échec de la mise à jour : {error}",
   "effects.updated": "Effet mis à jour",
-  "effects.wizard_title": "Ajouter un effet"
+  "effects.wizard_title": "Ajouter un effet",
+  "effects.no_active_effects": "Aucun nœud d’effet actif. Choisissez un effet ci-dessous et cliquez sur Ajouter.",
+  "effects.no_video_filters": "Aucun nœud de filtre vidéo. Choisissez un filtre ci-dessous et cliquez sur Ajouter."
 }

@@ -71,6 +71,7 @@ const APPLICATION_ID: &str = "application.id";
 const APPLICATION_NAME: &str = "application.name";
 const APPLICATION_ICON_NAME: &str = "application.icon-name";
 const APPLICATION_PROCESS_BINARY: &str = "application.process.binary";
+const APPLICATION_PROCESS_ID: &str = "application.process.id";
 const DEVICE_ID: &str = "device.id";
 const DEVICE_ICON_NAME: &str = "device.icon-name";
 const MEDIA_ICON_NAME: &str = "media.icon-name";
@@ -223,6 +224,14 @@ pub struct PipewireDriver {
     relay_send_source: RelaySendSource,
     #[cfg(all(target_os = "linux", feature = "relay"))]
     relay_receive_sink: RelayReceiveSink,
+    /// Playback preferences are likewise durable driver state because the
+    /// runtime and its shared atomics only exist after the first relay use.
+    #[cfg(all(target_os = "linux", feature = "relay"))]
+    relay_playback_enabled: bool,
+    #[cfg(all(target_os = "linux", feature = "relay"))]
+    relay_playback_gain: f32,
+    #[cfg(all(target_os = "linux", feature = "relay"))]
+    relay_playback_muted: bool,
 }
 
 impl PipewireDriver {
@@ -290,6 +299,12 @@ impl PipewireDriver {
             relay_send_source: RelaySendSource::DefaultInput,
             #[cfg(all(target_os = "linux", feature = "relay"))]
             relay_receive_sink: RelayReceiveSink::DefaultOutput,
+            #[cfg(all(target_os = "linux", feature = "relay"))]
+            relay_playback_enabled: true,
+            #[cfg(all(target_os = "linux", feature = "relay"))]
+            relay_playback_gain: 1.0,
+            #[cfg(all(target_os = "linux", feature = "relay"))]
+            relay_playback_muted: false,
         };
 
         let loop_for_initial_sync = driver.thread_loop.clone();
@@ -775,6 +790,9 @@ impl PipewireDriver {
                     .clone()
                     .or_else(|| client.and_then(|client| client.client_api.clone())),
                 client_id: record.client_id,
+                process_id: record
+                    .process_id
+                    .or_else(|| client.and_then(|client| client.process_id)),
                 object_path: record.object_path.clone(),
                 object_serial: record.serial,
                 effect_instance_id: effect_instance_id.cloned(),

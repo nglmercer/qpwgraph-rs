@@ -13,5 +13,6 @@
   "recorder.format_value": "WAV 32-bit float",
   "recorder.save_mode": "After recording",
   "recorder.save_mode_help": "Choose whether Stop opens Save As or saves automatically.",
-  "recorder.settings": "Recording"
+  "recorder.settings": "Recording",
+  "recorder.recovery_empty": "No interrupted recordings are pending recovery."
 }

@@ -26,5 +26,10 @@
   "shortcuts.thumbnail": "Toggle thumbnail view",
   "shortcuts.title": "Keyboard shortcuts",
   "shortcuts.undo": "Undo the last change",
-  "shortcuts.zoom": "Zoom the graph"
+  "shortcuts.zoom": "Zoom the graph",
+  "shortcuts.keys.arrows": "Arrow keys / Ctrl+Arrow keys",
+  "shortcuts.keys.delete_backspace": "Delete / Backspace",
+  "shortcuts.keys.escape": "Escape",
+  "shortcuts.keys.middle_mouse_wheel": "Middle mouse drag / mouse wheel",
+  "shortcuts.keys.zoom_mouse": "+ / - / Ctrl+mouse wheel"
 }

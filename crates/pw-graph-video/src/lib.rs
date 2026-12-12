@@ -13,6 +13,9 @@
 //! latency. Nothing here blocks, allocates unboundedly, or touches the UI,
 //! filesystem, or network from a callback path.
 
+// Pixel-wise conversion code intentionally uses `chunks_exact(4)` for clarity.
+#![allow(clippy::chunks_exact_to_as_chunks)]
+
 pub mod diagnostics;
 pub mod filters;
 pub mod format;

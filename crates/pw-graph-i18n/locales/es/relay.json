@@ -134,5 +134,12 @@
   "relay.trusted_peer_forgotten": "Dispositivo de relé de confianza olvidado",
   "relay.unavailable": "El relé de audio requiere el backend nativo de PipeWire.",
   "relay.usb_detected": "Anclaje USB detectado: {name} · {addr} — se prefiere automáticamente",
-  "relay.windows_endpoint_help": "Los relays de Windows usan captura loopback y reproducción en los extremos elegidos; no crean un dispositivo de micrófono."
+  "relay.windows_endpoint_help": "Los relays de Windows usan captura loopback y reproducción en los extremos elegidos; no crean un dispositivo de micrófono.",
+  "relay.playback_enabled": "Reproducción activada",
+  "relay.playback_enabled_help": "Enruta el audio remoto recibido a la salida seleccionada.",
+  "relay.playback_gain": "Ganancia de reproducción",
+  "relay.playback_muted": "Silenciar reproducción",
+  "relay.playback_muted_help": "Mantiene la ruta activa mientras silencia la salida local.",
+  "relay.start_discovery": "Iniciar descubrimiento",
+  "relay.stop_discovery": "Detener descubrimiento"
 }

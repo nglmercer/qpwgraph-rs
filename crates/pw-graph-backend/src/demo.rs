@@ -203,6 +203,76 @@ impl DemoDriver {
         Self::new(graph)
     }
 
+    /// Demo graph scaled for renderer/performance validation. The first four
+    /// nodes keep the normal demo names and port IDs; additional synthetic
+    /// nodes use high IDs so they cannot collide with the base fixture.
+    pub fn demo_with_node_count(total_nodes: usize) -> Self {
+        let mut driver = Self::demo();
+        let extra_nodes = total_nodes.max(4) - 4;
+        for index in 0..extra_nodes {
+            let index = index as u64;
+            let node_id = 1_000 + index;
+            let is_source = index.is_multiple_of(2);
+            let mut node = Node::new(
+                NodeId(node_id),
+                format!(
+                    "Stress {} {:03}",
+                    if is_source { "Source" } else { "Sink" },
+                    index / 2 + 1
+                ),
+                NodeType::PipeWire,
+            );
+            node.position = [
+                80.0 + (index % 10) as f32 * 280.0,
+                620.0 + (index / 10) as f32 * 180.0,
+            ];
+            driver
+                .graph
+                .add_node(node)
+                .expect("stress node ids are unique");
+            let port_base = 10_000 + index * 4;
+            add_demo_port(
+                &mut driver.graph,
+                port_base,
+                node_id,
+                if is_source { "out_FL" } else { "in_FL" },
+                if is_source {
+                    Direction::Source
+                } else {
+                    Direction::Sink
+                },
+                PortType::Audio,
+            );
+            add_demo_port(
+                &mut driver.graph,
+                port_base + 1,
+                node_id,
+                if is_source { "out_FR" } else { "in_FR" },
+                if is_source {
+                    Direction::Source
+                } else {
+                    Direction::Sink
+                },
+                PortType::Audio,
+            );
+            if !is_source {
+                let source_base = port_base - 4;
+                for channel in 0..2 {
+                    let link_id = LinkId(20_000 + index * 2 + channel);
+                    driver.graph.links.insert(
+                        link_id,
+                        pw_graph_core::Link {
+                            id: link_id,
+                            output_port: PortId(source_base + channel),
+                            input_port: PortId(port_base + channel),
+                        },
+                    );
+                }
+            }
+        }
+        driver
+    }
+
     pub fn into_graph(self) -> Graph {
         self.graph
     }
@@ -1660,5 +1730,26 @@ impl EffectDriver for DemoDriver {
             }
         }
         self.remove_effect_node_internal(&instance)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DemoDriver;
+    use crate::GraphDriver;
+
+    #[test]
+    fn stress_demo_scales_nodes_ports_and_links() {
+        let driver = DemoDriver::demo_with_node_count(100);
+        assert_eq!(driver.graph().nodes.len(), 100);
+        assert_eq!(driver.graph().ports.len(), 198);
+        assert_eq!(driver.graph().links.len(), 96);
+    }
+
+    #[test]
+    fn stress_demo_never_shrinks_the_base_fixture() {
+        let driver = DemoDriver::demo_with_node_count(1);
+        assert_eq!(driver.graph().nodes.len(), 4);
+        assert_eq!(driver.graph().ports.len(), 6);
     }
 }

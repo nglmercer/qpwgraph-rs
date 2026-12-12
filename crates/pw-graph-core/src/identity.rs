@@ -37,6 +37,11 @@ pub struct NodeIdentity {
     /// and is never serialized into a durable selector.
     #[serde(default, skip_serializing, skip_deserializing)]
     pub client_id: Option<u32>,
+    /// Current operating-system process id. Like `client_id`, this is only
+    /// runtime metadata used for icon/application diagnosis and is never a
+    /// durable routing selector.
+    #[serde(default, skip_serializing, skip_deserializing)]
+    pub process_id: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -70,6 +75,7 @@ impl NodeIdentity {
             && self.client_name.is_none()
             && self.client_api.is_none()
             && self.client_id.is_none()
+            && self.process_id.is_none()
             && self.object_path.is_none()
             && self.object_serial.is_none()
             && self.effect_instance_id.is_none()

@@ -1153,7 +1153,14 @@ pub use pw_graph_relay::{
 /// Wire roles derived for the desktop endpoint selected by the direction-first
 /// UI. The desktop is the receiving host for `MobileToDesktop` and the
 /// emitting client for `DesktopToMobile`; callers never provide this bitmask.
-#[cfg(feature = "relay")]
+#[cfg(all(
+    feature = "relay",
+    any(
+        all(target_os = "linux", feature = "pipewire"),
+        target_os = "windows",
+        test
+    )
+))]
 pub(crate) fn desktop_relay_client_roles(direction: RelayDirection) -> RelayRoles {
     match direction {
         RelayDirection::MobileToDesktop => RelayRoles::receive_only(),

@@ -38,6 +38,9 @@ pub(super) fn install_registry_listener(
                             process_binary: props
                                 .get(APPLICATION_PROCESS_BINARY)
                                 .map(str::to_owned),
+                            process_id: props
+                                .get(APPLICATION_PROCESS_ID)
+                                .and_then(|value| value.parse().ok()),
                             client_name: props.get(CLIENT_NAME).map(str::to_owned),
                             client_api: props.get(CLIENT_API).map(str::to_owned),
                         },
@@ -76,6 +79,9 @@ pub(super) fn install_registry_listener(
                             process_binary: props
                                 .get(APPLICATION_PROCESS_BINARY)
                                 .map(str::to_owned),
+                            process_id: props
+                                .get(APPLICATION_PROCESS_ID)
+                                .and_then(|value| value.parse().ok()),
                             media_role: props.get(PROP_MEDIA_ROLE).map(str::to_owned),
                             media_name: props.get(MEDIA_NAME).map(str::to_owned),
                             client_id: props.get(CLIENT_ID).and_then(|value| value.parse().ok()),
@@ -261,6 +267,7 @@ pub(super) struct NodeRecord {
     pub(super) application_name: Option<String>,
     pub(super) icon_name: Option<String>,
     pub(super) process_binary: Option<String>,
+    pub(super) process_id: Option<u32>,
     pub(super) media_role: Option<String>,
     pub(super) media_name: Option<String>,
     pub(super) client_id: Option<u32>,
@@ -285,6 +292,10 @@ impl NodeRecord {
             .or_else(|| self.icon_name.clone());
         self.process_binary = non_empty_property(props.get(APPLICATION_PROCESS_BINARY))
             .or_else(|| self.process_binary.clone());
+        self.process_id = props
+            .get(APPLICATION_PROCESS_ID)
+            .and_then(|value| value.parse().ok())
+            .or(self.process_id);
         self.client_id = props
             .get(CLIENT_ID)
             .and_then(|value| value.parse().ok())
@@ -302,6 +313,7 @@ pub(super) struct ClientRecord {
     pub(super) application_name: Option<String>,
     pub(super) icon_name: Option<String>,
     pub(super) process_binary: Option<String>,
+    pub(super) process_id: Option<u32>,
     pub(super) client_name: Option<String>,
     pub(super) client_api: Option<String>,
 }

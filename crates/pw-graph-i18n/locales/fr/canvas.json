@@ -81,5 +81,6 @@
   "canvas.unknown_node": "Unknown node",
   "canvas.unmute_node": "Réactiver le son du nœud",
   "canvas.unmuted": "Son activé",
-  "canvas.volume": "Volume"
+  "canvas.volume": "Volume",
+  "canvas.recorder_unavailable": "État de l’enregistreur indisponible"
 }

@@ -1,9 +1,9 @@
 {
-  "history.empty": "No actions.",
-  "history.hint": "Actions are separated into undoable and redoable entries.",
-  "history.redo": "Redoable",
-  "history.redoable": "Redoable",
-  "history.title": "Action history",
-  "history.undo": "Undoable",
-  "history.undoable": "Undoable"
+  "history.empty": "Aucune action.",
+  "history.hint": "Les actions sont séparées en entrées annulables et rétablissables.",
+  "history.redo": "Rétablissable",
+  "history.redoable": "Rétablissable",
+  "history.title": "Historique des actions",
+  "history.undo": "Annulable",
+  "history.undoable": "Annulable"
 }

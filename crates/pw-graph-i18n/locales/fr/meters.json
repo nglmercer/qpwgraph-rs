@@ -1,8 +1,8 @@
 {
-  "meters.always": "Always",
-  "meters.always_hint": "Every audio node is measured continuously. This keeps devices awake.",
-  "meters.off": "Off",
-  "meters.off_hint": "No metering streams are ever created.",
-  "meters.on_demand": "On demand",
-  "meters.on_demand_hint": "Streams stay active for the audio nodes shown while this window is visible."
+  "meters.always": "Toujours",
+  "meters.always_hint": "Chaque nœud audio est mesuré en continu. Cela empêche les périphériques de se suspendre.",
+  "meters.off": "Désactivé",
+  "meters.off_hint": "Aucun flux de mesure n’est jamais créé.",
+  "meters.on_demand": "À la demande",
+  "meters.on_demand_hint": "Les flux restent actifs pour les nœuds audio affichés pendant que cette fenêtre est visible."
 }

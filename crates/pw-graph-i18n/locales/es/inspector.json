@@ -52,5 +52,6 @@
   "inspector.toolbar_visible": "Mostrar acciones comunes en la barra lateral",
   "inspector.typography": "Tipografía",
   "inspector.typography_recommended": "Usar tamaños recomendados",
-  "inspector.ui_text_scale": "Texto de la aplicación"
+  "inspector.ui_text_scale": "Texto de la aplicación",
+  "inspector.unpinned": "No fijada"
 }

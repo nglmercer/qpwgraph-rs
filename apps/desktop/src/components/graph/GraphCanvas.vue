@@ -1,0 +1,573 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue"
+import { useGraphStore } from "@/stores/graph"
+import { useAppStore } from "@/stores/app"
+import type { UiLink, UiNode, UiPort } from "@/bridge/types"
+import { NODE_WIDTH, cubicPath, distanceToCubic, nodeAccent, nodeHeight, portPosition as nodePortPosition } from "./graphGeometry"
+import GraphNode from "./GraphNode.vue"
+
+const store = useGraphStore()
+const app = useAppStore()
+const viewport = ref<HTMLElement | null>(null)
+const size = reactive({ width: 1, height: 1 })
+let resizeObserver: ResizeObserver | null = null
+
+type PanDrag = { kind: "pan"; startX: number; startY: number; panX: number; panY: number }
+type BoxDrag = { kind: "box"; startX: number; startY: number; x: number; y: number; active: boolean; additive: boolean }
+type NodeDrag = { kind: "node"; startX: number; startY: number; x: number; y: number; moved: boolean; nodes: Array<{ id: string; x: number; y: number }> }
+const drag = reactive<{ current: PanDrag | BoxDrag | NodeDrag | null }>({ current: null })
+const reroute = reactive<{ current: { link: UiLink; end: "output" | "input" } | null }>({ current: null })
+const pendingNode = reactive<{ id: string | null }>({ id: null })
+
+const visibleNodes = computed(() => store.nodes.filter((node) => {
+  if (app.mediaFilter !== "all" && !node.ports.some((port) => port.portType.toLowerCase().includes(app.mediaFilter === "midi" ? "midi" : app.mediaFilter))) return false
+  if (!app.searchText.trim()) return true
+  const query = app.searchText.trim().toLowerCase()
+  return [node.name, node.applicationName ?? "", node.processBinary ?? "", node.nodeType, ...node.ports.map((port) => port.name)].join(" ").toLowerCase().includes(query)
+}))
+const visibleNodeIds = computed(() => new Set(visibleNodes.value.map((node) => node.id)))
+const visibleLinks = computed(() => store.links.filter((link) => {
+  const output = store.portById(link.outputPort)
+  const input = store.portById(link.inputPort)
+  return output && input && visibleNodeIds.value.has(output.nodeId) && visibleNodeIds.value.has(input.nodeId)
+}))
+
+const viewportWorld = computed(() => {
+  const margin = 160 / store.zoom
+  const minX = -store.panX / store.zoom - margin
+  const minY = -store.panY / store.zoom - margin
+  return {
+    minX,
+    minY,
+    maxX: minX + size.width / store.zoom + margin * 2,
+    maxY: minY + size.height / store.zoom + margin * 2,
+  }
+})
+function intersectsViewport(minX: number, minY: number, maxX: number, maxY: number) {
+  const viewport = viewportWorld.value
+  return maxX >= viewport.minX && minX <= viewport.maxX && maxY >= viewport.minY && minY <= viewport.maxY
+}
+const renderedNodes = computed(() => visibleNodes.value.filter((node) => intersectsViewport(
+  node.x,
+  node.y,
+  node.x + NODE_WIDTH,
+  node.y + nodeHeightFor(node),
+)))
+const renderedLinks = computed(() => visibleLinks.value.filter((link) => {
+  const endpoints = linkEndpoints(link)
+  return intersectsViewport(
+    Math.min(endpoints.start.x, endpoints.end.x) - 32,
+    Math.min(endpoints.start.y, endpoints.end.y) - 32,
+    Math.max(endpoints.start.x, endpoints.end.x) + 32,
+    Math.max(endpoints.start.y, endpoints.end.y) + 32,
+  )
+}))
+
+function portPosition(portId: string) {
+  const port = store.portById(portId)
+  if (!port) return { x: 0, y: 0 }
+  const node = store.nodeById(port.nodeId)
+  if (!node) return { x: 0, y: 0 }
+  return nodePortPosition(node, portId)
+}
+
+function linkEndpoints(link: UiLink) {
+  return { start: portPosition(link.outputPort), end: portPosition(link.inputPort) }
+}
+
+function linkPath(link: UiLink) {
+  const endpoints = linkEndpoints(link)
+  return cubicPath(endpoints.start, endpoints.end, true, false)
+}
+
+function linkStroke(link: UiLink) {
+  const port = store.portById(link.outputPort) ?? store.portById(link.inputPort)
+  return port?.color || "#8fa3b8"
+}
+
+function pendingPath() {
+  if (reroute.current) {
+    const endpoints = linkEndpoints(reroute.current.link)
+    const fixed = reroute.current.end === "output" ? endpoints.end : endpoints.start
+    const fixedIsInput = reroute.current.end === "output"
+    return cubicPath(fixedIsInput ? store.pointerWorld : fixed, fixedIsInput ? fixed : store.pointerWorld, !fixedIsInput, fixedIsInput)
+  }
+  if (pendingNode.id) {
+    const node = store.nodeById(pendingNode.id)
+    if (!node) return ""
+    const anchor = { x: node.x + NODE_WIDTH / 2, y: node.y + nodeHeightFor(node) / 2 }
+    const outputFirst = node.ports.some((port) => port.direction === "Source")
+    return cubicPath(outputFirst ? anchor : store.pointerWorld, outputFirst ? store.pointerWorld : anchor, outputFirst, !outputFirst)
+  }
+  if (!store.pendingPortId) return ""
+  const port = store.portById(store.pendingPortId)
+  if (!port) return ""
+  const anchor = portPosition(store.pendingPortId)
+  const outputFirst = port.direction === "Source"
+  return cubicPath(outputFirst ? anchor : store.pointerWorld, outputFirst ? store.pointerWorld : anchor, outputFirst, !outputFirst)
+}
+
+function hitRerouteEndpoint(point: { x: number; y: number }) {
+  for (const link of visibleLinks.value) {
+    if (!link.mutable) continue
+    const endpoints = linkEndpoints(link)
+    if (Math.hypot(point.x - endpoints.start.x, point.y - endpoints.start.y) <= 12 / store.zoom) return { link, end: "output" as const }
+    if (Math.hypot(point.x - endpoints.end.x, point.y - endpoints.end.y) <= 12 / store.zoom) return { link, end: "input" as const }
+  }
+  return null
+}
+
+function hitLink(point: { x: number; y: number }) {
+  return renderedLinks.value.find((link) => {
+    const endpoints = linkEndpoints(link)
+    return distanceToCubic(point, endpoints.start, endpoints.end) <= 9 / store.zoom
+  })
+}
+
+function nodeHeightFor(node: UiNode) {
+  return nodeHeight(node, app.thumbnailView, app.isCollapsed(node.id))
+}
+
+function screenToWorld(clientX: number, clientY: number) {
+  const rect = viewport.value?.getBoundingClientRect()
+  const left = rect?.left ?? 0
+  const top = rect?.top ?? 0
+  return {
+    x: (clientX - left - store.panX) / store.zoom,
+    y: (clientY - top - store.panY) / store.zoom,
+  }
+}
+
+function updatePointer(event: PointerEvent) {
+  store.pointerWorld = screenToWorld(event.clientX, event.clientY)
+}
+
+function beginWindowDrag() {
+  window.addEventListener("pointermove", onPointerMove)
+  window.addEventListener("pointerup", endDrag, { once: true })
+}
+
+function startCanvasPointer(event: PointerEvent) {
+  if (event.button !== 0 && event.button !== 1) return
+  updatePointer(event)
+  if (event.button === 1) {
+    drag.current = { kind: "pan", startX: event.clientX, startY: event.clientY, panX: store.panX, panY: store.panY }
+    beginWindowDrag()
+    return
+  }
+  const point = screenToWorld(event.clientX, event.clientY)
+  const endpoint = hitRerouteEndpoint(point)
+  if (endpoint) {
+    reroute.current = endpoint
+    updatePointer(event)
+    window.addEventListener("pointermove", updatePointer)
+    window.addEventListener("pointerup", cancelConnection, { once: true })
+    return
+  }
+  const link = hitLink(point)
+  if (link) {
+    store.selectLink(link)
+    return
+  }
+  store.clearSelection()
+  drag.current = { kind: "box", startX: point.x, startY: point.y, x: point.x, y: point.y, active: false, additive: event.shiftKey }
+  beginWindowDrag()
+}
+
+function startNodeDrag(event: PointerEvent, node: UiNode) {
+  if (event.button !== 0) return
+  if (!store.selectedNodeIds.has(node.id)) store.selectNode(node, event.shiftKey)
+  const ids = new Set(store.selectedNodeIds)
+  ids.add(node.id)
+  drag.current = {
+    kind: "node",
+    startX: event.clientX,
+    startY: event.clientY,
+    x: 0,
+    y: 0,
+    moved: false,
+    nodes: [...ids].map((id) => {
+      const target = store.nodeById(id)
+      return { id, x: target?.x ?? 0, y: target?.y ?? 0 }
+    }),
+  }
+  beginWindowDrag()
+}
+
+function selectNode(event: PointerEvent, node: UiNode) {
+  if (drag.current?.kind === "node") return
+  store.selectNode(node, event.shiftKey)
+}
+
+function boxRect() {
+  if (drag.current?.kind !== "box") return { x: 0, y: 0, width: 0, height: 0 }
+  return {
+    x: Math.min(drag.current.startX, drag.current.x),
+    y: Math.min(drag.current.startY, drag.current.y),
+    width: Math.abs(drag.current.x - drag.current.startX),
+    height: Math.abs(drag.current.y - drag.current.startY),
+  }
+}
+
+function applyBoxSelection() {
+  if (drag.current?.kind !== "box") return
+  const rect = boxRect()
+  if (!drag.current.additive) store.selectedNodeIds.clear()
+  for (const node of visibleNodes.value) {
+    const width = NODE_WIDTH
+    const height = nodeHeightFor(node)
+    const intersects = node.x < rect.x + rect.width && node.x + width > rect.x && node.y < rect.y + rect.height && node.y + height > rect.y
+    if (intersects) store.selectedNodeIds.add(node.id)
+  }
+}
+
+function onPointerMove(event: PointerEvent) {
+  updatePointer(event)
+  if (!drag.current) return
+  if (drag.current.kind === "pan") {
+    store.panX = drag.current.panX + event.clientX - drag.current.startX
+    store.panY = drag.current.panY + event.clientY - drag.current.startY
+  } else if (drag.current.kind === "box") {
+    const point = screenToWorld(event.clientX, event.clientY)
+    drag.current.x = point.x
+    drag.current.y = point.y
+    if (Math.abs(point.x - drag.current.startX) > 4 / store.zoom || Math.abs(point.y - drag.current.startY) > 4 / store.zoom) drag.current.active = true
+  } else {
+    const dx = (event.clientX - drag.current.startX) / store.zoom
+    const dy = (event.clientY - drag.current.startY) / store.zoom
+    if (Math.abs(dx) + Math.abs(dy) > 2 / store.zoom) drag.current.moved = true
+    drag.current.x = dx
+    drag.current.y = dy
+    for (const moved of drag.current.nodes) {
+      const node = store.nodeById(moved.id)
+      if (!node) continue
+      node.x = Math.round(moved.x + dx)
+      node.y = Math.round(moved.y + dy)
+    }
+  }
+}
+
+function endDrag() {
+  if (drag.current?.kind === "box") {
+    if (drag.current.active) applyBoxSelection()
+  } else if (drag.current?.kind === "node" && drag.current.moved) {
+    const before = drag.current.nodes.map((moved) => ({ ...moved }))
+    const after = drag.current.nodes.map((moved) => {
+      const node = store.nodeById(moved.id)
+      return { id: moved.id, x: node?.x ?? moved.x, y: node?.y ?? moved.y }
+    })
+    for (const moved of after) void store.moveNode(moved.id, moved.x, moved.y)
+    app.pushHistory({
+      description: after.length === 1 ? "Move node" : "Move nodes",
+      undo: async () => {
+        for (const moved of before) await store.moveNode(moved.id, moved.x, moved.y)
+      },
+      redo: async () => {
+        for (const moved of after) await store.moveNode(moved.id, moved.x, moved.y)
+      },
+    })
+  }
+  drag.current = null
+  window.removeEventListener("pointermove", onPointerMove)
+}
+
+function onWheel(event: WheelEvent) {
+  if (event.ctrlKey && Math.abs(event.deltaX) < 1) {
+    const rect = viewport.value?.getBoundingClientRect()
+    if (!rect) return
+    const atX = event.clientX - rect.left
+    const atY = event.clientY - rect.top
+    const before = screenToWorld(event.clientX, event.clientY)
+    const target = Math.min(2.5, Math.max(0.35, store.zoom * (1 + event.deltaY * 0.002)))
+    store.zoom = target
+    store.panX = atX - before.x * target
+    store.panY = atY - before.y * target
+  } else if (event.shiftKey) {
+    store.panX += Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
+  } else {
+    store.panX += event.deltaX
+    store.panY += event.deltaY
+  }
+}
+
+function pushConnectHistory(output: string, input: string) {
+  app.pushHistory({
+    description: "Connect ports",
+    undo: async () => {
+      const link = store.snapshot.links.find((candidate) => candidate.outputPort === output && candidate.inputPort === input)
+      if (link) await store.disconnectLink(link.id)
+    },
+    redo: async () => { await store.connectPorts(output, input) },
+  })
+}
+
+function setVolumeWithHistory(node: UiNode, value: number) {
+  const before = node.audio.volume ?? 1
+  void store.setVolume(node.id, value)
+  app.pushHistory({
+    description: "Change volume",
+    undo: () => store.setVolume(node.id, before),
+    redo: () => store.setVolume(node.id, value),
+  })
+}
+
+function setMutedWithHistory(node: UiNode, muted: boolean) {
+  const before = node.audio.muted ?? false
+  void store.setMuted(node.id, muted)
+  app.pushHistory({
+    description: muted ? "Mute node" : "Unmute node",
+    undo: () => store.setMuted(node.id, before),
+    redo: () => store.setMuted(node.id, muted),
+  })
+}
+
+function startConnection(event: PointerEvent, port: UiPort) {
+  updatePointer(event)
+  store.pendingPortId = port.id
+  window.addEventListener("pointermove", updatePointer)
+  window.addEventListener("pointerup", cancelConnection, { once: true })
+}
+
+async function finishConnection(_event: PointerEvent, port: UiPort) {
+  if (reroute.current) {
+    const active = reroute.current
+    reroute.current = null
+    window.removeEventListener("pointermove", updatePointer)
+    if (active.end === "output" && port.direction !== "Sink") return
+    if (active.end === "input" && port.direction !== "Source") return
+    const fixedPortId = active.end === "output" ? active.link.inputPort : active.link.outputPort
+    const output = active.end === "output" ? port.id : fixedPortId
+    const input = active.end === "output" ? fixedPortId : port.id
+    if (output === input) return
+    const outputType = store.portById(output)?.portType
+    const inputType = store.portById(input)?.portType
+    if (!outputType || outputType !== inputType) return
+    if (await store.connectPorts(output, input)) await store.disconnectLink(active.link.id)
+    return
+  }
+  const start = store.pendingPortId ? store.portById(store.pendingPortId) : undefined
+  if (!start || start.id === port.id) return
+  const output = start.direction === "Source" ? start : port.direction === "Source" ? port : undefined
+  const input = start.direction === "Sink" ? start : port.direction === "Sink" ? port : undefined
+  if (!output || !input || output.portType !== input.portType) return
+  void store.connectPorts(output.id, input.id)
+  pushConnectHistory(output.id, input.id)
+  store.pendingPortId = null
+  window.removeEventListener("pointermove", updatePointer)
+}
+
+function startNodeConnection(event: PointerEvent, node: UiNode) {
+  if (event.button !== 0) return
+  updatePointer(event)
+  pendingNode.id = node.id
+  store.selectNode(node, event.shiftKey)
+  window.addEventListener("pointermove", updatePointer)
+  window.addEventListener("pointerup", cancelConnection, { once: true })
+}
+
+function compatiblePair(start: UiNode, end: UiNode) {
+  for (const output of start.ports.filter((port) => port.direction === "Source")) {
+    const input = end.ports.find((port) => port.direction === "Sink" && port.portType === output.portType)
+    if (input) return { output, input }
+  }
+  for (const output of end.ports.filter((port) => port.direction === "Source")) {
+    const input = start.ports.find((port) => port.direction === "Sink" && port.portType === output.portType)
+    if (input) return { output, input }
+  }
+  return null
+}
+
+function finishNodeConnection(_event: PointerEvent, node: UiNode) {
+  if (!pendingNode.id || pendingNode.id === node.id) return
+  const start = store.nodeById(pendingNode.id)
+  pendingNode.id = null
+  window.removeEventListener("pointermove", updatePointer)
+  if (!start) return
+  const pair = compatiblePair(start, node)
+  if (pair) {
+    void store.connectPorts(pair.output.id, pair.input.id)
+    pushConnectHistory(pair.output.id, pair.input.id)
+  }
+}
+
+function cancelConnection() {
+  store.pendingPortId = null
+  reroute.current = null
+  pendingNode.id = null
+  window.removeEventListener("pointermove", updatePointer)
+}
+
+function openVideoPreview(node: UiNode) {
+  const filter = store.videoFilterForNode(node.id)
+  app.videoPreviewTarget = filter ? filter.instanceId : "capture"
+  app.videoPreviewTitle = filter ? app.t("video.preview_filter_title", { name: filter.instanceId }) : app.t("video.preview_capture_title")
+  app.videoPreviewStatus = filter?.summary ?? (store.snapshot.screenCast.nodeId === node.id ? `${store.snapshot.screenCast.state} · ${store.snapshot.screenCast.source ?? "capture"}` : app.t("video.stream_inactive"))
+  app.open("videoPreview")
+}
+
+function stopNodeVideo(node: UiNode) {
+  if (store.snapshot.screenCast.nodeId === node.id) void store.stopScreenCast()
+}
+
+const gridStyle = computed(() => {
+  const spacing = 24 * store.zoom
+  return {
+    backgroundImage: "linear-gradient(to right, #27313a 1px, transparent 1px), linear-gradient(to bottom, #27313a 1px, transparent 1px)",
+    backgroundSize: `${spacing}px ${spacing}px`,
+    backgroundPosition: `${store.panX % spacing}px ${store.panY % spacing}px`,
+  }
+})
+
+const minimap = computed(() => {
+  const nodes = visibleNodes.value
+  const visibleMinX = -store.panX / store.zoom
+  const visibleMinY = -store.panY / store.zoom
+  const visibleWidth = size.width / store.zoom
+  const visibleHeight = size.height / store.zoom
+  let minX = Math.min(visibleMinX, ...nodes.map((node) => node.x), 0)
+  let minY = Math.min(visibleMinY, ...nodes.map((node) => node.y), 0)
+  let maxX = Math.max(visibleMinX + visibleWidth, ...nodes.map((node) => node.x + NODE_WIDTH), 1600)
+  let maxY = Math.max(visibleMinY + visibleHeight, ...nodes.map((node) => node.y + nodeHeightFor(node)), 1200)
+  const inset = 8
+  const scale = Math.min((190 - inset * 2) / Math.max(1, maxX - minX), (140 - inset * 2) / Math.max(1, maxY - minY))
+  return { minX, minY, scale, inset, visibleMinX, visibleMinY, visibleWidth, visibleHeight }
+})
+
+function minimapNavigate(event: PointerEvent) {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const x = event.clientX - rect.left
+  const y = event.clientY - rect.top
+  const worldX = minimap.value.minX + (x - minimap.value.inset) / minimap.value.scale
+  const worldY = minimap.value.minY + (y - minimap.value.inset) / minimap.value.scale
+  store.panX = size.width / 2 - worldX * store.zoom
+  store.panY = size.height / 2 - worldY * store.zoom
+}
+
+onMounted(() => {
+  if (!viewport.value) return
+  resizeObserver = new ResizeObserver(([entry]) => {
+    size.width = entry.contentRect.width
+    size.height = entry.contentRect.height
+  })
+  resizeObserver.observe(viewport.value)
+  size.width = viewport.value.clientWidth
+  size.height = viewport.value.clientHeight
+})
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
+  window.removeEventListener("pointermove", onPointerMove)
+  window.removeEventListener("pointermove", updatePointer)
+})
+</script>
+
+<template>
+  <section
+    ref="viewport"
+    class="relative h-full overflow-hidden bg-[#191d24]"
+    :class="drag.current?.kind === 'pan' ? 'cursor-grabbing' : store.pendingPortId || pendingNode.id || reroute.current ? 'cursor-crosshair' : ''"
+    @pointerdown="startCanvasPointer"
+    @wheel.prevent="onWheel"
+    @contextmenu.prevent
+    :style="gridStyle"
+  >
+    <div
+      class="absolute left-0 top-0 h-0 w-0 origin-top-left"
+      :style="{ transform: `translate(${store.panX}px, ${store.panY}px) scale(${store.zoom})` }"
+    >
+      <svg class="absolute left-0 top-0 h-px w-px overflow-visible" :style="{ pointerEvents: 'none' }">
+        <path
+          v-for="link in renderedLinks"
+          :key="`hit-${link.id}`"
+          :d="linkPath(link)"
+          fill="none"
+          stroke="transparent"
+          :stroke-width="18 / store.zoom"
+          style="pointer-events: stroke"
+          @pointerdown.stop="store.selectLink(link)"
+        />
+        <path
+          v-for="link in renderedLinks"
+          :key="link.id"
+          :d="linkPath(link)"
+          fill="none"
+          :stroke="store.selectedLinkId === link.id ? '#62a8ff' : linkStroke(link)"
+          :stroke-width="store.selectedLinkId === link.id ? 3 : 2"
+          stroke-linecap="round"
+          :opacity="link.mutable ? 1 : 0.68"
+        />
+        <path
+          v-if="store.pendingPortId || pendingNode.id || reroute.current"
+          :d="pendingPath()"
+          fill="none"
+          stroke="#62a8ff"
+          stroke-width="2"
+          stroke-dasharray="7 5"
+          stroke-linecap="round"
+        />
+      </svg>
+      <div
+        v-if="drag.current?.kind === 'box' && drag.current.active"
+        class="pointer-events-none absolute border border-[#62a8ff] bg-[#62a8ff20]"
+        :style="{ left: `${boxRect().x}px`, top: `${boxRect().y}px`, width: `${boxRect().width}px`, height: `${boxRect().height}px` }"
+      />
+      <GraphNode
+        v-for="node in renderedNodes"
+        :key="node.id"
+        :node="node"
+        :selected="store.selectedNodeIds.has(node.id)"
+        :compact="app.thumbnailView"
+        @drag-start="startNodeDrag"
+        @select="selectNode"
+        @port-start="startConnection"
+        @port-end="finishConnection"
+        @volume="(nodeId, value) => { const target = store.nodeById(nodeId); if (target) setVolumeWithHistory(target, value) }"
+        @mute="(nodeId, muted) => { const target = store.nodeById(nodeId); if (target) setMutedWithHistory(target, muted) }"
+        @collapse="app.toggleCollapse(node.id)"
+        @open-appearance="app.openNodeEditor(node.id)"
+        @node-connect-start="startNodeConnection"
+        @node-connect-end="finishNodeConnection"
+        @recorder-action="store.recorderAction"
+        @video-preview="openVideoPreview"
+        @video-stop="stopNodeVideo"
+      />
+    </div>
+
+    <div v-if="!visibleNodes.length" class="pointer-events-none absolute inset-0 flex items-center justify-center">
+      <div class="rounded-lg border border-[#3f4c59] bg-[#202833dd] px-5 py-4 text-center shadow-xl">
+        <img src="/icons/brand.svg" class="mx-auto mb-2 h-10 w-10 opacity-80" alt="" />
+        <div class="text-[13px] font-semibold text-[#eef3f7]">{{ app.t("search.no_nodes") }}</div>
+        <div class="mt-1 text-[11px] text-[#8798a7]">{{ app.t("search.no_nodes_hint") }}</div>
+      </div>
+    </div>
+
+    <div
+      v-if="app.showMinimap"
+      class="absolute bottom-[22px] right-[22px] h-[140px] w-[190px] overflow-hidden rounded-[5px] border border-[#3c4956] bg-[#12171deb]"
+      @pointerdown.stop="minimapNavigate"
+      @pointermove="($event.buttons & 1) && minimapNavigate($event)"
+    >
+      <div
+        v-for="node in visibleNodes"
+        :key="`mini-${node.id}`"
+        class="absolute rounded-[1px]"
+        :style="{
+          left: `${minimap.inset + (node.x - minimap.minX) * minimap.scale}px`,
+          top: `${minimap.inset + (node.y - minimap.minY) * minimap.scale}px`,
+          width: `${Math.max(2, NODE_WIDTH * minimap.scale)}px`,
+          height: `${Math.max(2, nodeHeightFor(node) * minimap.scale)}px`,
+          background: nodeAccent(node),
+        }"
+      />
+      <div
+        class="absolute border border-[#8fc3ff] bg-[#62a8ff1a]"
+        :style="{
+          left: `${minimap.inset + (minimap.visibleMinX - minimap.minX) * minimap.scale}px`,
+          top: `${minimap.inset + (minimap.visibleMinY - minimap.minY) * minimap.scale}px`,
+          width: `${minimap.visibleWidth * minimap.scale}px`,
+          height: `${minimap.visibleHeight * minimap.scale}px`,
+        }"
+      />
+    </div>
+  </section>
+</template>

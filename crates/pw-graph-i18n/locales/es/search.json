@@ -1,4 +1,6 @@
 {
   "search.help": "Filtra nodos y puertos por nombre.",
-  "search.placeholder": "Buscar…"
+  "search.placeholder": "Buscar…",
+  "search.no_nodes": "No hay nodos del grafo que coincidan",
+  "search.no_nodes_hint": "Limpia la búsqueda o el filtro de medios para mostrar el grafo."
 }

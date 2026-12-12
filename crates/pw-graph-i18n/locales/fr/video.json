@@ -18,5 +18,6 @@
   "video.preview_error": "Erreur d’aperçu : {error}",
   "video.preview_unavailable": "Aperçu indisponible",
   "video.preview_filter_title": "Aperçu : {name}",
-  "video.preview_capture_title": "Aperçu : capture d’écran"
+  "video.preview_capture_title": "Aperçu : capture d’écran",
+  "video.stream_inactive": "Aucun flux vidéo n’est actif"
 }

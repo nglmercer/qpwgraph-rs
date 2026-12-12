@@ -81,5 +81,6 @@
   "canvas.unknown_node": "Nodo desconocido",
   "canvas.unmute_node": "Activar sonido del nodo",
   "canvas.unmuted": "Con sonido",
-  "canvas.volume": "Volumen"
+  "canvas.volume": "Volumen",
+  "canvas.recorder_unavailable": "Estado de la grabadora no disponible"
 }
