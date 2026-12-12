@@ -29,5 +29,11 @@
   "patchbay.rule": "Règle",
   "patchbay.save_profile": "Enregistrer le profil",
   "patchbay.save_rule": "Enregistrer la règle",
-  "patchbay.unpin": "Désépingler"
+  "patchbay.unpin": "Désépingler",
+  "patchbay.rule_status.ambiguous": "Ambiguë",
+  "patchbay.rule_status.failed": "Échec",
+  "patchbay.rule_status.retrying": "Nouvelle tentative",
+  "patchbay.rule_status.satisfied": "Satisfaite",
+  "patchbay.rule_status.saved": "Enregistrée",
+  "patchbay.rule_status.waiting_for_endpoint": "En attente d’un endpoint"
 }

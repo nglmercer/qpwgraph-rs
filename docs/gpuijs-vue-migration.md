@@ -62,9 +62,11 @@ Restos conocidos antes de borrar Slint:
    PipeWire/Windows vivo. Demo no emula pairing de red.
 2. Recovery de recordings, recent files y file pickers de patchbay/recording ya
    están expuestos; patchbay diagnostics incluye contadores/warnings/detalle de
-   reconcile. i18n runtime ya retraduce la superficie principal sin recargar y
-   comparte los JSON canónicos con Rust, aunque algunos mensajes backend y
-   catálogos profundos siguen incompletos. Diagnósticos nativos completos y
+   reconcile. i18n runtime ya retraduce la superficie principal sin recargar,
+   comparte los JSON canónicos con Rust y cubre los estados visibles de
+   patchbay/relay/canvas en español y francés; algunos errores textuales que
+   llegan desde backends externos o enums de diagnóstico pueden seguir en
+   inglés. Diagnósticos nativos completos y
    empaquetado siguen incompletos. Atajos ya están en `shortcuts.ts` testeable;
    el menú Linux ya usa `Menu.mountApplicationMenu` de gpuijs y cambia de
    idioma en runtime junto con la app; el tray ya usa la nueva API `Tray`,

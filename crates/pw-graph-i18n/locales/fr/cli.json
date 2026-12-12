@@ -1,9 +1,9 @@
 {
-  "cli.debug": "enable debug logging",
+  "cli.debug": "activer la journalisation de débogage",
   "cli.demo": "utiliser le backend de démonstration déterministe au lieu d’un backend natif actif",
   "cli.lang": "définir la langue de l’interface (en, es ou fr)",
-  "cli.minimized": "start minimized",
+  "cli.minimized": "démarrer minimisé",
   "cli.no_midi": "désactiver le backend MIDI optionnel",
-  "cli.options": "Options:",
-  "cli.unknown_option": "Ignoring unknown option: {option}"
+  "cli.options": "Options :",
+  "cli.unknown_option": "Option inconnue ignorée : {option}"
 }

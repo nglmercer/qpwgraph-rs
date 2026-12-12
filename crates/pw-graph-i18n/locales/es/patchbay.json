@@ -4,7 +4,7 @@
   "patchbay.connections": "Reglas de conexión",
   "patchbay.current_path": "Archivo actual: {path}",
   "patchbay.default_profile": "default",
-  "patchbay.edit_rule": "Edit rule",
+  "patchbay.edit_rule": "Editar regla",
   "patchbay.expand_rule": "Mostrar los campos de esta regla",
   "patchbay.file_filter": "Patchbay",
   "patchbay.file_options": "Archivo del patchbay",
@@ -17,7 +17,7 @@
   "patchbay.output": "Salida",
   "patchbay.output_node": "Nodo de salida",
   "patchbay.output_port": "Puerto de salida",
-  "patchbay.pin": "Pin",
+  "patchbay.pin": "Fijar",
   "patchbay.pin_rule": "Conserva esta regla al reescribir el patchbay",
   "patchbay.profile": "Perfil",
   "patchbay.profile_help": "Cambia a un perfil guardado y carga su archivo.",
@@ -28,6 +28,12 @@
   "patchbay.remove_rule": "Eliminar",
   "patchbay.rule": "Regla",
   "patchbay.save_profile": "Guardar perfil",
-  "patchbay.save_rule": "Save rule",
-  "patchbay.unpin": "Unpin"
+  "patchbay.save_rule": "Guardar regla",
+  "patchbay.unpin": "Desfijar",
+  "patchbay.rule_status.ambiguous": "Ambigua",
+  "patchbay.rule_status.failed": "Fallida",
+  "patchbay.rule_status.retrying": "Reintentando",
+  "patchbay.rule_status.satisfied": "Satisfecha",
+  "patchbay.rule_status.saved": "Guardada",
+  "patchbay.rule_status.waiting_for_endpoint": "Esperando endpoint"
 }

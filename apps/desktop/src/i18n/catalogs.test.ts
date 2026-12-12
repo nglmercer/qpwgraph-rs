@@ -20,6 +20,8 @@ describe("shared i18n catalogs", () => {
     expect(translate("es", "toolbar.undo")).toBe("Deshacer")
     expect(translate("es", "menu.file")).toBe("Archivo")
     expect(translate("fr", "menu.file")).toBe("Fichier")
+    expect(translate("es", "patchbay.rule_status.saved")).toBe("Guardada")
+    expect(translate("fr", "relay.remote_routing")).toBe("Routage audio distant")
     expect(translate("fr", "missing.key")).toBe("missing.key")
     expect(translate("en", "status.graph_counts", { nodes: 1, ports: 2, links: 3 })).toBe("1 nodes · 2 ports · 3 links")
   })

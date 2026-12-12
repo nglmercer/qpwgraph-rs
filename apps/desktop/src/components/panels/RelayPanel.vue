@@ -34,6 +34,23 @@ const connectPending = computed(() => Boolean(relay.value.connecting || relay.va
 const inputMeter = computed(() => Math.round(Math.max(0, Math.min(1, relay.value.playback.inputRms)) * 100))
 const outputMeter = computed(() => Math.round(Math.max(0, Math.min(1, relay.value.playback.outputRms)) * 100))
 
+function playbackStateLabel(state: string) {
+  const key = state.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
+  return app.t(`relay.playback_state.${key}`)
+}
+
+function endpointName(endpoint: { id: string; name: string }) {
+  if (endpoint.id === "default-input") return app.t("relay.default_input")
+  if (endpoint.id === "default-output") return app.t("relay.default_output")
+  return endpoint.name
+}
+
+function relayModeLabel(mode: string | null | undefined) {
+  if (mode === "emitter") return app.t("relay.mode_emitter")
+  if (mode === "receiver") return app.t("relay.mode_receiver")
+  return mode ?? app.t("relay.session_negotiating")
+}
+
 async function run(action: () => Promise<void>) {
   busy.value = true
   error.value = ""
@@ -99,10 +116,10 @@ function updatePlaybackGain(event: Event) {
       <div>
         <h2 class="text-[13px] font-semibold text-[#f0f4f7]">{{ app.t("relay.title") }}</h2>
         <div class="text-[9px] text-[#8798a7]">
-          {{ relay.hostActive ? `Hosting · ${relay.hostAddress ?? "0.0.0.0"}:${relay.hostPort}` : activeCount ? `${activeCount} active session${activeCount === 1 ? "" : "s"}` : "Remote audio routing" }}
+          {{ relay.hostActive ? app.t("relay.hosting_at", { address: relay.hostAddress ?? "0.0.0.0", port: relay.hostPort ?? 48123 }) : activeCount ? app.t("relay.active_sessions", { count: activeCount }) : app.t("relay.remote_routing") }}
         </div>
       </div>
-      <button class="flex h-7 w-7 items-center justify-center rounded hover:bg-[#344252]" @click="app.toggleRelay()"><img src="/icons/close.svg" class="h-4 w-4" alt="Close" /></button>
+      <button class="flex h-7 w-7 items-center justify-center rounded hover:bg-[#344252]" @click="app.toggleRelay()"><img src="/icons/close.svg" class="h-4 w-4" :alt="app.t('relay.close_panel')" /></button>
     </header>
 
     <div class="flex h-11 shrink-0 items-end gap-1 border-b border-[#42505e] px-3">
@@ -117,14 +134,14 @@ function updatePlaybackGain(event: Event) {
       </div>
       <div v-if="error" class="mb-3 rounded border border-[#83504f] bg-[#392426] p-2.5 text-[11px] text-[#f0b8b5]">{{ error }}</div>
       <div v-if="directionSwitching" class="mb-3 rounded border border-[#526b85] bg-[#1e2d3a] p-3 text-[11px] leading-5 text-[#b8d4ea]">
-        Switching relay mode from {{ directionSwitching.from }} to {{ directionSwitching.target }} · generation {{ directionSwitching.generation }} · {{ directionSwitching.resolvedSessions.length }}/{{ directionSwitching.pendingSessions.length }} sessions resolved
+        {{ app.t("relay.direction_switch_progress", { from: relayModeLabel(directionSwitching.from), target: relayModeLabel(directionSwitching.target), generation: directionSwitching.generation, resolved: directionSwitching.resolvedSessions.length, pending: directionSwitching.pendingSessions.length }) }}
       </div>
       <div v-if="relay.connecting" class="mb-3 flex items-center justify-between gap-3 rounded border border-[#526b85] bg-[#1e2d3a] p-3 text-[11px] text-[#b8d4ea]">
-        <span>Connecting to {{ relay.connecting.target }} · session {{ relay.connecting.session }} · {{ relay.connecting.trusted ? "trusted" : "PIN" }}</span>
+        <span>{{ app.t("relay.connecting_target", { target: relay.connecting.target, session: relay.connecting.session, auth: relay.connecting.trusted ? app.t("relay.trusted") : "PIN" }) }}</span>
         <AppButton compact :enabled="!busy" @click="run(() => graph.cancelRelayConnect())">{{ app.t("app.cancel") }}</AppButton>
       </div>
       <div v-else-if="relay.reconnectPending" class="mb-3 flex items-center justify-between gap-3 rounded border border-[#8b7440] bg-[#342c1c] p-3 text-[11px] text-[#d9c28b]">
-        <span>Reconnecting to {{ relay.reconnectPending.peerName }} in {{ Math.ceil(relay.reconnectPending.retryInMs / 1000) }}s</span>
+        <span>{{ app.t("relay.reconnecting_target", { name: relay.reconnectPending.peerName, seconds: Math.ceil(relay.reconnectPending.retryInMs / 1000) }) }}</span>
         <AppButton compact :enabled="!busy" @click="run(() => graph.cancelRelayConnect())">{{ app.t("app.cancel") }}</AppButton>
       </div>
       <div v-if="relay.pendingEnrollment" class="mb-3 rounded border border-[#8b7440] bg-[#342c1c] p-3">
@@ -140,7 +157,7 @@ function updatePlaybackGain(event: Event) {
         <div class="flex items-start justify-between gap-3">
           <div>
             <h3 class="text-[13px] font-semibold text-[#eef3f7]">{{ app.t("relay.mode_emitter") }}</h3>
-            <div class="mt-1 text-[10px] text-[#8798a7]">Send local audio to a remote receiver · mode {{ relay.mode }}</div>
+            <div class="mt-1 text-[10px] text-[#8798a7]">{{ app.t("relay.emitter_summary", { mode: relayModeLabel(relay.mode) }) }}</div>
           </div>
           <span class="rounded border px-2 py-0.5 text-[10px]" :class="canUseRelay ? 'border-[#476a55] text-[#9bd9b3]' : 'border-[#665050] text-[#d4a2a2]'">{{ canUseRelay ? app.t("relay.state_available") : app.t("relay.state_unavailable") }}</span>
         </div>
@@ -148,7 +165,7 @@ function updatePlaybackGain(event: Event) {
           <label class="block">
             <span class="mb-1 block text-[10px] text-[#8798a7]">{{ app.t("relay.send_source") }}</span>
             <select :value="relay.sendSource" :disabled="!canUseRelay || busy" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-2 text-[12px] text-[#e8eef3] disabled:opacity-50" @change="updateSendSource">
-              <option v-for="endpoint in relay.sendSources" :key="endpoint.id" :value="endpoint.id">{{ endpoint.name }}</option>
+              <option v-for="endpoint in relay.sendSources" :key="endpoint.id" :value="endpoint.id">{{ endpointName(endpoint) }}</option>
             </select>
             <span v-if="relay.sendSources.find((endpoint) => endpoint.id === relay.sendSource)?.description" class="mt-1 block text-[9px] text-[#708190]">{{ relay.sendSources.find((endpoint) => endpoint.id === relay.sendSource)?.description }}</span>
           </label>
@@ -161,7 +178,7 @@ function updatePlaybackGain(event: Event) {
             <div class="flex items-end"><AppButton class="w-full" :selected="!connectPending" :enabled="graph.connected && !busy && !directionSwitching && (connectPending || Boolean(target.trim()))" @click="connect">{{ connectPending ? app.t("app.cancel") : app.t("relay.connect") }}</AppButton></div>
           </div>
           <div class="flex items-center justify-between rounded border border-[#3d4a58] bg-[#1d252e] px-2 py-2">
-            <span class="text-[11px] text-[#aebdca]">LAN discovery {{ relay.discoveryActive ? "active" : "inactive" }}</span>
+            <span class="text-[11px] text-[#aebdca]">{{ app.t("relay.discovery_state", { state: app.t(relay.discoveryActive ? "relay.state_active" : "relay.state_inactive") }) }}</span>
             <AppButton compact :enabled="graph.connected && !busy" @click="relay.discoveryActive ? run(() => graph.stopRelayDiscovery()) : run(() => graph.startRelayDiscovery())">{{ relay.discoveryActive ? app.t("relay.stop_discovery") : app.t("relay.start_discovery") }}</AppButton>
           </div>
         </div>
@@ -171,7 +188,7 @@ function updatePlaybackGain(event: Event) {
         <div class="flex items-start justify-between gap-3">
           <div>
             <h3 class="text-[13px] font-semibold text-[#eef3f7]">{{ app.t("relay.mode_receiver") }}</h3>
-            <div class="mt-1 text-[10px] text-[#8798a7]">Host a relay and route received audio locally · devices {{ relay.devicesActive ? "active" : "inactive" }}</div>
+            <div class="mt-1 text-[10px] text-[#8798a7]">{{ app.t("relay.receiver_summary", { state: app.t(relay.devicesActive ? "relay.state_active" : "relay.state_inactive") }) }}</div>
           </div>
           <span class="rounded border px-2 py-0.5 text-[10px]" :class="canUseRelay ? 'border-[#476a55] text-[#9bd9b3]' : 'border-[#665050] text-[#d4a2a2]'">{{ canUseRelay ? app.t("relay.state_available") : app.t("relay.state_unavailable") }}</span>
         </div>
@@ -179,7 +196,7 @@ function updatePlaybackGain(event: Event) {
           <label class="block">
             <span class="mb-1 block text-[10px] text-[#8798a7]">{{ app.t("relay.receive_sink") }}</span>
             <select :value="relay.receiveSink" :disabled="!canUseRelay || busy" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-2 text-[12px] text-[#e8eef3] disabled:opacity-50" @change="updateReceiveSink">
-              <option v-for="endpoint in relay.receiveSinks" :key="endpoint.id" :value="endpoint.id">{{ endpoint.name }}</option>
+              <option v-for="endpoint in relay.receiveSinks" :key="endpoint.id" :value="endpoint.id">{{ endpointName(endpoint) }}</option>
             </select>
             <span v-if="relay.receiveSinks.find((endpoint) => endpoint.id === relay.receiveSink)?.description" class="mt-1 block text-[9px] text-[#708190]">{{ relay.receiveSinks.find((endpoint) => endpoint.id === relay.receiveSink)?.description }}</span>
           </label>
@@ -188,13 +205,13 @@ function updatePlaybackGain(event: Event) {
             <input v-model="deviceName" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3] outline-none" />
           </label>
           <div class="grid grid-cols-2 gap-3">
-            <label><span class="mb-1 block text-[10px] text-[#8798a7]">{{ app.t("relay.pin") }}</span><input v-model="hostPin" :disabled="relay.hostActive" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3]" placeholder="generated when empty" /></label>
+            <label><span class="mb-1 block text-[10px] text-[#8798a7]">{{ app.t("relay.pin") }}</span><input v-model="hostPin" :disabled="relay.hostActive" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3]" :placeholder="app.t('relay.pin_generated_placeholder')" /></label>
             <label><span class="mb-1 block text-[10px] text-[#8798a7]">{{ app.t("relay.port") }}</span><input v-model="hostPort" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3]" /></label>
           </div>
           <div class="rounded border border-[#3d4a58] bg-[#1d252e] p-2">
             <div class="mb-2 flex items-center justify-between text-[11px] text-[#aebdca]">
-              <span>Local playback {{ relay.playback.state }}</span>
-              <span>{{ relay.playback.sinkName || "default output" }}</span>
+              <span>{{ app.t("relay.local_playback_state", { state: playbackStateLabel(relay.playback.state) }) }}</span>
+              <span>{{ relay.playback.sinkName || app.t("relay.default_output") }}</span>
             </div>
             <ToggleRow :model-value="relay.playback.enabled" :label="app.t('relay.playback_enabled')" :description="app.t('relay.playback_enabled_help')" @update="run(() => graph.setRelayPlaybackEnabled($event))" />
             <ToggleRow :model-value="relay.playback.muted" :label="app.t('relay.playback_muted')" :description="app.t('relay.playback_muted_help')" @update="run(() => graph.setRelayPlaybackMuted($event))" />
@@ -213,7 +230,7 @@ function updatePlaybackGain(event: Event) {
             <AppButton v-else selected :enabled="graph.connected && !busy && !directionSwitching" @click="startHost">{{ app.t("relay.start_host") }}</AppButton>
           </div>
           <div class="text-[10px] leading-4" :class="relay.hostActive ? 'text-[#9bd9b3]' : 'text-[#8798a7]'">
-            {{ relay.hostActive ? `Listening on ${relay.hostAddress ?? "0.0.0.0"}:${relay.hostPort} · PIN ${relay.hostPin}` : app.t("relay.host_stopped") }}
+            {{ relay.hostActive ? app.t("relay.listening_with_pin", { address: relay.hostAddress ?? "0.0.0.0", port: relay.hostPort ?? 48123, pin: relay.hostPin ?? "" }) : app.t("relay.host_stopped") }}
           </div>
         </div>
       </section>
@@ -234,13 +251,13 @@ function updatePlaybackGain(event: Event) {
       </section>
 
       <section class="mt-3 rounded border border-[#42505e] bg-[#252e38]">
-        <header class="flex h-9 items-center justify-between border-b border-[#42505e] px-3 text-[12px] font-semibold text-[#e8eef3]"><span>{{ app.t("relay.group_connected") }}</span><span class="text-[#8798a7]">{{ activeCount }} active</span></header>
+        <header class="flex h-9 items-center justify-between border-b border-[#42505e] px-3 text-[12px] font-semibold text-[#e8eef3]"><span>{{ app.t("relay.group_connected") }}</span><span class="text-[#8798a7]">{{ app.t("relay.active_count", { count: activeCount }) }}</span></header>
         <div v-if="!relay.sessions.length" class="p-4 text-[11px] text-[#8798a7]">{{ app.t("relay.no_peers") }}</div>
         <div v-for="session in relay.sessions" :key="session.id" class="flex items-center gap-3 border-b border-[#34404c] px-3 py-2 last:border-b-0">
           <span class="h-2.5 w-2.5 rounded-full" :class="session.controlState === 'Active' || session.controlState === 'active' ? 'bg-[#63c983]' : 'bg-[#d4aa55]'" />
           <div class="min-w-0 flex-1">
             <div class="truncate text-[12px] text-[#e8eef3]">{{ session.peerName }} <span class="text-[#8798a7]">{{ session.peerAddress }}</span></div>
-            <div class="text-[10px] text-[#8798a7]">{{ session.mode ?? "negotiating" }} · {{ session.transport }} · {{ session.controlState }} · {{ session.trusted ? app.t("relay.trusted") : app.t("relay.pin") }}</div>
+            <div class="text-[10px] text-[#8798a7]">{{ relayModeLabel(session.mode) }} · {{ session.transport }} · {{ session.controlState }} · {{ session.trusted ? app.t("relay.trusted") : app.t("relay.pin") }}</div>
           </div>
           <div class="h-1.5 w-16 overflow-hidden rounded bg-[#151b22]"><div class="h-full bg-[#48a8d8]" :style="{ width: `${Math.round(session.level * 100)}%` }" /></div>
           <AppButton compact @click="run(() => graph.disconnectRelay(session.id))">{{ app.t("relay.disconnect") }}</AppButton>

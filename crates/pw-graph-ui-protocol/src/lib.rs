@@ -310,6 +310,8 @@ pub struct UiPatchbayRule {
     pub pinned: bool,
     pub status: String,
     #[serde(default)]
+    pub status_key: String,
+    #[serde(default)]
     pub detail: String,
 }
 

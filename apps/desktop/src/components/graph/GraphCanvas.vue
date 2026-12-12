@@ -292,7 +292,7 @@ function onWheel(event: WheelEvent) {
 
 function pushConnectHistory(output: string, input: string) {
   app.pushHistory({
-    description: "Connect ports",
+    description: app.t("history.connect_ports"),
     undo: async () => {
       const link = store.snapshot.links.find((candidate) => candidate.outputPort === output && candidate.inputPort === input)
       if (link) await store.disconnectLink(link.id)
@@ -305,7 +305,7 @@ function setVolumeWithHistory(node: UiNode, value: number) {
   const before = node.audio.volume ?? 1
   void store.setVolume(node.id, value)
   app.pushHistory({
-    description: "Change volume",
+    description: app.t("history.change_volume"),
     undo: () => store.setVolume(node.id, before),
     redo: () => store.setVolume(node.id, value),
   })
@@ -315,7 +315,7 @@ function setMutedWithHistory(node: UiNode, muted: boolean) {
   const before = node.audio.muted ?? false
   void store.setMuted(node.id, muted)
   app.pushHistory({
-    description: muted ? "Mute node" : "Unmute node",
+    description: app.t(muted ? "history.mute_node" : "history.unmute_node"),
     undo: () => store.setMuted(node.id, before),
     redo: () => store.setMuted(node.id, muted),
   })

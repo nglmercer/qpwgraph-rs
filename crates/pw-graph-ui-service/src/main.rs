@@ -17,7 +17,7 @@ use pw_graph_core::{
     NodeAppearance, NodeId, NodeIdentity, NodeType, PortId, PortType,
 };
 use pw_graph_effects::ChannelPolicy;
-use pw_graph_patchbay::{PatchConnection, Patchbay, PatchbayReconciler};
+use pw_graph_patchbay::{PatchConnection, Patchbay, PatchbayReconciler, ReconcileStatus};
 use pw_graph_ui_protocol::{
     UiAudioState, UiCapabilities, UiEffectDescriptor, UiEffectInstance, UiEffectParameter, UiLink,
     UiNode, UiPatchbayReconcile, UiPatchbayRule, UiPort, UiRecorder, UiRecoveredRecording,
@@ -3983,9 +3983,18 @@ fn snapshot_with_relay_state(
                 .rules
                 .iter()
                 .find(|candidate| candidate.rule_index == index);
-            let status = reconcile_rule
-                .map(|candidate| candidate.status.label().to_owned())
-                .unwrap_or_else(|| "Saved".to_owned());
+            let (status, status_key) = reconcile_rule
+                .map(|candidate| {
+                    let key = match candidate.status {
+                        ReconcileStatus::Satisfied => "satisfied",
+                        ReconcileStatus::WaitingForEndpoint => "waiting_for_endpoint",
+                        ReconcileStatus::Ambiguous => "ambiguous",
+                        ReconcileStatus::Retrying => "retrying",
+                        ReconcileStatus::Failed => "failed",
+                    };
+                    (candidate.status.label().to_owned(), key.to_owned())
+                })
+                .unwrap_or_else(|| ("Saved".to_owned(), "saved".to_owned()));
             let detail = reconcile_rule
                 .map(|candidate| candidate.detail.clone())
                 .unwrap_or_default();
@@ -3997,6 +4006,7 @@ fn snapshot_with_relay_state(
                 input_port: rule.input_name.clone(),
                 pinned: rule.pinned,
                 status,
+                status_key,
                 detail,
             }
         })

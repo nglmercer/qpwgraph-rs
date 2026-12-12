@@ -29,5 +29,11 @@
   "patchbay.rule": "Rule",
   "patchbay.save_profile": "Save profile",
   "patchbay.save_rule": "Save rule",
-  "patchbay.unpin": "Unpin"
+  "patchbay.unpin": "Unpin",
+  "patchbay.rule_status.ambiguous": "Ambiguous",
+  "patchbay.rule_status.failed": "Failed",
+  "patchbay.rule_status.retrying": "Retrying",
+  "patchbay.rule_status.satisfied": "Satisfied",
+  "patchbay.rule_status.saved": "Saved",
+  "patchbay.rule_status.waiting_for_endpoint": "Waiting for endpoint"
 }
