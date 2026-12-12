@@ -214,35 +214,40 @@ than every resize path.
 
 qpwgraph-rs Slint supports native tray workflows on Linux and Windows: Show,
 Hide and explicit Quit, with close-to-tray semantics when a tray exists. gpuijs
-currently exposes Electron-like `Window`, `Menu`, dialogs and notifications but
-no `Tray` API, so this behavior cannot be implemented in the Vue layer. The
-issue was reopened after being closed as completed because gpuijs `1b1d291`
-still has no consumable tray implementation in `js/src/native/native.ts` or
-host-side support.
+`9a814cd` now exposes a consumable `Tray` API and qpwgraph-rs integrates it
+with localized Show/Hide/Quit plus close-to-tray fallback semantics. Runtime
+validation is still pending in a Linux desktop with a real StatusNotifierHost:
+the test VM exposes the watcher object but no registered host, so gpuijs
+correctly reports `tray.isAvailable=false` and icon/menu/close-to-tray behavior
+cannot be confirmed there. Windows runtime validation is likewise pending.
 
 ## 10. [#53](https://github.com/nglmercer/gpuijs/issues/53): Windows hosts and npm packaging are missing
 
-qpwgraph-rs has Windows audio backend requirements, but gpuijs main has no
-merged Windows host/runtime path or Windows npm platform package. The
-`devin/1768656000-windows-support` branch exists but is not in main. This is a
-platform migration blocker outside the qpwgraph-rs Vue layer.
+qpwgraph-rs has Windows audio backend requirements. gpuijs `9a814cd` now
+includes a Windows host/runtime path, `@gpuijs/win32-x64` package metadata,
+packaging script, Windows menu/tray/notification code and CI workflow entries.
+However, this Linux VM cannot validate the Windows runtime, package installation
+or rendering end-to-end, so the issue should remain open until those artifacts
+are verified on Windows.
 
 ## 11. [#54](https://github.com/nglmercer/gpuijs/issues/54): Linux application menus are not visible and accelerators do not fire
 
-The Vue app can install an Electron-like application menu without crashing,
-but no Linux menu is visible and `CmdOrCtrl+Q` does not activate Quit. qpwgraph
-uses sublabels for most shortcuts because text editing must win; the remaining
-minimal Quit accelerator still does not fire. Menu migration therefore remains
-blocked by gpuijs Linux menu support, not by the Vue wiring. The issue was
-reopened after closure: gpuijs `1b1d291` still shows no Linux menu, physical
-`Ctrl+Q` does not quit, and `Ctrl+S` only proves qpwgraph's internal Vue
-shortcut, not a menu accelerator.
+gpuijs `9a814cd` adds the explicit Linux contract
+`Menu.mountApplicationMenu(element)`: the host registers accelerators while the
+Vue app mounts an in-window menu bar. qpwgraph-rs now mounts that bar. Native
+validation shows File/Edit/View/Window visible, dropdown actions working
+(including Save configuration, Minimap and Preferences), and physical `Ctrl+Q`
+closing the app. qpwgraph intentionally keeps most shortcuts as sublabels so
+text editing/modals win; Quit is the real menu accelerator used for validation.
 
 ## 12. [#55](https://github.com/nglmercer/gpuijs/issues/55): Native Vue overflow scrolling is unusable in scrollable dialogs
 
 In qpwgraph-rs, native overflow scrolling remains unusable: wheel scrolling is
-erratic or stays at `scrollTop=0`, PageDown does not move the scroller, and Tab
-is only a partial workaround. Browser/Vite wheel scrolling works normally.
+erratic or stays at `scrollTop=0` in older revisions. Against gpuijs `9a814cd`,
+wheel scrolling improved and moves exact layout rects consistently, but
+PageDown still does not move the scroller and direct scrollbar dragging still
+falls through to `section`/`div` hits. Browser/Vite wheel scrolling works
+normally.
 qpwgraph now avoids the critical Patchbay Add/Edit overflow by moving the rule
 editor to the top and hiding nonessential sections while editing, but generic
 overflow scrolling remains an upstream gpuijs defect.
