@@ -46,8 +46,8 @@ Persistencia implementada en el servicio:
 Performance ya tiene un modo de estrés reproducible:
 `qpwgraph-ui-service --demo --demo-nodes 100|500`. El canvas Vue aplica
 viewport culling para nodos/links y en navegador 500 nodos quedó alrededor de
-60 fps en pan/zoom; gpuijs nativo sobrevive 500 nodos, aunque input/repaint
-siguen bloqueados upstream.
+60 fps en pan/zoom; gpuijs nativo sobrevive 500 nodos, aunque repaint,
+compositing y scrolling nativo siguen bloqueados upstream.
 
 Restos conocidos antes de borrar Slint:
 
@@ -100,13 +100,14 @@ Los bloqueos confirmados de gpuijs están documentados en
 [`gpuijs-upstream-issues.md`](./gpuijs-upstream-issues.md). Los blockers de
 startup/grid/eventos fueron corregidos en gpuijs; siguen abiertos
 [#32](https://github.com/nglmercer/gpuijs/issues/32),
-[#43](https://github.com/nglmercer/gpuijs/issues/43),
 [#44](https://github.com/nglmercer/gpuijs/issues/44),
 [#45](https://github.com/nglmercer/gpuijs/issues/45),
 [#47](https://github.com/nglmercer/gpuijs/issues/47),
 [#52](https://github.com/nglmercer/gpuijs/issues/52),
-[#53](https://github.com/nglmercer/gpuijs/issues/53) y
-[#54](https://github.com/nglmercer/gpuijs/issues/54).
+[#53](https://github.com/nglmercer/gpuijs/issues/53),
+[#54](https://github.com/nglmercer/gpuijs/issues/54),
+[#55](https://github.com/nglmercer/gpuijs/issues/55) y
+[#56](https://github.com/nglmercer/gpuijs/issues/56).
 
 ## Objetivo
 

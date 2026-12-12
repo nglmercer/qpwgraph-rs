@@ -137,10 +137,10 @@ its global keyboard shortcuts are not the cause of the remaining failure.
 Make native input editing and Vue `v-model` synchronization exactly match browser
 semantics for typing, selection, Ctrl+A and Backspace.
 
-**Current retest against gpuijs `1b1d291`:** still unresolved. Graph search in
-qpwgraph improved after an app-side `document.activeElement` fallback, but the
-Relay target input can remain unfocused, drop keystrokes into global shortcuts,
-or become invisible/inaccessible while editing.
+**Current retest against gpuijs `1b1d291`:** fixed in the tested qpwgraph-rs
+routes. After manual focus, native inputs accept exact text without dropped or
+duplicated characters and `Ctrl+A` replacement works. A remaining mount-time
+`autofocus` failure is tracked separately in #56.
 
 ## 6. [#44](https://github.com/nglmercer/gpuijs/issues/44): Native Vue dialogs can become invisible after interacting with controls
 
@@ -157,9 +157,11 @@ centering as an app-side workaround, but these two reproductions remain.
 Fix the fixed/absolute overlay restyle/occlusion path so interaction-triggered
 repaints do not drop the whole dialog while it remains logically open.
 
-**Current retest against gpuijs `1b1d291`:** still unresolved. Relay and
-Preferences can still become invisible or inaccessible when interacting with
-their inputs/tabs even though the same Vue state renders in Chrome/Vite.
+**Current retest against gpuijs `1b1d291`:** not reproduced in Preferences or
+Shortcuts after changing tabs, opening the language select, choosing Spanish
+and editing inputs. Coverage remains partial because History/Effects/Relay/
+Minimap were not revalidated in that pass, so the issue remains open pending a
+full-dialog regression pass.
 
 ## 7. [#45](https://github.com/nglmercer/gpuijs/issues/45): Native hit testing does not cover full button/control boxes
 
@@ -175,10 +177,11 @@ full-box hit testing in Chrome/Vite.
 Hit-test the full visible border/content box of interactive elements, matching
 browser behavior.
 
-**Current retest against gpuijs `1b1d291`:** still unresolved. Rail buttons,
-inputs, tabs and dialog controls still often require glyph-precise clicks;
-padding/background clicks miss and the Relay target input can fail to receive
-focus.
+**Current retest against gpuijs `1b1d291`:** fixed in measured qpwgraph-rs
+controls. Exact bench-rect clicks in real padding outside glyph pixels
+activated rail buttons and tabs; inputs/selects also received correct hits.
+The issue remains open only because this was not a complete control-matrix
+retest.
 
 **2026-12-11 retest:** qpwgraph-rs commit `c6cb727` avoids the original reproductions by
 replacing percentage-translate dialog centering with flex centering. Preferences,
@@ -199,16 +202,22 @@ shows no JS exception.
 Present JS-triggered state changes immediately instead of waiting for later pointer
 or input events.
 
-**Current retest against gpuijs `1b1d291`:** still unresolved. Some state changes
-paint only after another pointer/input stimulus, and open panels can remain
-invisible until the native presentation catches up.
+**Current retest against gpuijs `1b1d291`:** still unresolved, though improved
+for simple clicks. Tested clicks eventually paint, but presentation latency in
+the real app is high (~1.2–2.4 s to start presenting, up to ~3.8 s for full
+GPU completion). Resize/maximize/focus still reproduce stale compositing:
+maximizing leaves pixels from the smaller window until another input, and
+returning from the browser can leave browser content under the native chrome.
 
 ## 9. [#52](https://github.com/nglmercer/gpuijs/issues/52): system tray API is missing
 
 qpwgraph-rs Slint supports native tray workflows on Linux and Windows: Show,
 Hide and explicit Quit, with close-to-tray semantics when a tray exists. gpuijs
 currently exposes Electron-like `Window`, `Menu`, dialogs and notifications but
-no `Tray` API, so this behavior cannot be implemented in the Vue layer.
+no `Tray` API, so this behavior cannot be implemented in the Vue layer. The
+issue was reopened after being closed as completed because gpuijs `1b1d291`
+still has no consumable tray implementation in `js/src/native/native.ts` or
+host-side support.
 
 ## 10. [#53](https://github.com/nglmercer/gpuijs/issues/53): Windows hosts and npm packaging are missing
 
@@ -223,4 +232,21 @@ The Vue app can install an Electron-like application menu without crashing,
 but no Linux menu is visible and `CmdOrCtrl+Q` does not activate Quit. qpwgraph
 uses sublabels for most shortcuts because text editing must win; the remaining
 minimal Quit accelerator still does not fire. Menu migration therefore remains
-blocked by gpuijs Linux menu support, not by the Vue wiring.
+blocked by gpuijs Linux menu support, not by the Vue wiring. The issue was
+reopened after closure: gpuijs `1b1d291` still shows no Linux menu, physical
+`Ctrl+Q` does not quit, and `Ctrl+S` only proves qpwgraph's internal Vue
+shortcut, not a menu accelerator.
+
+## 12. [#55](https://github.com/nglmercer/gpuijs/issues/55): Native Vue overflow scrolling is unusable in scrollable dialogs
+
+In qpwgraph-rs, Preferences → Patchbay Add/Edit rule cannot be reached through
+native overflow scrolling; browser/Vite renders the same form with all four
+endpoint inputs and Save rule reachable. This blocks native patchbay rule
+editing even though the app logic and browser layout are correct.
+
+## 13. [#56](https://github.com/nglmercer/gpuijs/issues/56): Vue autofocus does not focus native inputs when dialogs mount
+
+The Shortcuts search input uses `autofocus`, but native gpuijs leaves
+`document.activeElement` as `body` when the dialog opens. Typing before a
+manual click does not reach the input. Manual focus then works correctly, so
+this is separate from the fixed editing bug in #43.
