@@ -157,11 +157,11 @@ centering as an app-side workaround, but these two reproductions remain.
 Fix the fixed/absolute overlay restyle/occlusion path so interaction-triggered
 repaints do not drop the whole dialog while it remains logically open.
 
-**Current retest against gpuijs `1b1d291`:** not reproduced in Preferences or
-Shortcuts after changing tabs, opening the language select, choosing Spanish
-and editing inputs. Coverage remains partial because History/Effects/Relay/
-Minimap were not revalidated in that pass, so the issue remains open pending a
-full-dialog regression pass.
+**Current full-matrix retest against gpuijs `1b1d291`:** closed as completed.
+All reachable qpwgraph-rs surfaces stayed visible after interaction and closed
+correctly: Preferences, Shortcuts, History, Effects/video, Effect diagnostics,
+Video preview, Node appearance, Node diagnostics, Patchbay diagnostics, Relay,
+Search overlay and Minimap. QR/Recovery were not applicable in the demo.
 
 ## 7. [#45](https://github.com/nglmercer/gpuijs/issues/45): Native hit testing does not cover full button/control boxes
 
@@ -177,11 +177,11 @@ full-box hit testing in Chrome/Vite.
 Hit-test the full visible border/content box of interactive elements, matching
 browser behavior.
 
-**Current retest against gpuijs `1b1d291`:** fixed in measured qpwgraph-rs
-controls. Exact bench-rect clicks in real padding outside glyph pixels
-activated rail buttons and tabs; inputs/selects also received correct hits.
-The issue remains open only because this was not a complete control-matrix
-retest.
+**Current full-matrix retest against gpuijs `1b1d291`:** closed as completed.
+Exact bench-rect clicks in real padding outside glyph pixels passed for
+representative rail buttons, tabs, inputs, selects, toggles, sliders,
+footer/close buttons and small node controls. A separate stale-layout timing
+race immediately after opening dialogs is tracked in #57.
 
 **2026-12-11 retest:** qpwgraph-rs commit `c6cb727` avoids the original reproductions by
 replacing percentage-translate dialog centering with flex centering. Preferences,
@@ -249,4 +249,14 @@ editing even though the app logic and browser layout are correct.
 The Shortcuts search input uses `autofocus`, but native gpuijs leaves
 `document.activeElement` as `body` when the dialog opens. Typing before a
 manual click does not reach the input. Manual focus then works correctly, so
-this is separate from the fixed editing bug in #43.
+this is separate from the fixed editing bug in #43. The full matrix confirmed
+this still reproduces: typing `zz` immediately after opening Shortcuts leaves
+the input empty.
+
+## 14. [#57](https://github.com/nglmercer/gpuijs/issues/57): Native hit testing can use stale layout immediately after opening a dialog
+
+Immediately after opening Preferences, clicking the real padding of the
+statusbar toggle hits a stale `section` and does not change state. Waiting
+roughly 1.8 seconds makes the same coordinate hit the actual `button` and the
+toggle works. This is distinct from the geometric full-box hit testing problem
+closed in #45.

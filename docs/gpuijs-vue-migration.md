@@ -100,14 +100,13 @@ Los bloqueos confirmados de gpuijs están documentados en
 [`gpuijs-upstream-issues.md`](./gpuijs-upstream-issues.md). Los blockers de
 startup/grid/eventos fueron corregidos en gpuijs; siguen abiertos
 [#32](https://github.com/nglmercer/gpuijs/issues/32),
-[#44](https://github.com/nglmercer/gpuijs/issues/44),
-[#45](https://github.com/nglmercer/gpuijs/issues/45),
 [#47](https://github.com/nglmercer/gpuijs/issues/47),
 [#52](https://github.com/nglmercer/gpuijs/issues/52),
 [#53](https://github.com/nglmercer/gpuijs/issues/53),
 [#54](https://github.com/nglmercer/gpuijs/issues/54),
-[#55](https://github.com/nglmercer/gpuijs/issues/55) y
-[#56](https://github.com/nglmercer/gpuijs/issues/56).
+[#55](https://github.com/nglmercer/gpuijs/issues/55),
+[#56](https://github.com/nglmercer/gpuijs/issues/56) y
+[#57](https://github.com/nglmercer/gpuijs/issues/57).
 
 ## Objetivo
 
