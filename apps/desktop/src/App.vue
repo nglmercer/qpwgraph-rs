@@ -83,17 +83,20 @@ onMounted(() => {
     gpuijsNative?: {
       mountApplicationMenu?: (container: HTMLElement) => (() => void) | undefined
       setTrayLanguage?: (language: string) => void
+      setMenuLanguage?: (language: string) => void
     }
   }).gpuijsNative
   native?.setTrayLanguage?.(app.languageCode)
+  native?.setMenuLanguage?.(app.languageCode)
   const platform = (globalThis as { process?: { platform?: string } }).process?.platform ?? navigator.platform
   if (platform.toLowerCase().includes("linux") && nativeMenuSlot.value) {
     unmountNativeMenu = native?.mountApplicationMenu?.(nativeMenuSlot.value)
   }
 })
 watch(() => app.languageCode, (language) => {
-  const native = (window as unknown as { gpuijsNative?: { setTrayLanguage?: (language: string) => void } }).gpuijsNative
+  const native = (window as unknown as { gpuijsNative?: { setTrayLanguage?: (language: string) => void; setMenuLanguage?: (language: string) => void } }).gpuijsNative
   native?.setTrayLanguage?.(language)
+  native?.setMenuLanguage?.(language)
 })
 onBeforeUnmount(() => {
   unmountNativeMenu?.()
@@ -104,7 +107,7 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="flex h-screen w-screen flex-col overflow-hidden bg-[#191d24] text-[#e8eef3]" :style="{ fontSize: `${12 * app.uiTextScale}px` }">
-    <div ref="nativeMenuSlot" class="shrink-0"></div>
+    <div ref="nativeMenuSlot" class="relative z-50 shrink-0 overflow-visible"></div>
     <div class="flex min-h-0 flex-1">
       <NavigationRail />
       <section class="relative min-w-0 flex-1 overflow-hidden bg-[#191d24]">

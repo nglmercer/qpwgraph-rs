@@ -92,6 +92,7 @@ define_catalog!(
     "history",
     "inspector",
     "language",
+    "menu",
     "meters",
     "nav",
     "patchbay",
