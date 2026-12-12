@@ -68,8 +68,9 @@ export const useAppStore = defineStore("app", {
     nodeEditorNodeId: null as string | null,
     nodeEditorName: "",
     nodeEditorColor: "",
+    effectDiagnosticsId: null as string | null,
     videoPreviewTitle: "",
-    videoPreviewStatus: "Video preview is not connected yet",
+    videoPreviewStatus: "",
     videoPreviewTarget: "capture",
     videoPreviewImage: "",
     settingsHydrated: false,
@@ -300,7 +301,7 @@ export const useAppStore = defineStore("app", {
       this.notify(this.t("status.node_appearance_saved"))
     },
     unsupported(action: string) {
-      this.notify(`${action} is not wired to the UI service yet`, true)
+      this.notify(this.t("status.action_not_wired", { action }), true)
     },
     action(name: string) {
       const graph = useGraphStore()

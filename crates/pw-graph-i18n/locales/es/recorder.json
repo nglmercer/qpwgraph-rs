@@ -14,5 +14,10 @@
   "recorder.save_mode": "Después de grabar",
   "recorder.save_mode_help": "Elige si Detener abre Guardar como o guarda automáticamente.",
   "recorder.settings": "Grabación",
-  "recorder.recovery_empty": "No hay grabaciones interrumpidas pendientes de recuperación."
+  "recorder.recovery_empty": "No hay grabaciones interrumpidas pendientes de recuperación.",
+  "recorder.dialog_choose_directory": "Elegir directorio de grabación",
+  "recorder.dialog_recording_directory": "Directorio de grabación",
+  "recorder.dialog_save_recovered": "Guardar grabación recuperada",
+  "recorder.dialog_save_recovered_as": "Guardar grabación recuperada como",
+  "recorder.wav_audio": "Audio WAV"
 }

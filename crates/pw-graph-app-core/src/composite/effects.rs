@@ -45,6 +45,30 @@ impl pw_graph_backend::EffectDriver for CompositeDriver {
         }
     }
 
+    fn effect_diagnostics(&self, instance_id: &str) -> BackendResult<Option<String>> {
+        #[cfg(all(target_os = "linux", feature = "pipewire"))]
+        {
+            return self
+                .pipewire
+                .as_ref()
+                .map(|driver| driver.effect_diagnostics(instance_id))
+                .unwrap_or(Ok(None));
+        }
+        #[cfg(target_os = "windows")]
+        {
+            return self
+                .windows_audio
+                .as_ref()
+                .map(|driver| driver.effect_diagnostics(instance_id))
+                .unwrap_or(Ok(None));
+        }
+        #[cfg(not(any(all(target_os = "linux", feature = "pipewire"), target_os = "windows")))]
+        {
+            let _ = instance_id;
+            Ok(None)
+        }
+    }
+
     fn supports_effect_nodes(&self) -> bool {
         #[cfg(all(target_os = "linux", feature = "pipewire"))]
         {

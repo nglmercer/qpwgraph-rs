@@ -35,5 +35,10 @@
   "patchbay.rule_status.retrying": "Reintentando",
   "patchbay.rule_status.satisfied": "Satisfecha",
   "patchbay.rule_status.saved": "Guardada",
-  "patchbay.rule_status.waiting_for_endpoint": "Esperando endpoint"
+  "patchbay.rule_status.waiting_for_endpoint": "Esperando endpoint",
+  "patchbay.dialog_choose_directory": "Elegir directorio de patchbay",
+  "patchbay.dialog_save": "Guardar patchbay",
+  "patchbay.dialog_save_as": "Guardar patchbay como",
+  "patchbay.dialog_load": "Cargar patchbay",
+  "patchbay.dialog_load_from": "Cargar patchbay desde"
 }

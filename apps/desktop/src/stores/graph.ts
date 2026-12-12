@@ -258,6 +258,18 @@ export const useGraphStore = defineStore("graph", {
         throw error
       }
     },
+    async getNodeDiagnostics(node: string) {
+      if (!this.connected) throw new Error("service is not connected")
+      return client.request<{ diagnostics?: string }>("getNodeDiagnostics", { node })
+    },
+    async getEffectDiagnostics(instanceId: string) {
+      if (!this.connected) throw new Error("service is not connected")
+      return client.request<{ diagnostics?: string }>("getEffectDiagnostics", { instanceId })
+    },
+    async getPatchbayDiagnostics() {
+      if (!this.connected) throw new Error("service is not connected")
+      return client.request<{ diagnostics?: string }>("getPatchbayDiagnostics", {})
+    },
     async getVideoPreview(target: string) {
       if (!this.connected) throw new Error("service is not connected")
       return client.request<{ preview?: { image?: string | null; status?: string } }>("getVideoPreview", { target })

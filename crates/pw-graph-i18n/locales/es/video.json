@@ -19,5 +19,6 @@
   "video.preview_unavailable": "Vista previa no disponible",
   "video.preview_filter_title": "Vista previa: {name}",
   "video.preview_capture_title": "Vista previa: captura de pantalla",
-  "video.stream_inactive": "No hay ningún stream de vídeo activo"
+  "video.stream_inactive": "No hay ningún stream de vídeo activo",
+  "video.preview_alt": "Vista previa de vídeo"
 }

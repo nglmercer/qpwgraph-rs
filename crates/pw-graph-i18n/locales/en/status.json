@@ -171,5 +171,8 @@
   "status.patchbay_loaded": "Patchbay loaded",
   "status.patchbay_saved": "Patchbay saved",
   "status.patchbay_snapshot_saved": "Patchbay snapshot saved",
-  "status.recorder_created_generic": "Recorder created"
+  "status.recorder_created_generic": "Recorder created",
+  "status.patchbay_profile_loaded": "Patchbay profile {name} loaded",
+  "status.action_not_wired": "{action} is not wired to the UI service yet",
+  "status.video_preview_disconnected": "Video preview is not connected yet"
 }

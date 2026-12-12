@@ -11,5 +11,7 @@
   "history.connect_ports": "Connecter les ports",
   "history.disconnect_ports": "Déconnecter les ports",
   "history.mute_node": "Mettre le nœud en sourdine",
-  "history.unmute_node": "Réactiver le nœud"
+  "history.unmute_node": "Réactiver le nœud",
+  "history.move_node": "Déplacer le nœud",
+  "history.move_nodes": "Déplacer les nœuds"
 }

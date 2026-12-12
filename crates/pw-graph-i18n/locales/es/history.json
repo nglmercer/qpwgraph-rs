@@ -11,5 +11,7 @@
   "history.connect_ports": "Conectar puertos",
   "history.disconnect_ports": "Desconectar puertos",
   "history.mute_node": "Silenciar nodo",
-  "history.unmute_node": "Activar sonido del nodo"
+  "history.unmute_node": "Activar sonido del nodo",
+  "history.move_node": "Mover nodo",
+  "history.move_nodes": "Mover nodos"
 }

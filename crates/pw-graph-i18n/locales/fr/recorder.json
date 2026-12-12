@@ -14,5 +14,10 @@
   "recorder.save_mode": "Après l’enregistrement",
   "recorder.save_mode_help": "Choisissez si Arrêter ouvre Enregistrer sous ou sauvegarde automatiquement.",
   "recorder.settings": "Enregistrement",
-  "recorder.recovery_empty": "Aucun enregistrement interrompu n’attend une récupération."
+  "recorder.recovery_empty": "Aucun enregistrement interrompu n’attend une récupération.",
+  "recorder.dialog_choose_directory": "Choisir le dossier d’enregistrement",
+  "recorder.dialog_recording_directory": "Dossier d’enregistrement",
+  "recorder.dialog_save_recovered": "Enregistrer l’enregistrement récupéré",
+  "recorder.dialog_save_recovered_as": "Enregistrer l’enregistrement récupéré sous",
+  "recorder.wav_audio": "Audio WAV"
 }

@@ -14,5 +14,10 @@
   "recorder.save_mode": "After recording",
   "recorder.save_mode_help": "Choose whether Stop opens Save As or saves automatically.",
   "recorder.settings": "Recording",
-  "recorder.recovery_empty": "No interrupted recordings are pending recovery."
+  "recorder.recovery_empty": "No interrupted recordings are pending recovery.",
+  "recorder.dialog_choose_directory": "Choose recording directory",
+  "recorder.dialog_recording_directory": "Recording directory",
+  "recorder.dialog_save_recovered": "Save recovered recording",
+  "recorder.dialog_save_recovered_as": "Save recovered recording as",
+  "recorder.wav_audio": "WAV audio"
 }

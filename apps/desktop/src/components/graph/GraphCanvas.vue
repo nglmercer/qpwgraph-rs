@@ -258,7 +258,7 @@ function endDrag() {
     })
     for (const moved of after) void store.moveNode(moved.id, moved.x, moved.y)
     app.pushHistory({
-      description: after.length === 1 ? "Move node" : "Move nodes",
+      description: after.length === 1 ? app.t("history.move_node") : app.t("history.move_nodes"),
       undo: async () => {
         for (const moved of before) await store.moveNode(moved.id, moved.x, moved.y)
       },

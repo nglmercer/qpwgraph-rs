@@ -8,7 +8,7 @@ import { useGraphStore } from "@/stores/graph"
 const app = useAppStore()
 const graph = useGraphStore()
 const node = computed(() => app.nodeEditorNodeId ? graph.nodeById(app.nodeEditorNodeId) : undefined)
-const nodeName = computed(() => node.value?.name ?? "No node selected")
+const nodeName = computed(() => node.value?.name ?? app.t("inspector.no_node_selected"))
 const validColor = computed(() => !app.nodeEditorColor.trim() || /^#[0-9a-fA-F]{6}$/.test(app.nodeEditorColor.trim()))
 function save() {
   if (!validColor.value) {

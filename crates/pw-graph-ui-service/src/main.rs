@@ -13,8 +13,9 @@ use pw_graph_backend::{
 };
 use pw_graph_config::{config_path, node_layout_key, AppConfig, RelayMode as ConfigRelayMode};
 use pw_graph_core::{
-    Direction, EndpointMatchMode, EndpointResolution, EndpointSelector, Graph, LinkId,
-    NodeAppearance, NodeId, NodeIdentity, NodeType, PortId, PortType,
+    decode_backend_local_id, decode_backend_namespace, Direction, EndpointMatchMode,
+    EndpointResolution, EndpointSelector, Graph, LinkId, NodeAppearance, NodeId, NodeIdentity,
+    NodeType, PortId, PortType,
 };
 use pw_graph_effects::ChannelPolicy;
 use pw_graph_patchbay::{PatchConnection, Patchbay, PatchbayReconciler, ReconcileStatus};
@@ -29,6 +30,7 @@ use pw_graph_ui_protocol::{
 use pw_graph_utils::hex::{hex_decode, hex_encode};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
 use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
@@ -225,6 +227,16 @@ impl ServiceBackend {
         match self {
             Self::Demo(driver) => driver.effect_instances(),
             Self::Live(driver) => driver.effect_instances(),
+        }
+    }
+
+    fn effect_diagnostics(
+        &self,
+        instance_id: &str,
+    ) -> pw_graph_backend::BackendResult<Option<String>> {
+        match self {
+            Self::Demo(driver) => driver.effect_diagnostics(instance_id),
+            Self::Live(driver) => driver.effect_diagnostics(instance_id),
         }
     }
 
@@ -1265,6 +1277,45 @@ fn handle_client(stream: TcpStream, state: SharedState, peers: Peers, backend_na
             }
             continue;
         }
+        let diagnostics_result = match &request {
+            UiRequest::GetNodeDiagnostics { node, .. } => {
+                Some(node_diagnostics_response(&state, node))
+            }
+            UiRequest::GetEffectDiagnostics { instance_id, .. } => {
+                Some(effect_diagnostics_response(&state, instance_id))
+            }
+            UiRequest::GetPatchbayDiagnostics { .. } => Some(patchbay_diagnostics_response(&state)),
+            _ => None,
+        };
+        if let Some(result) = diagnostics_result {
+            match result {
+                Ok(report) => {
+                    send(
+                        &mut socket,
+                        json!({
+                            "type": "response",
+                            "id": request_id,
+                            "ok": true,
+                            "diagnostics": report,
+                        })
+                        .to_string(),
+                    );
+                }
+                Err(error) => {
+                    send(
+                        &mut socket,
+                        json!({
+                            "type": "response",
+                            "id": request_id,
+                            "ok": false,
+                            "error": error,
+                        })
+                        .to_string(),
+                    );
+                }
+            }
+            continue;
+        }
         let result = process_request(request, &state);
         match result {
             Ok(()) => {
@@ -1313,6 +1364,112 @@ fn handle_client(stream: TcpStream, state: SharedState, peers: Peers, backend_na
             }
         }
     }
+}
+
+fn node_diagnostics_response(state: &SharedState, node_ref: &str) -> Result<String, String> {
+    let node_id = parse_node(node_ref)?;
+    let state = state.lock().unwrap();
+    let graph = state.backend.graph();
+    let node = graph
+        .node(node_id)
+        .ok_or_else(|| "selected node is no longer present".to_owned())?;
+    let identity = node.matching_identity();
+    let namespace = decode_backend_namespace(node.id.0);
+    let mut report = String::new();
+    let _ = writeln!(report, "Node identity diagnostics");
+    let _ = writeln!(report, "graph_id={}", node.id.0);
+    let _ = writeln!(report, "backend={namespace:?}");
+    let _ = writeln!(
+        report,
+        "current_global_id={}",
+        decode_backend_local_id(node.id.0)
+    );
+    let _ = writeln!(report, "node_type={:?}", node.node_type);
+    let _ = writeln!(report, "node.name={}", node.name);
+    let _ = writeln!(report, "node.description={:?}", identity.description);
+    let _ = writeln!(report, "object.serial={:?}", identity.object_serial);
+    let _ = writeln!(report, "client.id={:?}", identity.client_id);
+    let _ = writeln!(report, "client.name={:?}", identity.client_name);
+    let _ = writeln!(report, "client.api={:?}", identity.client_api);
+    let _ = writeln!(report, "application.id={:?}", identity.application_id);
+    let _ = writeln!(report, "application.name={:?}", identity.application_name);
+    let _ = writeln!(
+        report,
+        "application.process.binary={:?}",
+        identity.process_binary
+    );
+    let _ = writeln!(report, "application.process.id={:?}", identity.process_id);
+    let _ = writeln!(report, "media.role={:?}", identity.media_role);
+    let _ = writeln!(report, "media.name={:?}", identity.media_name);
+    let _ = writeln!(report, "object.path={:?}", identity.object_path);
+    let _ = writeln!(
+        report,
+        "effect.instance_id={:?}",
+        identity.effect_instance_id
+    );
+    let _ = writeln!(report, "\nPorts:");
+    for port_id in &node.ports {
+        let Some(port) = graph.port(*port_id) else {
+            continue;
+        };
+        let _ = writeln!(
+            report,
+            "  graph_id={} current_global_id={} name={} channel={:?} direction={:?} type={:?}",
+            port.id.0,
+            decode_backend_local_id(port.id.0),
+            port.name,
+            port.channel,
+            port.direction,
+            port.port_type,
+        );
+        if let Some(key) = graph.port_key(port.id) {
+            let _ = writeln!(
+                report,
+                "    selector_resolution={}",
+                graph.endpoint_resolution_explanation(&key.selector())
+            );
+        }
+    }
+    Ok(report)
+}
+
+fn patchbay_diagnostics_response(state: &SharedState) -> Result<String, String> {
+    let state = state.lock().unwrap();
+    Ok(state
+        .patchbay
+        .debug_report(state.backend.graph(), state.reconciler.last_report()))
+}
+
+fn effect_diagnostics_response(state: &SharedState, instance_id: &str) -> Result<String, String> {
+    let state = state.lock().unwrap();
+    if let Some(report) = state
+        .backend
+        .effect_diagnostics(instance_id)
+        .map_err(|error| error.to_string())?
+    {
+        return Ok(report);
+    }
+    let instance = state
+        .backend
+        .effect_instances()
+        .into_iter()
+        .find(|candidate| candidate.config.instance_id == instance_id)
+        .ok_or_else(|| "effect instance is no longer present".to_owned())?;
+    let mut report = String::new();
+    let _ = writeln!(report, "Effect diagnostics");
+    let _ = writeln!(report, "instance_id={}", instance.config.instance_id);
+    let _ = writeln!(report, "effect_id={}", instance.config.effect_id);
+    let _ = writeln!(report, "node_id={}", instance.node_id.0);
+    let _ = writeln!(report, "lifecycle={:?}", instance.lifecycle);
+    let _ = writeln!(report, "health={:?}", instance.health);
+    let _ = writeln!(report, "enabled={}", instance.config.enabled);
+    if let Some(error) = &instance.error {
+        let _ = writeln!(report, "error={error}");
+    }
+    if let Some(diagnostics) = &instance.diagnostics {
+        let _ = writeln!(report, "\nWorker diagnostics:\n{diagnostics}");
+    }
+    Ok(report)
 }
 
 fn preview_response(state: &SharedState, target: &str) -> Result<(Option<String>, String), String> {
@@ -1480,7 +1637,10 @@ fn build_patch_connection(
 
 fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String> {
     match request {
-        UiRequest::GetSnapshot { .. } => Ok(()),
+        UiRequest::GetSnapshot { .. }
+        | UiRequest::GetNodeDiagnostics { .. }
+        | UiRequest::GetEffectDiagnostics { .. }
+        | UiRequest::GetPatchbayDiagnostics { .. } => Ok(()),
         UiRequest::Connect {
             output_port,
             input_port,
@@ -1773,9 +1933,17 @@ fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String
                 return Err("profile name is empty".to_owned());
             }
             let mut state = state.lock().unwrap();
-            let Some(path) = state.patchbay_path.clone() else {
-                return Err("demo service has no patchbay path".to_owned());
-            };
+            let path = state.patchbay_path.clone().unwrap_or_else(|| {
+                state
+                    .config
+                    .patchbay_dir
+                    .clone()
+                    .unwrap_or_else(|| std::path::PathBuf::from("."))
+                    .join(format!("{trimmed}.qpwgraph"))
+            });
+            if state.patchbay_path.is_none() {
+                select_patchbay_path(&mut state, path.clone());
+            }
             state.patchbay.name = trimmed.to_owned();
             state.save_patchbay();
             state
@@ -4347,6 +4515,38 @@ mod tests {
     }
 
     #[test]
+    fn diagnostics_reports_include_identity_and_effect_state() {
+        let state = test_state();
+        let node_report = node_diagnostics_response(&state, "1").unwrap();
+        assert!(node_report.contains("Node identity diagnostics"));
+        assert!(node_report.contains("backend="));
+        assert!(node_report.contains("selector_resolution="));
+        let patchbay_report = patchbay_diagnostics_response(&state).unwrap();
+        assert!(patchbay_report.contains("Patchbay"));
+
+        process_request(
+            UiRequest::CreateEffect {
+                id: 1,
+                effect_id: "builtin.noise-gate".into(),
+                x: None,
+                y: None,
+            },
+            &state,
+        )
+        .unwrap();
+        let instance_id = {
+            let state = state.lock().unwrap();
+            state.backend.effect_instances()[0]
+                .config
+                .instance_id
+                .clone()
+        };
+        let effect_report = effect_diagnostics_response(&state, &instance_id).unwrap();
+        assert!(effect_report.contains("Effect diagnostics"));
+        assert!(effect_report.contains(&format!("instance_id={instance_id}")));
+    }
+
+    #[test]
     fn add_and_set_patchbay_rule_requests_use_stable_endpoint_names() {
         let state = test_state();
         process_request(
@@ -4859,6 +5059,36 @@ mod tests {
         assert_eq!(json["relay"]["receiveSinks"][0]["id"], "default-output");
         assert_eq!(json["relay"]["playback"]["state"], "disabled");
         assert!(json["relay"]["sessions"].is_array());
+    }
+
+    #[test]
+    fn saving_a_demo_profile_derives_a_file_in_the_chosen_directory() {
+        let (service, _) = ServiceState::open(true, 0);
+        let state = Arc::new(Mutex::new(service));
+        let directory =
+            std::env::temp_dir().join(format!("qpwgraph-demo-profile-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        process_request(
+            UiRequest::SetPatchbayDirectory {
+                id: 1,
+                path: directory.display().to_string(),
+            },
+            &state,
+        )
+        .unwrap();
+        process_request(
+            UiRequest::SavePatchbayProfile {
+                id: 2,
+                name: "demo-profile".into(),
+            },
+            &state,
+        )
+        .unwrap();
+        let expected = directory.join("demo-profile.qpwgraph");
+        let state = state.lock().unwrap();
+        assert_eq!(state.patchbay_path.as_deref(), Some(expected.as_path()));
+        assert!(expected.exists());
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]

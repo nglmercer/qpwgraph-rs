@@ -19,5 +19,6 @@
   "video.preview_unavailable": "Preview unavailable",
   "video.preview_filter_title": "Preview: {name}",
   "video.preview_capture_title": "Preview: screen capture",
-  "video.stream_inactive": "No video stream is active"
+  "video.stream_inactive": "No video stream is active",
+  "video.preview_alt": "Video preview"
 }

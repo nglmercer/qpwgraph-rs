@@ -171,5 +171,8 @@
   "status.patchbay_loaded": "Patchbay chargé",
   "status.patchbay_saved": "Patchbay enregistré",
   "status.patchbay_snapshot_saved": "Instantané du patchbay enregistré",
-  "status.recorder_created_generic": "Enregistreur créé"
+  "status.recorder_created_generic": "Enregistreur créé",
+  "status.patchbay_profile_loaded": "Profil de patchbay {name} chargé",
+  "status.action_not_wired": "{action} n’est pas encore relié au service UI",
+  "status.video_preview_disconnected": "L’aperçu vidéo n’est pas encore connecté"
 }

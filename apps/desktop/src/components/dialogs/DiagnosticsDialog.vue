@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue"
+import { computed, onMounted, ref } from "vue"
 import DialogShell from "@/components/ui/DialogShell.vue"
 import AppButton from "@/components/ui/AppButton.vue"
 import { useAppStore } from "@/stores/app"
@@ -13,8 +13,32 @@ const props = withDefaults(defineProps<{
 const app = useAppStore()
 const graph = useGraphStore()
 const title = computed(() => props.title || (props.kind === "patchbay" ? app.t("inspector.patchbay_debug") : props.kind === "node" ? app.t("debug.node_diagnostics") : props.kind === "effect" ? app.t("debug.effect_diagnostics") : app.t("debug.diagnostics")))
+const backendReport = ref("")
+onMounted(async () => {
+  if (!graph.connected) return
+  try {
+    if (props.kind === "node") {
+      const nodeId = [...graph.selectedNodeIds][0]
+      if (!nodeId) return
+      const response = await graph.getNodeDiagnostics(nodeId)
+      backendReport.value = response.diagnostics ?? ""
+    } else if (props.kind === "effect") {
+      const instanceId = app.effectDiagnosticsId ?? graph.snapshot.effectInstances[0]?.instanceId
+      if (!instanceId) return
+      const response = await graph.getEffectDiagnostics(instanceId)
+      backendReport.value = response.diagnostics ?? ""
+    } else if (props.kind === "patchbay") {
+      const response = await graph.getPatchbayDiagnostics()
+      backendReport.value = response.diagnostics ?? ""
+    }
+  } catch {
+    // The local fallback report below still exposes the graph state that is
+    // already present in the snapshot.
+  }
+})
 const text = computed(() => {
   if (props.report) return props.report
+  if (backendReport.value) return backendReport.value
   const base = [
     `backend: ${graph.snapshot.backend}`,
     `connected: ${graph.connected}`,
