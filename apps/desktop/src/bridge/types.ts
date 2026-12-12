@@ -120,6 +120,7 @@ export interface UiPatchbayRule {
   inputPort: string
   pinned: boolean
   status: string
+  statusKey?: string
   detail?: string
 }
 

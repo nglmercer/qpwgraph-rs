@@ -5,5 +5,11 @@
   "history.redoable": "Redoable",
   "history.title": "Action history",
   "history.undo": "Undoable",
-  "history.undoable": "Undoable"
+  "history.undoable": "Undoable",
+  "history.arrange_graph": "Arrange graph ({count} nodes)",
+  "history.change_volume": "Change volume",
+  "history.connect_ports": "Connect ports",
+  "history.disconnect_ports": "Disconnect ports",
+  "history.mute_node": "Mute node",
+  "history.unmute_node": "Unmute node"
 }

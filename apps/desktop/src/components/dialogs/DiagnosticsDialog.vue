@@ -59,7 +59,7 @@ const text = computed(() => {
 })
 function copy() {
   void navigator.clipboard?.writeText(text.value)
-  app.notify("Diagnostics copied")
+  app.notify(app.t("status.diagnostics_copied"))
 }
 </script>
 

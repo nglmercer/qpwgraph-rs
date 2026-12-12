@@ -164,5 +164,12 @@
   "status.video_select_filter": "Select a video filter node first",
   "status.video_filter_disabled": "Video filter paused",
   "status.video_filter_enabled": "Video filter resumed",
-  "status.canvas_hint": "Drag pins to connect · Left-drag empty canvas selects · Middle-drag/scroll pans · Ctrl+scroll zooms"
+  "status.canvas_hint": "Drag pins to connect · Left-drag empty canvas selects · Middle-drag/scroll pans · Ctrl+scroll zooms",
+  "status.backend_connected": "connected · {backend}",
+  "status.browser_mock": "browser mock",
+  "status.diagnostics_copied": "Diagnostics copied",
+  "status.patchbay_loaded": "Patchbay loaded",
+  "status.patchbay_saved": "Patchbay saved",
+  "status.patchbay_snapshot_saved": "Patchbay snapshot saved",
+  "status.recorder_created_generic": "Recorder created"
 }

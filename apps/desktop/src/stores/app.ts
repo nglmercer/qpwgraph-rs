@@ -147,7 +147,7 @@ export const useAppStore = defineStore("app", {
         void graph.moveNode(node.id, position.x, position.y)
       }
       this.pushHistory({
-        description: `Arrange graph (${after.size} nodes)`,
+        description: this.t("history.arrange_graph", { count: after.size }),
         undo: () => {
           for (const [node, position] of before) void graph.moveNode(node, position.x, position.y)
         },
@@ -346,7 +346,7 @@ export const useAppStore = defineStore("app", {
             const output = selected.outputPort
             const input = selected.inputPort
             this.pushHistory({
-              description: "Disconnect ports",
+              description: this.t("history.disconnect_ports"),
               undo: async () => { await graph.connectPorts(output, input) },
               redo: async () => {
                 const current = graph.snapshot.links.find((link) => link.outputPort === output && link.inputPort === input)
@@ -364,31 +364,31 @@ export const useAppStore = defineStore("app", {
           break
         }
         case "save-patchbay":
-          void graph.patchbayAction("savePatchbay").then(() => this.notify("Patchbay saved")).catch((error: unknown) => this.notify(error instanceof Error ? error.message : String(error), true))
+          void graph.patchbayAction("savePatchbay").then(() => this.notify(this.t("status.patchbay_saved"))).catch((error: unknown) => this.notify(error instanceof Error ? error.message : String(error), true))
           break
         case "load-patchbay":
-          void graph.patchbayAction("loadPatchbay").then(() => this.notify("Patchbay loaded")).catch((error: unknown) => this.notify(error instanceof Error ? error.message : String(error), true))
+          void graph.patchbayAction("loadPatchbay").then(() => this.notify(this.t("status.patchbay_loaded"))).catch((error: unknown) => this.notify(error instanceof Error ? error.message : String(error), true))
           break
         case "snapshot-patchbay":
-          void graph.patchbayAction("snapshotPatchbay", this.patchbayAutoPin).then(() => this.notify("Patchbay snapshot saved")).catch((error: unknown) => this.notify(error instanceof Error ? error.message : String(error), true))
+          void graph.patchbayAction("snapshotPatchbay", this.patchbayAutoPin).then(() => this.notify(this.t("status.patchbay_snapshot_saved"))).catch((error: unknown) => this.notify(error instanceof Error ? error.message : String(error), true))
           break
         case "activate-patchbay":
           void graph.setPatchbayActivated(!graph.snapshot.patchbayActivated)
           break
         case "add-recorder":
-          void graph.createRecorder().then(() => this.notify("Recorder created")).catch((error: unknown) => this.notify(error instanceof Error ? error.message : String(error), true))
+          void graph.createRecorder().then(() => this.notify(this.t("status.recorder_created_generic"))).catch((error: unknown) => this.notify(error instanceof Error ? error.message : String(error), true))
           break
         case "capture-monitor":
-          void graph.startScreenCast("monitor").then(() => this.notify("Capture started")).catch((error: unknown) => this.notify(error instanceof Error ? error.message : String(error), true))
+          void graph.startScreenCast("monitor").then(() => this.notify(this.t("status.capture_active"))).catch((error: unknown) => this.notify(error instanceof Error ? error.message : String(error), true))
           break
         case "capture-window":
-          void graph.startScreenCast("window").then(() => this.notify("Capture started")).catch((error: unknown) => this.notify(error instanceof Error ? error.message : String(error), true))
+          void graph.startScreenCast("window").then(() => this.notify(this.t("status.capture_active"))).catch((error: unknown) => this.notify(error instanceof Error ? error.message : String(error), true))
           break
         case "virtual-display-create":
-          void graph.createVirtualDisplay().then(() => this.notify("Virtual display created")).catch((error: unknown) => this.notify(error instanceof Error ? error.message : String(error), true))
+          void graph.createVirtualDisplay().then(() => this.notify(this.t("status.virtual_active"))).catch((error: unknown) => this.notify(error instanceof Error ? error.message : String(error), true))
           break
         case "virtual-display-stop":
-          void graph.stopVirtualDisplay().then(() => this.notify("Virtual display stopped")).catch((error: unknown) => this.notify(error instanceof Error ? error.message : String(error), true))
+          void graph.stopVirtualDisplay().then(() => this.notify(this.t("status.virtual_stopped"))).catch((error: unknown) => this.notify(error instanceof Error ? error.message : String(error), true))
           break
         case "escape":
           if (this.openDialog) this.closeDialog()

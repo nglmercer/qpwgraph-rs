@@ -10,6 +10,9 @@ import { chooseOpenPath, chooseSavePath } from "@/bridge/nativeDialog"
 const app = useAppStore()
 const graph = useGraphStore()
 const rules = computed(() => graph.snapshot.patchbayRules)
+function ruleStatus(rule: { status: string; statusKey?: string }) {
+  return app.t(`patchbay.rule_status.${rule.statusKey || "saved"}`)
+}
 const editingRule = ref(-2)
 const ruleOutputNode = ref("")
 const ruleOutputPort = ref("")
@@ -39,7 +42,7 @@ async function saveRuleEdit() {
 async function saveProfile() {
   try {
     await graph.savePatchbayProfile(app.profileName)
-    app.notify("Patchbay profile saved")
+    app.notify(app.t("status.profile_saved"))
   } catch (error) {
     app.notify(error instanceof Error ? error.message : String(error), true)
   }
@@ -72,7 +75,7 @@ async function choosePatchbayDirectory() {
   if (!path) return
   try {
     await graph.setPatchbayDirectory(path)
-    app.notify("Patchbay directory updated")
+    app.notify(app.t("status.patchbay_directory_changed"))
   } catch (error) {
     app.notify(error instanceof Error ? error.message : String(error), true)
   }
@@ -87,7 +90,7 @@ async function savePatchbayAs() {
   if (!path) return
   try {
     await graph.patchbayAction("savePatchbay", undefined, path)
-    app.notify("Patchbay saved")
+    app.notify(app.t("status.patchbay_saved"))
   } catch (error) {
     app.notify(error instanceof Error ? error.message : String(error), true)
   }
@@ -95,7 +98,7 @@ async function savePatchbayAs() {
 async function loadPatchbayPath(path: string) {
   try {
     await graph.patchbayAction("loadPatchbay", undefined, path)
-    app.notify("Patchbay loaded")
+    app.notify(app.t("status.patchbay_loaded"))
   } catch (error) {
     app.notify(error instanceof Error ? error.message : String(error), true)
   }
@@ -231,9 +234,9 @@ function scaleInput(event: Event, key: "uiTextScale" | "panelTextScale" | "nodeT
             <div v-for="rule in rules" :key="rule.index" class="m-2 rounded border border-[#3f4c59] bg-[#242a31] p-2">
               <div class="flex items-center justify-between gap-3">
                 <div class="min-w-0 text-[12px] text-[#e8eef3]"><span class="text-[#57c785]">{{ rule.outputNode }}</span> · {{ rule.outputPort }} → <span class="text-[#62a8ff]">{{ rule.inputNode }}</span> · {{ rule.inputPort }}</div>
-                <div class="flex shrink-0 gap-1"><AppButton compact :enabled="graph.connected" :selected="rule.pinned" @click="graph.setPatchbayRulePinned(rule.index, !rule.pinned)">{{ app.t("patchbay.pin") }}</AppButton><AppButton compact :enabled="graph.connected" @click="beginRuleEdit(rule.index)">{{ app.t("app.edit") }}</AppButton><AppButton compact :enabled="graph.connected" @click="graph.removePatchbayRule(rule.index)">{{ app.t("app.delete") }}</AppButton></div>
+                <div class="flex shrink-0 gap-1"><AppButton compact :enabled="graph.connected" :selected="rule.pinned" @click="graph.setPatchbayRulePinned(rule.index, !rule.pinned)">{{ rule.pinned ? app.t("patchbay.unpin") : app.t("patchbay.pin") }}</AppButton><AppButton compact :enabled="graph.connected" @click="beginRuleEdit(rule.index)">{{ app.t("app.edit") }}</AppButton><AppButton compact :enabled="graph.connected" @click="graph.removePatchbayRule(rule.index)">{{ app.t("app.delete") }}</AppButton></div>
               </div>
-              <div class="mt-1 text-[10px] text-[#8798a7]">{{ rule.status }} · {{ rule.pinned ? app.t('inspector.pinned') : app.t('inspector.unpinned') }}</div>
+              <div class="mt-1 text-[10px] text-[#8798a7]">{{ ruleStatus(rule) }} · {{ rule.pinned ? app.t('inspector.pinned') : app.t('inspector.unpinned') }}</div>
             </div>
           </section>
         </div>

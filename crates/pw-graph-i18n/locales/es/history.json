@@ -1,9 +1,15 @@
 {
   "history.empty": "No hay acciones.",
   "history.hint": "Las acciones están separadas entre pendientes de deshacer y de rehacer.",
-  "history.redo": "Redoable",
+  "history.redo": "Se puede rehacer",
   "history.redoable": "Se pueden rehacer",
   "history.title": "Historial de acciones",
-  "history.undo": "Undoable",
-  "history.undoable": "Se pueden deshacer"
+  "history.undo": "Se puede deshacer",
+  "history.undoable": "Se pueden deshacer",
+  "history.arrange_graph": "Organizar grafo ({count} nodos)",
+  "history.change_volume": "Cambiar volumen",
+  "history.connect_ports": "Conectar puertos",
+  "history.disconnect_ports": "Desconectar puertos",
+  "history.mute_node": "Silenciar nodo",
+  "history.unmute_node": "Activar sonido del nodo"
 }

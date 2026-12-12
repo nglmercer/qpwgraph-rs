@@ -5,5 +5,11 @@
   "history.redoable": "Rétablissable",
   "history.title": "Historique des actions",
   "history.undo": "Annulable",
-  "history.undoable": "Annulable"
+  "history.undoable": "Annulable",
+  "history.arrange_graph": "Organiser le graphe ({count} nœuds)",
+  "history.change_volume": "Changer le volume",
+  "history.connect_ports": "Connecter les ports",
+  "history.disconnect_ports": "Déconnecter les ports",
+  "history.mute_node": "Mettre le nœud en sourdine",
+  "history.unmute_node": "Réactiver le nœud"
 }
