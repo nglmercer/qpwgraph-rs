@@ -5,8 +5,9 @@ patchbay, grabación, vídeo, persistencia principal y el primer slice real de
 relay (host/cliente, PIN/QR, discovery, sesiones, trusted peers, cancelación,
 reconexión automática y negociación modo/dirección cuando el backend nativo lo
 soporta). Todavía no debe considerarse sustitución completa de Slint:
-validación en vivo, file pickers nativos, i18n, tray, empaquetado
-multiplataforma y Windows siguen pendientes.
+validación en vivo, tray, empaquetado multiplataforma y Windows siguen
+pendientes. La internacionalización runtime ya usa los catálogos canónicos de
+Rust en inglés/español/francés.
 
 ## Estado actual del slice
 
@@ -38,7 +39,9 @@ Persistencia implementada en el servicio:
 - El panel de apariencia persiste nombre/color/collapse por clave estable, no
   por ID transitorio.
 - Los perfiles patchbay pueden guardarse/cargarse desde la UI y las reglas se
-  pueden añadir, editar, fijar y eliminar.
+  pueden añadir, editar, fijar y eliminar. `addPatchbayRule`/`setPatchbayRule`
+  resuelven endpoints vivos por nombre y guardan selectores estables; errores
+  de endpoint usan claves `status.*` traducibles en la UI.
 
 Performance ya tiene un modo de estrés reproducible:
 `qpwgraph-ui-service --demo --demo-nodes 100|500`. El canvas Vue aplica
@@ -54,9 +57,12 @@ Restos conocidos antes de borrar Slint:
    PipeWire/Windows vivo. Demo no emula pairing de red.
 2. Recovery de recordings, recent files y file pickers de patchbay/recording ya
    están expuestos; patchbay diagnostics incluye contadores/warnings/detalle de
-   reconcile, pero diagnósticos nativos completos e i18n/tray/empaquetado
-   siguen incompletos. Atajos ya están en `shortcuts.ts` testeable y el menú
-   nativo inicial existe, aunque el menú Linux depende de gpuijs #54.
+   reconcile. i18n runtime ya retraduce la superficie principal sin recargar y
+   comparte los JSON canónicos con Rust, aunque algunos mensajes backend y
+   catálogos profundos siguen incompletos. Diagnósticos nativos completos,
+   tray y empaquetado siguen incompletos. Atajos ya están en `shortcuts.ts`
+   testeable y el menú nativo inicial existe, aunque el menú Linux depende de
+   gpuijs #54.
 3. gpuijs/npm Linux y Windows siguen siendo bloqueos de plataforma.
 
 Desarrollo local:

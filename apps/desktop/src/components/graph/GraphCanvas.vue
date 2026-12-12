@@ -400,8 +400,8 @@ function cancelConnection() {
 function openVideoPreview(node: UiNode) {
   const filter = store.videoFilterForNode(node.id)
   app.videoPreviewTarget = filter ? filter.instanceId : "capture"
-  app.videoPreviewTitle = filter ? `Video filter: ${filter.instanceId}` : "Screen capture preview"
-  app.videoPreviewStatus = filter?.summary ?? (store.snapshot.screenCast.nodeId === node.id ? `${store.snapshot.screenCast.state} · ${store.snapshot.screenCast.source ?? "capture"}` : "No video stream is active")
+  app.videoPreviewTitle = filter ? app.t("video.preview_filter_title", { name: filter.instanceId }) : app.t("video.preview_capture_title")
+  app.videoPreviewStatus = filter?.summary ?? (store.snapshot.screenCast.nodeId === node.id ? `${store.snapshot.screenCast.state} · ${store.snapshot.screenCast.source ?? "capture"}` : app.t("video.stream_inactive"))
   app.open("videoPreview")
 }
 
@@ -536,8 +536,8 @@ onBeforeUnmount(() => {
     <div v-if="!visibleNodes.length" class="pointer-events-none absolute inset-0 flex items-center justify-center">
       <div class="rounded-lg border border-[#3f4c59] bg-[#202833dd] px-5 py-4 text-center shadow-xl">
         <img src="/icons/brand.svg" class="mx-auto mb-2 h-10 w-10 opacity-80" alt="" />
-        <div class="text-[13px] font-semibold text-[#eef3f7]">No matching graph nodes</div>
-        <div class="mt-1 text-[11px] text-[#8798a7]">Clear the search or media filter to show the graph.</div>
+        <div class="text-[13px] font-semibold text-[#eef3f7]">{{ app.t("search.no_nodes") }}</div>
+        <div class="mt-1 text-[11px] text-[#8798a7]">{{ app.t("search.no_nodes_hint") }}</div>
       </div>
     </div>
 

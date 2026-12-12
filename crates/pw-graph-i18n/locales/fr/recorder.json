@@ -13,5 +13,6 @@
   "recorder.format_value": "WAV flottant 32 bits",
   "recorder.save_mode": "Après l’enregistrement",
   "recorder.save_mode_help": "Choisissez si Arrêter ouvre Enregistrer sous ou sauvegarde automatiquement.",
-  "recorder.settings": "Enregistrement"
+  "recorder.settings": "Enregistrement",
+  "recorder.recovery_empty": "Aucun enregistrement interrompu n’attend une récupération."
 }

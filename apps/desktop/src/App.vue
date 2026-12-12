@@ -94,7 +94,7 @@ onBeforeUnmount(() => {
           <input
             v-model="app.searchText"
             class="h-[30px] w-full rounded border border-[#455464] bg-[#1b222ae6] px-3 text-[12px] text-[#e8eef3] shadow-lg shadow-black/20 outline-none backdrop-blur placeholder:text-[#687789] focus:border-[#62a8ff]"
-            placeholder="Search nodes…"
+            :placeholder="app.t('search.placeholder')"
           />
         </div>
         <RelayPanel v-if="app.showRelay" />
@@ -102,9 +102,9 @@ onBeforeUnmount(() => {
         <HistoryDialog v-if="app.openDialog === 'history'" />
         <ShortcutsDialog v-if="app.openDialog === 'shortcuts'" />
         <EffectsDialog v-if="app.openDialog === 'effects'" />
-        <DiagnosticsDialog v-if="app.openDialog === 'effectDiagnostics'" title="Effect diagnostics" />
-        <DiagnosticsDialog v-if="app.openDialog === 'patchbayDiagnostics'" title="Patchbay diagnostics" />
-        <DiagnosticsDialog v-if="app.openDialog === 'nodeDiagnostics'" title="Node diagnostics" />
+        <DiagnosticsDialog v-if="app.openDialog === 'effectDiagnostics'" kind="effect" />
+        <DiagnosticsDialog v-if="app.openDialog === 'patchbayDiagnostics'" kind="patchbay" />
+        <DiagnosticsDialog v-if="app.openDialog === 'nodeDiagnostics'" kind="node" />
         <NodeAppearancePanel v-if="app.openDialog === 'nodeEditor'" />
         <RecoveryDialog v-if="app.openDialog === 'recovery'" />
         <QrDialog v-if="app.openDialog === 'qr'" />

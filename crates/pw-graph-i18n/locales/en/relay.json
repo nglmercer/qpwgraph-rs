@@ -134,5 +134,12 @@
   "relay.trusted_peer_forgotten": "Trusted relay device forgotten",
   "relay.unavailable": "Audio relay requires the native PipeWire backend.",
   "relay.usb_detected": "USB tethering detected: {name} · {addr} — preferred automatically",
-  "relay.windows_endpoint_help": "Windows relays use loopback capture and playback on the selected endpoints; they do not create a microphone device."
+  "relay.windows_endpoint_help": "Windows relays use loopback capture and playback on the selected endpoints; they do not create a microphone device.",
+  "relay.playback_enabled": "Playback enabled",
+  "relay.playback_enabled_help": "Route received remote audio to the selected output.",
+  "relay.playback_gain": "Playback gain",
+  "relay.playback_muted": "Mute playback",
+  "relay.playback_muted_help": "Keep the route active while silencing local output.",
+  "relay.start_discovery": "Start discovery",
+  "relay.stop_discovery": "Stop discovery"
 }

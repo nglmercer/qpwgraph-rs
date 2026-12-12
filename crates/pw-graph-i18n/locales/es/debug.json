@@ -1,3 +1,6 @@
 {
-  "debug.backend": "backend={backend} alsa_midi={enabled}"
+  "debug.backend": "backend={backend} alsa_midi={enabled}",
+  "debug.diagnostics": "Diagnósticos",
+  "debug.effect_diagnostics": "Diagnósticos de efectos",
+  "debug.node_diagnostics": "Diagnósticos del nodo"
 }

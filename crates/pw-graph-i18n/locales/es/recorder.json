@@ -13,5 +13,6 @@
   "recorder.format_value": "WAV de coma flotante de 32 bits",
   "recorder.save_mode": "Después de grabar",
   "recorder.save_mode_help": "Elige si Detener abre Guardar como o guarda automáticamente.",
-  "recorder.settings": "Grabación"
+  "recorder.settings": "Grabación",
+  "recorder.recovery_empty": "No hay grabaciones interrumpidas pendientes de recuperación."
 }

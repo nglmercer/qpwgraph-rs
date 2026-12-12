@@ -52,5 +52,6 @@
   "inspector.toolbar_visible": "Show common actions in sidebar",
   "inspector.typography": "Typography",
   "inspector.typography_recommended": "Use recommended sizes",
-  "inspector.ui_text_scale": "Application text"
+  "inspector.ui_text_scale": "Application text",
+  "inspector.unpinned": "Unpinned"
 }

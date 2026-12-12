@@ -1,6 +1,7 @@
 import { defineStore } from "pinia"
 import { useGraphStore } from "@/stores/graph"
 import type { UiSettings, UiSnapshot } from "@/bridge/types"
+import { translate } from "@/i18n/catalogs"
 
 type HistoryEntry = {
   description: string
@@ -76,12 +77,16 @@ export const useAppStore = defineStore("app", {
   }),
   getters: {
     modalOpen: (state) => state.openDialog !== null,
+    languageCode: (state) => state.languageIndex === 1 ? "es" : state.languageIndex === 2 ? "fr" : "en",
     undoHistory: (state) => state.undoStack.map((entry) => entry.description).reverse(),
     redoHistory: (state) => state.redoStack.map((entry) => entry.description).reverse(),
     canUndo: (state) => state.undoStack.length > 0,
     canRedo: (state) => state.redoStack.length > 0,
   },
   actions: {
+    t(key: string, variables: Record<string, string | number> = {}) {
+      return translate(this.languageCode, key, variables)
+    },
     notify(message: string, error = false) {
       this.toastMessage = message
       this.toastError = error
@@ -150,11 +155,11 @@ export const useAppStore = defineStore("app", {
           for (const [node, position] of after) void graph.moveNode(node, position.x, position.y)
         },
       })
-      this.notify("Graph arranged")
+      this.notify(this.t("status.arranged", { count: after.size }))
     },
     refresh() {
       const graph = useGraphStore()
-      void graph.refresh().then(() => this.notify("Graph refreshed")).catch((error: unknown) => {
+      void graph.refresh().then(() => this.notify(this.t("status.refreshed", { count: graph.snapshot.nodes.length }))).catch((error: unknown) => {
         this.notify(error instanceof Error ? error.message : String(error), true)
       })
     },
@@ -260,7 +265,7 @@ export const useAppStore = defineStore("app", {
     },
     saveConfiguration() {
       const graph = useGraphStore()
-      void graph.saveConfig(this.settingsPayload()).then(() => this.notify("Configuration saved")).catch((error: unknown) => {
+      void graph.saveConfig(this.settingsPayload()).then(() => this.notify(this.t("status.config_saved"))).catch((error: unknown) => {
         this.notify(error instanceof Error ? error.message : String(error), true)
       })
     },
@@ -292,7 +297,7 @@ export const useAppStore = defineStore("app", {
       else this.customNodeColors.delete(id)
       this.persistNodeAppearance(id)
       this.closeDialog()
-      this.notify("Node appearance updated")
+      this.notify(this.t("status.node_appearance_saved"))
     },
     unsupported(action: string) {
       this.notify(`${action} is not wired to the UI service yet`, true)

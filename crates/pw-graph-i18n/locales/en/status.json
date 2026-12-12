@@ -163,5 +163,6 @@
   "status.video_filter_removed": "Removed video filter {name}",
   "status.video_select_filter": "Select a video filter node first",
   "status.video_filter_disabled": "Video filter paused",
-  "status.video_filter_enabled": "Video filter resumed"
+  "status.video_filter_enabled": "Video filter resumed",
+  "status.canvas_hint": "Drag pins to connect · Left-drag empty canvas selects · Middle-drag/scroll pans · Ctrl+scroll zooms"
 }

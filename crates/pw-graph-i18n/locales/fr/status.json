@@ -13,7 +13,7 @@
   "status.backend_failed": "Backend initialization failed: {error}",
   "status.backend_unavailable": "Aucun backend audio actif — démarrez le service natif ou utilisez --demo",
   "status.config_save_failed": "could not save config: {error}",
-  "status.config_saved": "Configuration saved",
+  "status.config_saved": "Configuration enregistrée",
   "status.config_saved_to": "Configuration saved to {path}",
   "status.connect_failed": "Connect failed: {error}",
   "status.connected": "Ports connectés {output} vers {input}",
@@ -163,5 +163,6 @@
   "status.video_filter_removed": "Filtre vidéo {name} supprimé",
   "status.video_select_filter": "Sélectionnez d’abord un nœud de filtre vidéo",
   "status.video_filter_disabled": "Filtre vidéo en pause",
-  "status.video_filter_enabled": "Filtre vidéo repris"
+  "status.video_filter_enabled": "Filtre vidéo repris",
+  "status.canvas_hint": "Faites glisser les pins pour connecter · glisser avec le bouton gauche sur le canvas vide sélectionne · bouton central/molette pour déplacer · Ctrl+molette pour zoomer"
 }

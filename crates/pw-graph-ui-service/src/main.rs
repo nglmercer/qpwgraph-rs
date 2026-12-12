@@ -12,9 +12,12 @@ use pw_graph_backend::{
     RelaySessionId,
 };
 use pw_graph_config::{config_path, node_layout_key, AppConfig, RelayMode as ConfigRelayMode};
-use pw_graph_core::{Graph, LinkId, NodeAppearance, NodeId, PortId};
+use pw_graph_core::{
+    Direction, EndpointMatchMode, EndpointResolution, EndpointSelector, Graph, LinkId,
+    NodeAppearance, NodeId, NodeIdentity, NodeType, PortId, PortType,
+};
 use pw_graph_effects::ChannelPolicy;
-use pw_graph_patchbay::{Patchbay, PatchbayReconciler};
+use pw_graph_patchbay::{PatchConnection, Patchbay, PatchbayReconciler};
 use pw_graph_ui_protocol::{
     UiAudioState, UiCapabilities, UiEffectDescriptor, UiEffectInstance, UiEffectParameter, UiLink,
     UiNode, UiPatchbayReconcile, UiPatchbayRule, UiPort, UiRecorder, UiRecoveredRecording,
@@ -1399,6 +1402,82 @@ fn recovered_recording_at(
     .ok_or_else(|| format!("unknown recovered recording {index}"))
 }
 
+fn resolve_named_patchbay_endpoint(
+    graph: &Graph,
+    node_name: &str,
+    port_name: &str,
+    direction: Direction,
+) -> Result<(PortId, NodeType, PortType), String> {
+    let selector = EndpointSelector {
+        node_type: NodeType::Unknown,
+        identity: NodeIdentity::with_node_name(node_name),
+        port_name: port_name.to_owned(),
+        channel: None,
+        direction,
+        port_type: PortType::Unknown,
+        match_mode: EndpointMatchMode::Instance,
+    };
+    let resolution = graph.resolve_endpoint(&selector);
+    let port_id = resolution.port_id().ok_or_else(|| match resolution {
+        EndpointResolution::Ambiguous(candidates) => {
+            format!("status.rule_endpoint_ambiguous|count={}", candidates.len())
+        }
+        _ => "status.rule_endpoint_not_found".to_owned(),
+    })?;
+    let port = graph
+        .port(port_id)
+        .ok_or_else(|| "status.rule_endpoint_not_found".to_owned())?;
+    let node = graph
+        .node(port.node_id)
+        .ok_or_else(|| "status.rule_endpoint_not_found".to_owned())?;
+    Ok((port_id, node.node_type, port.port_type))
+}
+
+fn build_patch_connection(
+    graph: &Graph,
+    output_node: &str,
+    output_port: &str,
+    input_node: &str,
+    input_port: &str,
+) -> Result<PatchConnection, String> {
+    let output_node = output_node.trim();
+    let output_port = output_port.trim();
+    let input_node = input_node.trim();
+    let input_port = input_port.trim();
+    if output_node.is_empty()
+        || output_port.is_empty()
+        || input_node.is_empty()
+        || input_port.is_empty()
+    {
+        return Err("status.rule_invalid".to_owned());
+    }
+    let (output_id, output_node_type, output_type) =
+        resolve_named_patchbay_endpoint(graph, output_node, output_port, Direction::Source)?;
+    let (input_id, input_node_type, input_type) =
+        resolve_named_patchbay_endpoint(graph, input_node, input_port, Direction::Sink)?;
+    if output_type != input_type
+        && output_type != PortType::Unknown
+        && input_type != PortType::Unknown
+    {
+        return Err("status.rule_endpoint_incompatible".to_owned());
+    }
+    Ok(PatchConnection {
+        output_port: output_id,
+        input_port: input_id,
+        node_type: output_node_type,
+        output_node_type: Some(output_node_type),
+        input_node_type: Some(input_node_type),
+        port_type: output_type,
+        output_node: output_node.to_owned(),
+        output_name: output_port.to_owned(),
+        input_node: input_node.to_owned(),
+        input_name: input_port.to_owned(),
+        output_selector: graph.port_key(output_id).map(|key| key.selector()),
+        input_selector: graph.port_key(input_id).map(|key| key.selector()),
+        ..PatchConnection::default()
+    })
+}
+
 fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String> {
     match request {
         UiRequest::GetSnapshot { .. } => Ok(()),
@@ -1624,9 +1703,57 @@ fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String
         UiRequest::SetPatchbayRulePinned { index, pinned, .. } => {
             let mut state = state.lock().unwrap();
             let Some(rule) = state.patchbay.connections.get_mut(index) else {
-                return Err(format!("unknown patchbay rule {index}"));
+                return Err("status.rule_not_found".to_owned());
             };
             rule.pinned = pinned;
+            state.save_patchbay();
+            state.reconciler.schedule_now(Instant::now());
+            Ok(())
+        }
+        UiRequest::AddPatchbayRule {
+            output_node,
+            output_port,
+            input_node,
+            input_port,
+            ..
+        } => {
+            let mut state = state.lock().unwrap();
+            let connection = build_patch_connection(
+                state.backend.graph(),
+                &output_node,
+                &output_port,
+                &input_node,
+                &input_port,
+            )?;
+            state.patchbay.connections.push(connection);
+            state.save_patchbay();
+            state.reconciler.schedule_now(Instant::now());
+            Ok(())
+        }
+        UiRequest::SetPatchbayRule {
+            index,
+            output_node,
+            output_port,
+            input_node,
+            input_port,
+            ..
+        } => {
+            let mut state = state.lock().unwrap();
+            if index >= state.patchbay.connections.len() {
+                return Err("status.rule_not_found".to_owned());
+            }
+            let connection = build_patch_connection(
+                state.backend.graph(),
+                &output_node,
+                &output_port,
+                &input_node,
+                &input_port,
+            )?;
+            let pinned = state.patchbay.connections[index].pinned;
+            state.patchbay.connections[index] = PatchConnection {
+                pinned,
+                ..connection
+            };
             state.save_patchbay();
             state.reconciler.schedule_now(Instant::now());
             Ok(())
@@ -1634,7 +1761,7 @@ fn process_request(request: UiRequest, state: &SharedState) -> Result<(), String
         UiRequest::RemovePatchbayRule { index, .. } => {
             let mut state = state.lock().unwrap();
             if index >= state.patchbay.connections.len() {
-                return Err(format!("unknown patchbay rule {index}"));
+                return Err("status.rule_not_found".to_owned());
             }
             state.patchbay.connections.remove(index);
             state.save_patchbay();
@@ -4207,6 +4334,60 @@ mod tests {
         .unwrap();
         assert!(state.lock().unwrap().backend.graph().links.is_empty());
         assert!(state.lock().unwrap().patchbay.connections.is_empty());
+    }
+
+    #[test]
+    fn add_and_set_patchbay_rule_requests_use_stable_endpoint_names() {
+        let state = test_state();
+        process_request(
+            UiRequest::AddPatchbayRule {
+                id: 1,
+                output_node: "Audio Capture".into(),
+                output_port: "capture_FL".into(),
+                input_node: "Audio Playback".into(),
+                input_port: "playback_FL".into(),
+            },
+            &state,
+        )
+        .unwrap();
+        {
+            let state = state.lock().unwrap();
+            assert_eq!(state.patchbay.connections.len(), 1);
+            let rule = &state.patchbay.connections[0];
+            assert_eq!(rule.output_node, "Audio Capture");
+            assert_eq!(rule.output_name, "capture_FL");
+            assert!(rule.output_selector.is_some());
+            assert!(rule.input_selector.is_some());
+        }
+        process_request(
+            UiRequest::SetPatchbayRule {
+                id: 2,
+                index: 0,
+                output_node: "Audio Capture".into(),
+                output_port: "capture_FR".into(),
+                input_node: "Audio Playback".into(),
+                input_port: "playback_FR".into(),
+            },
+            &state,
+        )
+        .unwrap();
+        {
+            let state = state.lock().unwrap();
+            let rule = &state.patchbay.connections[0];
+            assert_eq!(rule.output_name, "capture_FR");
+            assert_eq!(rule.input_name, "playback_FR");
+        }
+        process_request(
+            UiRequest::AddPatchbayRule {
+                id: 3,
+                output_node: "Audio Playback".into(),
+                output_port: "playback_FL".into(),
+                input_node: "Audio Capture".into(),
+                input_port: "capture_FL".into(),
+            },
+            &state,
+        )
+        .unwrap_err();
     }
 
     #[test]

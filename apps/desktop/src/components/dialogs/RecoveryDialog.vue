@@ -30,7 +30,7 @@ async function chooseSavePath(index: number) {
   if (!destination.toLowerCase().endsWith(".wav")) destination += ".wav"
   try {
     await graph.saveRecoveredRecording(index, destination)
-    app.notify("Recovered recording saved")
+    app.notify(app.t("status.recorder_saved", { path: destination }))
   } catch (error) {
     app.notify(error instanceof Error ? error.message : String(error), true)
   }
@@ -39,7 +39,7 @@ async function chooseSavePath(index: number) {
 async function discard(index: number) {
   try {
     await graph.discardRecoveredRecording(index)
-    app.notify("Recovered recording discarded")
+    app.notify(app.t("status.recorder_discarded"))
   } catch (error) {
     app.notify(error instanceof Error ? error.message : String(error), true)
   }
@@ -47,10 +47,10 @@ async function discard(index: number) {
 </script>
 
 <template>
-  <DialogShell title="Recovered recordings" width="min(720px, calc(100% - 48px))" height="min(430px, calc(100% - 48px))" @close="app.closeDialog()">
+  <DialogShell :title="app.t('recorder.recovery_title')" width="min(720px, calc(100% - 48px))" height="min(430px, calc(100% - 48px))" @close="app.closeDialog()">
     <div class="flex h-full flex-col overflow-y-auto p-4">
       <div v-if="!graph.snapshot.recoveredRecordings.length" class="rounded border border-[#3f4c59] bg-[#1d242c] p-4 text-[12px] leading-5 text-[#aebdca]">
-        No interrupted recordings are pending recovery.
+        {{ app.t("recorder.recovery_empty") }}
       </div>
       <div v-for="(recording, index) in graph.snapshot.recoveredRecordings" :key="recording.path" class="mb-2 rounded border border-[#3f4c59] bg-[#242a31] p-3">
         <div class="flex items-center justify-between gap-3">
@@ -60,12 +60,12 @@ async function discard(index: number) {
             <div class="truncate text-[9px] text-[#687789]" :title="recording.path">{{ recording.path }}</div>
           </div>
           <div class="flex shrink-0 gap-2">
-            <AppButton compact :enabled="graph.connected" @click="chooseSavePath(index)">Save</AppButton>
-            <AppButton compact :enabled="graph.connected" @click="discard(index)">Discard</AppButton>
+            <AppButton compact :enabled="graph.connected" @click="chooseSavePath(index)">{{ app.t("recorder.recovery_save") }}</AppButton>
+            <AppButton compact :enabled="graph.connected" @click="discard(index)">{{ app.t("recorder.recovery_discard") }}</AppButton>
           </div>
         </div>
       </div>
     </div>
-    <template #footer><AppButton selected @click="app.closeDialog()">Close</AppButton></template>
+    <template #footer><AppButton selected @click="app.closeDialog()">{{ app.t("app.close") }}</AppButton></template>
   </DialogShell>
 </template>

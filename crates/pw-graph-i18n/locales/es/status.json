@@ -163,5 +163,6 @@
   "status.video_filter_removed": "Filtro de vídeo {name} eliminado",
   "status.video_select_filter": "Selecciona primero un nodo de filtro de vídeo",
   "status.video_filter_disabled": "Filtro de vídeo pausado",
-  "status.video_filter_enabled": "Filtro de vídeo reanudado"
+  "status.video_filter_enabled": "Filtro de vídeo reanudado",
+  "status.canvas_hint": "Arrastra pines para conectar · arrastra con el botón izquierdo sobre el canvas vacío para seleccionar · botón central/rueda para desplazar · Ctrl+rueda para zoom"
 }

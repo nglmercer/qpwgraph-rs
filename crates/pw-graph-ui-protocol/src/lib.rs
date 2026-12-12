@@ -562,6 +562,31 @@ pub enum UiRequest {
     SetPatchbayActivated { id: u64, activated: bool },
     #[serde(rename = "setPatchbayRulePinned")]
     SetPatchbayRulePinned { id: u64, index: usize, pinned: bool },
+    #[serde(rename = "addPatchbayRule")]
+    AddPatchbayRule {
+        id: u64,
+        #[serde(rename = "outputNode")]
+        output_node: String,
+        #[serde(rename = "outputPort")]
+        output_port: String,
+        #[serde(rename = "inputNode")]
+        input_node: String,
+        #[serde(rename = "inputPort")]
+        input_port: String,
+    },
+    #[serde(rename = "setPatchbayRule")]
+    SetPatchbayRule {
+        id: u64,
+        index: usize,
+        #[serde(rename = "outputNode")]
+        output_node: String,
+        #[serde(rename = "outputPort")]
+        output_port: String,
+        #[serde(rename = "inputNode")]
+        input_node: String,
+        #[serde(rename = "inputPort")]
+        input_port: String,
+    },
     #[serde(rename = "removePatchbayRule")]
     RemovePatchbayRule { id: u64, index: usize },
     #[serde(rename = "savePatchbayProfile")]
@@ -709,6 +734,8 @@ impl UiRequest {
             | Self::SnapshotPatchbay { id, .. }
             | Self::SetPatchbayActivated { id, .. }
             | Self::SetPatchbayRulePinned { id, .. }
+            | Self::AddPatchbayRule { id, .. }
+            | Self::SetPatchbayRule { id, .. }
             | Self::RemovePatchbayRule { id, .. }
             | Self::SavePatchbayProfile { id, .. }
             | Self::LoadPatchbayProfile { id, .. }
@@ -740,5 +767,30 @@ impl UiRequest {
             | Self::SetRelayPlaybackMuted { id, .. }
             | Self::GetVideoPreview { id, .. } => *id,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UiRequest;
+
+    #[test]
+    fn patchbay_rule_commands_parse_camel_case_fields() {
+        let request: UiRequest = serde_json::from_str(
+            r#"{"type":"addPatchbayRule","id":7,"outputNode":"Audio Capture","outputPort":"capture_FL","inputNode":"Audio Playback","inputPort":"playback_FL"}"#,
+        )
+        .unwrap();
+        let UiRequest::AddPatchbayRule {
+            id,
+            output_node,
+            input_port,
+            ..
+        } = request
+        else {
+            panic!("expected addPatchbayRule");
+        };
+        assert_eq!(id, 7);
+        assert_eq!(output_node, "Audio Capture");
+        assert_eq!(input_port, "playback_FL");
     }
 }

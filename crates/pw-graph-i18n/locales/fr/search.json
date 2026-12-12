@@ -1,4 +1,6 @@
 {
   "search.help": "Filtrer les nœuds et ports par nom.",
-  "search.placeholder": "Rechercher…"
+  "search.placeholder": "Rechercher…",
+  "search.no_nodes": "Aucun nœud du graphe ne correspond",
+  "search.no_nodes_hint": "Effacez la recherche ou le filtre média pour afficher le graphe."
 }

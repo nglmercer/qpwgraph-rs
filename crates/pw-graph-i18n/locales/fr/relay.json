@@ -134,5 +134,12 @@
   "relay.trusted_peer_forgotten": "Appareil relais de confiance oublié",
   "relay.unavailable": "Le relais audio nécessite le backend PipeWire natif.",
   "relay.usb_detected": "Partage USB détecté : {name} · {addr} — privilégié automatiquement",
-  "relay.windows_endpoint_help": "Sous Windows, le relais utilise la capture loopback et la lecture sur les points choisis ; il ne crée pas de microphone."
+  "relay.windows_endpoint_help": "Sous Windows, le relais utilise la capture loopback et la lecture sur les points choisis ; il ne crée pas de microphone.",
+  "relay.playback_enabled": "Lecture activée",
+  "relay.playback_enabled_help": "Achemine l’audio distant reçu vers la sortie sélectionnée.",
+  "relay.playback_gain": "Gain de lecture",
+  "relay.playback_muted": "Couper la lecture",
+  "relay.playback_muted_help": "Garde la route active tout en coupant la sortie locale.",
+  "relay.start_discovery": "Démarrer la découverte",
+  "relay.stop_discovery": "Arrêter la découverte"
 }

@@ -1,3 +1,13 @@
 {
-  "app.title": "qpwgraph-rs"
+  "app.title": "qpwgraph-rs",
+  "app.add": "Ajouter",
+  "app.apply": "Appliquer",
+  "app.cancel": "Annuler",
+  "app.clear": "Effacer",
+  "app.close": "Fermer",
+  "app.copy": "Copier",
+  "app.delete": "Supprimer",
+  "app.edit": "Modifier",
+  "app.load": "Charger",
+  "app.save": "Enregistrer"
 }

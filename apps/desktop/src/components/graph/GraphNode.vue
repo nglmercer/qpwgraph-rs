@@ -129,18 +129,18 @@ function meterSegments() {
       <div v-if="isRecorder(node)" class="flex h-[68px] flex-col justify-center gap-2 border-b border-[#1b2229] bg-[#242c34] px-2" @pointerdown.stop>
         <div class="flex min-w-0 items-center gap-2 text-[10px] text-[#aebdca]">
           <span class="h-2 w-2 shrink-0 rounded-full" :class="recorder?.state === 'Recording' ? 'bg-[#dd4b48]' : recorder?.state === 'Unsaved' ? 'bg-[#dca44c]' : recorder?.state === 'Error' ? 'bg-[#ff7b7b]' : 'bg-[#536273]'" />
-          <span class="truncate">{{ recorder ? `${recorder.state} · ${(recorder.elapsedFrames / Math.max(1, recorder.sampleRate)).toFixed(1)}s · ${recorder.channels}ch` : 'Recorder status unavailable' }}</span>
+          <span class="truncate">{{ recorder ? `${recorder.state} · ${(recorder.elapsedFrames / Math.max(1, recorder.sampleRate)).toFixed(1)}s · ${recorder.channels}ch` : app.t('canvas.recorder_unavailable') }}</span>
         </div>
         <div class="flex gap-1">
-          <button v-if="recorder?.state !== 'Recording'" class="h-6 flex-1 rounded border border-[#455464] bg-[#27313c] text-[10px] hover:bg-[#344252]" :disabled="!recorder" @click.stop="recorder && emit('recorderAction', 'startRecording', recorder.id)">Record</button>
-          <button v-else class="h-6 flex-1 rounded border border-[#6b3f45] bg-[#39272b] text-[10px] hover:bg-[#4a3035]" @click.stop="recorder && emit('recorderAction', 'stopRecording', recorder.id)">Stop</button>
-          <button class="h-6 flex-1 rounded border border-[#455464] bg-[#27313c] text-[10px] hover:bg-[#344252]" :disabled="recorder?.state !== 'Unsaved'" @click.stop="recorder && emit('recorderAction', 'saveRecording', recorder.id)">Save</button>
-          <button class="h-6 flex-1 rounded border border-[#455464] bg-[#27313c] text-[10px] hover:bg-[#344252]" :disabled="recorder?.state !== 'Unsaved' && recorder?.state !== 'Error'" @click.stop="recorder && emit('recorderAction', 'discardRecording', recorder.id)">Discard</button>
+          <button v-if="recorder?.state !== 'Recording'" class="h-6 flex-1 rounded border border-[#455464] bg-[#27313c] text-[10px] hover:bg-[#344252]" :disabled="!recorder" @click.stop="recorder && emit('recorderAction', 'startRecording', recorder.id)">{{ app.t("canvas.recorder_record") }}</button>
+          <button v-else class="h-6 flex-1 rounded border border-[#6b3f45] bg-[#39272b] text-[10px] hover:bg-[#4a3035]" @click.stop="recorder && emit('recorderAction', 'stopRecording', recorder.id)">{{ app.t("canvas.recorder_stop") }}</button>
+          <button class="h-6 flex-1 rounded border border-[#455464] bg-[#27313c] text-[10px] hover:bg-[#344252]" :disabled="recorder?.state !== 'Unsaved'" @click.stop="recorder && emit('recorderAction', 'saveRecording', recorder.id)">{{ app.t("canvas.recorder_save") }}</button>
+          <button class="h-6 flex-1 rounded border border-[#455464] bg-[#27313c] text-[10px] hover:bg-[#344252]" :disabled="recorder?.state !== 'Unsaved' && recorder?.state !== 'Error'" @click.stop="recorder && emit('recorderAction', 'discardRecording', recorder.id)">{{ app.t("canvas.recorder_discard") }}</button>
         </div>
       </div>
       <div v-else-if="!hasAudioPanel(node) && hasVideoPanel(node)" class="flex h-[38px] items-center gap-1 border-b border-[#1b2229] bg-[#242c34] px-2" @pointerdown.stop>
-        <button class="h-6 rounded border border-[#455464] bg-[#27313c] px-3 text-[10px] hover:bg-[#344252]" :class="isCaptureNode ? 'flex-1' : 'ml-auto w-[70px]'" @click.stop="emit('videoPreview', node)">Preview</button>
-        <button v-if="isCaptureNode" class="h-6 flex-1 rounded border border-[#6b3f45] bg-[#39272b] px-3 text-[10px] hover:bg-[#4a3035]" @click.stop="emit('videoStop', node)">Stop</button>
+        <button class="h-6 rounded border border-[#455464] bg-[#27313c] px-3 text-[10px] hover:bg-[#344252]" :class="isCaptureNode ? 'flex-1' : 'ml-auto w-[70px]'" @click.stop="emit('videoPreview', node)">{{ app.t("video.node_preview") }}</button>
+        <button v-if="isCaptureNode" class="h-6 flex-1 rounded border border-[#6b3f45] bg-[#39272b] px-3 text-[10px] hover:bg-[#4a3035]" @click.stop="emit('videoStop', node)">{{ app.t("video.node_stop") }}</button>
       </div>
 
       <div class="grid grid-cols-2 text-[10px] leading-[22px] text-[#d6e0e7]" :style="{ height: `${height - 42 - (hasAudioPanel(node) ? 45 : isRecorder(node) ? 68 : hasVideoPanel(node) ? 38 : 0)}px` }">

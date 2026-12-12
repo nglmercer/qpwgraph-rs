@@ -1,4 +1,6 @@
 {
   "search.help": "Filter nodes and ports by name.",
-  "search.placeholder": "Search…"
+  "search.placeholder": "Search…",
+  "search.no_nodes": "No matching graph nodes",
+  "search.no_nodes_hint": "Clear the search or media filter to show the graph."
 }

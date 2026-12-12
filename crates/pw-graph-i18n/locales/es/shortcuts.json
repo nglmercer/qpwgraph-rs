@@ -26,5 +26,10 @@
   "shortcuts.thumbnail": "Alternar vista en miniatura",
   "shortcuts.title": "Atajos de teclado",
   "shortcuts.undo": "Deshacer el último cambio",
-  "shortcuts.zoom": "Ampliar o reducir el gráfico"
+  "shortcuts.zoom": "Ampliar o reducir el gráfico",
+  "shortcuts.keys.arrows": "Flechas / Ctrl+Flechas",
+  "shortcuts.keys.delete_backspace": "Supr / Retroceso",
+  "shortcuts.keys.escape": "Esc",
+  "shortcuts.keys.middle_mouse_wheel": "Arrastrar con botón central / rueda del ratón",
+  "shortcuts.keys.zoom_mouse": "+ / - / Ctrl+rueda del ratón"
 }

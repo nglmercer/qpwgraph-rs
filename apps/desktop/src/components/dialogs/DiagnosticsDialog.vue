@@ -7,10 +7,12 @@ import { useGraphStore } from "@/stores/graph"
 
 const props = withDefaults(defineProps<{
   title?: string
+  kind?: "effect" | "node" | "patchbay"
   report?: string
-}>(), { title: "Diagnostics", report: "" })
+}>(), { title: "", kind: undefined, report: "" })
 const app = useAppStore()
 const graph = useGraphStore()
+const title = computed(() => props.title || (props.kind === "patchbay" ? app.t("inspector.patchbay_debug") : props.kind === "node" ? app.t("debug.node_diagnostics") : props.kind === "effect" ? app.t("debug.effect_diagnostics") : app.t("debug.diagnostics")))
 const text = computed(() => {
   if (props.report) return props.report
   const base = [
@@ -21,7 +23,7 @@ const text = computed(() => {
     `links: ${graph.snapshot.links.length}`,
     `capabilities: ${Object.entries(graph.snapshot.capabilities).filter(([, value]) => value).map(([key]) => key).join(", ") || "none"}`,
   ]
-  if (props.title === "Patchbay diagnostics") {
+  if (props.kind === "patchbay") {
     base.push(
       "",
       `patchbay active: ${graph.snapshot.patchbayActivated}`,
@@ -32,7 +34,7 @@ const text = computed(() => {
       ...(graph.snapshot.patchbayReconcile?.warnings.length ? [`warnings: ${graph.snapshot.patchbayReconcile.warnings.join(" · ")}`] : []),
       ...graph.snapshot.patchbayRules.map((rule) => `#${rule.index} ${rule.outputNode}:${rule.outputPort} -> ${rule.inputNode}:${rule.inputPort} · ${rule.status} · ${rule.pinned ? "pinned" : "unpinned"}${rule.detail ? ` · ${rule.detail}` : ""}`),
     )
-  } else if (props.title === "Node diagnostics") {
+  } else if (props.kind === "node") {
     const node = [...graph.selectedNodeIds][0] ? graph.nodeById([...graph.selectedNodeIds][0]) : undefined
     base.push("", ...(node ? [
       `node: ${node.name} (${node.id})`,
@@ -65,8 +67,8 @@ function copy() {
   <DialogShell :title="title" width="min(720px, calc(100% - 48px))" height="min(520px, calc(100% - 48px))" @close="app.closeDialog()">
     <pre class="h-full overflow-auto whitespace-pre-wrap break-words p-4 font-mono text-[11px] leading-5 text-[#c8d5de]">{{ text }}</pre>
     <template #footer>
-      <AppButton @click="copy">Copy</AppButton>
-      <AppButton selected @click="app.closeDialog()">Close</AppButton>
+      <AppButton @click="copy">{{ app.t("app.copy") }}</AppButton>
+      <AppButton selected @click="app.closeDialog()">{{ app.t("app.close") }}</AppButton>
     </template>
   </DialogShell>
 </template>

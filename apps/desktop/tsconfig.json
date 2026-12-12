@@ -1,12 +1,13 @@
 {
   "compilerOptions": {
-    "target": "ESNext",
+    "target": "ES2022",
     "module": "ESNext",
-    "moduleResolution": "bundler",
+    "moduleResolution": "Bundler",
     "strict": true,
     "skipLibCheck": true,
     "baseUrl": ".",
-    "paths": { "@gpuijs/core/vue": ["./src/types/gpuijs-vue.d.ts"], "@/*": ["./src/*"] }
+    "paths": { "@gpuijs/core/vue": ["./src/types/gpuijs-vue.d.ts"], "@/*": ["./src/*"] },
+    "resolveJsonModule": true
   },
   "include": ["src/**/*.ts", "src/**/*.vue"]
 }
