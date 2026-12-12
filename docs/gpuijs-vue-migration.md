@@ -43,6 +43,11 @@ Persistencia implementada en el servicio:
   resuelven endpoints vivos por nombre y guardan selectores estables; errores
   de endpoint usan claves `status.*` traducibles en la UI.
 
+La UI ya mitiga dos fallos upstream mientras gpuijs los corrige: Shortcuts
+fuerza focus explícito además de `autofocus`, y el editor de reglas Patchbay se
+mueve al inicio ocultando temporalmente secciones no esenciales para no depender
+del scroll nativo roto.
+
 Performance ya tiene un modo de estrés reproducible:
 `qpwgraph-ui-service --demo --demo-nodes 100|500`. El canvas Vue aplica
 viewport culling para nodos/links y en navegador 500 nodos quedó alrededor de

@@ -183,7 +183,7 @@ function scaleInput(event: Event, key: "uiTextScale" | "panelTextScale" | "nodeT
           </section>
         </div>
         <div v-else class="space-y-3">
-          <section class="rounded border border-[#42505e] bg-[#252e38] p-2">
+          <section v-if="editingRule === -2" class="rounded border border-[#42505e] bg-[#252e38] p-2">
             <h3 class="px-2 py-1 text-[13px] font-semibold text-[#eef3f7]">{{ app.t("inspector.patchbay_options") }}</h3>
             <ToggleRow v-model="app.patchbayExclusive" :label="app.t('inspector.exclusive')" :description="app.t('help.exclusive')" @update="app.patchbayExclusive = $event" />
             <ToggleRow v-model="app.patchbayAutoDisconnect" :label="app.t('inspector.auto_disconnect')" :description="app.t('help.auto_disconnect')" @update="app.patchbayAutoDisconnect = $event" />
@@ -191,7 +191,7 @@ function scaleInput(event: Event, key: "uiTextScale" | "panelTextScale" | "nodeT
             <ToggleRow :model-value="graph.snapshot.patchbayActivated" :label="app.t('inspector.patchbay_activated')" :description="app.t('help.patchbay_activated')" @update="setPatchbayActivated" />
             <div class="flex justify-end p-2"><AppButton compact @click="app.open('patchbayDiagnostics')">{{ app.t("inspector.patchbay_debug") }}</AppButton></div>
           </section>
-          <section class="rounded border border-[#42505e] bg-[#252e38] p-2">
+          <section v-if="editingRule === -2" class="rounded border border-[#42505e] bg-[#252e38] p-2">
             <h3 class="px-2 py-1 text-[13px] font-semibold text-[#eef3f7]">{{ app.t("patchbay.file_options") }}</h3>
             <div class="flex gap-2 p-2">
               <select class="h-8 min-w-0 flex-1 rounded border border-[#455464] bg-[#1b222a] px-2 text-[12px] text-[#e8eef3]" :value="graph.snapshot.patchbayActiveProfile ?? 'default'" @change="loadProfile">
@@ -217,14 +217,6 @@ function scaleInput(event: Event, key: "uiTextScale" | "panelTextScale" | "nodeT
               <h3 class="text-[13px] font-semibold text-[#eef3f7]">{{ app.t("patchbay.connections") }}</h3>
               <AppButton compact @click="beginRuleEdit(-1)">{{ app.t("patchbay.add_rule") }}</AppButton>
             </div>
-            <div v-if="!rules.length" class="m-2 rounded bg-[#1d242c] p-3 text-[11px] text-[#8798a7]">{{ app.t("patchbay.no_connections") }}</div>
-            <div v-for="rule in rules" :key="rule.index" class="m-2 rounded border border-[#3f4c59] bg-[#242a31] p-2">
-              <div class="flex items-center justify-between gap-3">
-                <div class="min-w-0 text-[12px] text-[#e8eef3]"><span class="text-[#57c785]">{{ rule.outputNode }}</span> · {{ rule.outputPort }} → <span class="text-[#62a8ff]">{{ rule.inputNode }}</span> · {{ rule.inputPort }}</div>
-                <div class="flex shrink-0 gap-1"><AppButton compact :enabled="graph.connected" :selected="rule.pinned" @click="graph.setPatchbayRulePinned(rule.index, !rule.pinned)">{{ app.t("patchbay.pin") }}</AppButton><AppButton compact :enabled="graph.connected" @click="beginRuleEdit(rule.index)">{{ app.t("app.edit") }}</AppButton><AppButton compact :enabled="graph.connected" @click="graph.removePatchbayRule(rule.index)">{{ app.t("app.delete") }}</AppButton></div>
-              </div>
-              <div class="mt-1 text-[10px] text-[#8798a7]">{{ rule.status }} · {{ rule.pinned ? app.t('inspector.pinned') : app.t('inspector.unpinned') }}</div>
-            </div>
             <div v-if="editingRule > -2" class="m-2 rounded border border-[#4d6070] bg-[#1d252e] p-2">
               <div class="pb-2 text-[11px] font-semibold text-[#edf3f7]">{{ editingRule < 0 ? app.t('patchbay.new_rule') : app.t('patchbay.edit_rule') }}</div>
               <div class="grid grid-cols-[92px_1fr] gap-2">
@@ -234,6 +226,14 @@ function scaleInput(event: Event, key: "uiTextScale" | "panelTextScale" | "nodeT
                 <label class="self-center text-[9px] text-[#aebdca]">{{ app.t("patchbay.input_port") }}</label><input v-model="ruleInputPort" class="h-6 rounded border border-[#455464] bg-[#171e25] px-2 text-[11px]" />
               </div>
               <div class="flex justify-end gap-2 pt-2"><AppButton compact @click="editingRule = -2">{{ app.t("app.close") }}</AppButton><AppButton compact :enabled="graph.connected" @click="saveRuleEdit()">{{ app.t("patchbay.save_rule") }}</AppButton></div>
+            </div>
+            <div v-if="!rules.length" class="m-2 rounded bg-[#1d242c] p-3 text-[11px] text-[#8798a7]">{{ app.t("patchbay.no_connections") }}</div>
+            <div v-for="rule in rules" :key="rule.index" class="m-2 rounded border border-[#3f4c59] bg-[#242a31] p-2">
+              <div class="flex items-center justify-between gap-3">
+                <div class="min-w-0 text-[12px] text-[#e8eef3]"><span class="text-[#57c785]">{{ rule.outputNode }}</span> · {{ rule.outputPort }} → <span class="text-[#62a8ff]">{{ rule.inputNode }}</span> · {{ rule.inputPort }}</div>
+                <div class="flex shrink-0 gap-1"><AppButton compact :enabled="graph.connected" :selected="rule.pinned" @click="graph.setPatchbayRulePinned(rule.index, !rule.pinned)">{{ app.t("patchbay.pin") }}</AppButton><AppButton compact :enabled="graph.connected" @click="beginRuleEdit(rule.index)">{{ app.t("app.edit") }}</AppButton><AppButton compact :enabled="graph.connected" @click="graph.removePatchbayRule(rule.index)">{{ app.t("app.delete") }}</AppButton></div>
+              </div>
+              <div class="mt-1 text-[10px] text-[#8798a7]">{{ rule.status }} · {{ rule.pinned ? app.t('inspector.pinned') : app.t('inspector.unpinned') }}</div>
             </div>
           </section>
         </div>

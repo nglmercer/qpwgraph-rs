@@ -1,10 +1,14 @@
 <script setup lang="ts">
-import { computed, ref } from "vue"
+import { computed, nextTick, onMounted, ref } from "vue"
 import DialogShell from "@/components/ui/DialogShell.vue"
 import { useAppStore } from "@/stores/app"
 
 const app = useAppStore()
 const search = ref("")
+const searchInput = ref<HTMLInputElement | null>(null)
+onMounted(() => {
+  void nextTick(() => searchInput.value?.focus())
+})
 const rows = computed(() => [
   ["F1", app.t("shortcuts.help")],
   [app.t("shortcuts.keys.escape"), app.t("shortcuts.close_cancel")],
@@ -33,7 +37,7 @@ const filtered = computed(() => rows.value.filter(([keys, description]) => `${ke
   <DialogShell :title="app.t('shortcuts.title')" width="min(680px, calc(100% - 48px))" height="min(560px, calc(100% - 48px))" @close="app.closeDialog()">
     <div class="flex h-full flex-col">
       <div class="border-b border-[#42505e] p-3">
-        <input v-model="search" autofocus class="shortcut-search-input h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3] outline-none placeholder:text-[#687789]" :placeholder="app.t('shortcuts.search_hint')" />
+        <input ref="searchInput" v-model="search" autofocus class="shortcut-search-input h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3] outline-none placeholder:text-[#687789]" :placeholder="app.t('shortcuts.search_hint')" />
       </div>
       <div class="min-h-0 flex-1 overflow-y-auto p-3">
         <div v-for="[keys, description] in filtered" :key="keys" class="flex min-h-9 items-center justify-between gap-4 border-b border-[#2f3a45] py-1.5 text-[12px]">

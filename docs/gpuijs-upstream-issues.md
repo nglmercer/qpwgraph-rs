@@ -202,12 +202,13 @@ shows no JS exception.
 Present JS-triggered state changes immediately instead of waiting for later pointer
 or input events.
 
-**Current retest against gpuijs `1b1d291`:** still unresolved, though improved
-for simple clicks. Tested clicks eventually paint, but presentation latency in
-the real app is high (~1.2–2.4 s to start presenting, up to ~3.8 s for full
-GPU completion). Resize/maximize/focus still reproduce stale compositing:
-maximizing leaves pixels from the smaller window until another input, and
-returning from the browser can leave browser content under the native chrome.
+**Current full-matrix retest against gpuijs `1b1d291`:** still unresolved.
+Simple-click frame completion measured roughly 749–1329 ms even when
+`drawStartMs`/`presentStartMs` were low. Maximize leaves pixels from the
+smaller window until pointer input, and focus switching can composite browser
+content inside the native chrome until pointer input. Restore passed in one
+additional `wmctrl` check, so the confirmed failures are maximize/focus rather
+than every resize path.
 
 ## 9. [#52](https://github.com/nglmercer/gpuijs/issues/52): system tray API is missing
 
@@ -239,19 +240,22 @@ shortcut, not a menu accelerator.
 
 ## 12. [#55](https://github.com/nglmercer/gpuijs/issues/55): Native Vue overflow scrolling is unusable in scrollable dialogs
 
-In qpwgraph-rs, Preferences → Patchbay Add/Edit rule cannot be reached through
-native overflow scrolling; browser/Vite renders the same form with all four
-endpoint inputs and Save rule reachable. This blocks native patchbay rule
-editing even though the app logic and browser layout are correct.
+In qpwgraph-rs, native overflow scrolling remains unusable: wheel scrolling is
+erratic or stays at `scrollTop=0`, PageDown does not move the scroller, and Tab
+is only a partial workaround. Browser/Vite wheel scrolling works normally.
+qpwgraph now avoids the critical Patchbay Add/Edit overflow by moving the rule
+editor to the top and hiding nonessential sections while editing, but generic
+overflow scrolling remains an upstream gpuijs defect.
 
 ## 13. [#56](https://github.com/nglmercer/gpuijs/issues/56): Vue autofocus does not focus native inputs when dialogs mount
 
 The Shortcuts search input uses `autofocus`, but native gpuijs leaves
 `document.activeElement` as `body` when the dialog opens. Typing before a
 manual click does not reach the input. Manual focus then works correctly, so
-this is separate from the fixed editing bug in #43. The full matrix confirmed
-this still reproduces: typing `zz` immediately after opening Shortcuts leaves
-the input empty.
+this is separate from the fixed editing bug in #43. qpwgraph now explicitly
+focuses the search input after mount as a workaround; native validation then
+accepts physical typing immediately. The upstream `autofocus` attribute itself
+still remains broken.
 
 ## 14. [#57](https://github.com/nglmercer/gpuijs/issues/57): Native hit testing can use stale layout immediately after opening a dialog
 
