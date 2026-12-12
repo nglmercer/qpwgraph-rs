@@ -64,10 +64,11 @@ Restos conocidos antes de borrar Slint:
    están expuestos; patchbay diagnostics incluye contadores/warnings/detalle de
    reconcile. i18n runtime ya retraduce la superficie principal sin recargar y
    comparte los JSON canónicos con Rust, aunque algunos mensajes backend y
-   catálogos profundos siguen incompletos. Diagnósticos nativos completos,
-   tray y empaquetado siguen incompletos. Atajos ya están en `shortcuts.ts`
-   testeable y el menú nativo inicial existe, aunque el menú Linux depende de
-   gpuijs #54.
+   catálogos profundos siguen incompletos. Diagnósticos nativos completos y
+   empaquetado siguen incompletos. Atajos ya están en `shortcuts.ts` testeable;
+   el menú Linux ya usa `Menu.mountApplicationMenu` de gpuijs y el tray ya usa
+   la nueva API `Tray`, aunque el tray real requiere validación en un escritorio
+   con StatusNotifierHost y Windows sigue pendiente de validación runtime.
 3. gpuijs/npm Linux y Windows siguen siendo bloqueos de plataforma.
 
 Desarrollo local:
@@ -108,7 +109,6 @@ startup/grid/eventos fueron corregidos en gpuijs; siguen abiertos
 [#47](https://github.com/nglmercer/gpuijs/issues/47),
 [#52](https://github.com/nglmercer/gpuijs/issues/52),
 [#53](https://github.com/nglmercer/gpuijs/issues/53),
-[#54](https://github.com/nglmercer/gpuijs/issues/54),
 [#55](https://github.com/nglmercer/gpuijs/issues/55),
 [#56](https://github.com/nglmercer/gpuijs/issues/56) y
 [#57](https://github.com/nglmercer/gpuijs/issues/57).

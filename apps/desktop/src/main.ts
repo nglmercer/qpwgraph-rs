@@ -1,21 +1,75 @@
 // @gpuijs/core/vue must come first: it installs the host document before Vue loads.
 import * as gpuiVue from "@gpuijs/core/vue"
 const { Window, render } = gpuiVue
+type NativeMenuItem = {
+  label?: string
+  type?: string
+  sublabel?: string
+  accelerator?: string
+  click?: () => void
+  submenu?: NativeMenuItem[]
+}
+type NativeTray = {
+  setToolTip: (tooltip: string) => void
+  setContextMenu: (menu: unknown) => void
+  isAvailable: () => boolean
+  on: (event: string, listener: () => void) => void
+}
 const native = gpuiVue as unknown as {
   dialog: unknown
   app: { quit: () => void }
   Menu: {
-    buildFromTemplate: (template: unknown[]) => unknown
+    buildFromTemplate: (template: NativeMenuItem[]) => unknown
     setApplicationMenu: (menu: unknown) => void
+    mountApplicationMenu?: (container: HTMLElement) => () => void
   }
+  Tray?: new (icon: string) => NativeTray
 }
 const dialog = native.dialog
 const nativeMenu = native.Menu
 const nativeApp = native.app
 import "./app.css"
+import { translate } from "./i18n/catalogs"
 
 const win = new Window({ width: 1180, height: 780, title: "QPWGraph" })
-;(window as unknown as { gpuijsNative?: { dialog: unknown; window: InstanceType<typeof Window> } }).gpuijsNative = { dialog, window: win }
+;(window as unknown as {
+  gpuijsNative?: {
+    dialog: unknown
+    window: InstanceType<typeof Window>
+    mountApplicationMenu?: (container: HTMLElement) => (() => void) | undefined
+    setTrayLanguage?: (language: string) => void
+  }
+}).gpuijsNative = {
+  dialog,
+  window: win,
+  mountApplicationMenu: (container) => nativeMenu.mountApplicationMenu?.(container),
+}
+
+
+function trayMenu(language: string) {
+  return nativeMenu.buildFromTemplate([
+    { label: translate(language, "tray.show"), click: () => win.show() },
+    { label: translate(language, "tray.hide"), click: () => win.hide() },
+    { type: "separator" },
+    { label: translate(language, "tray.quit"), click: () => nativeApp.quit() },
+  ])
+}
+const tray = native.Tray ? new native.Tray("/tray.png") : null
+if (tray) {
+  tray.setToolTip("QPWGraph")
+  tray.setContextMenu(trayMenu("en"))
+  tray.on("click", () => win.show())
+  tray.on("unavailable", () => {
+    if (!win.isVisible()) win.show()
+  })
+  win.on("close", (event: { preventDefault: () => void }) => {
+    if (!tray.isAvailable()) return
+    event.preventDefault()
+    win.hide()
+  })
+  const nativeShell = (window as unknown as { gpuijsNative?: { setTrayLanguage?: (language: string) => void } }).gpuijsNative
+  if (nativeShell) nativeShell.setTrayLanguage = (language) => tray.setContextMenu(trayMenu(language))
+}
 
 function menuAction(action: string) {
   window.dispatchEvent(new CustomEvent("qpwgraph:menu-action", { detail: action }))

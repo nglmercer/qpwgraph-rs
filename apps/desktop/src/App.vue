@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, watch } from "vue"
+import { onBeforeUnmount, onMounted, ref, watch } from "vue"
 import GraphCanvas from "@/components/graph/GraphCanvas.vue"
 import HistoryDialog from "@/components/dialogs/HistoryDialog.vue"
 import ShortcutsDialog from "@/components/dialogs/ShortcutsDialog.vue"
@@ -20,6 +20,8 @@ import { resolveShortcut } from "@/shortcuts"
 
 const app = useAppStore()
 const graph = useGraphStore()
+const nativeMenuSlot = ref<HTMLElement | null>(null)
+let unmountNativeMenu: (() => void) | undefined
 
 function editableElement(target: EventTarget | null) {
   // gpuijs host nodes are DOM-compatible objects but do not always satisfy the
@@ -77,8 +79,24 @@ onMounted(() => {
   void graph.connectService()
   window.addEventListener("keydown", onKeydown)
   window.addEventListener("qpwgraph:menu-action", onNativeMenuAction)
+  const native = (window as unknown as {
+    gpuijsNative?: {
+      mountApplicationMenu?: (container: HTMLElement) => (() => void) | undefined
+      setTrayLanguage?: (language: string) => void
+    }
+  }).gpuijsNative
+  native?.setTrayLanguage?.(app.languageCode)
+  const platform = (globalThis as { process?: { platform?: string } }).process?.platform ?? navigator.platform
+  if (platform.toLowerCase().includes("linux") && nativeMenuSlot.value) {
+    unmountNativeMenu = native?.mountApplicationMenu?.(nativeMenuSlot.value)
+  }
+})
+watch(() => app.languageCode, (language) => {
+  const native = (window as unknown as { gpuijsNative?: { setTrayLanguage?: (language: string) => void } }).gpuijsNative
+  native?.setTrayLanguage?.(language)
 })
 onBeforeUnmount(() => {
+  unmountNativeMenu?.()
   window.removeEventListener("keydown", onKeydown)
   window.removeEventListener("qpwgraph:menu-action", onNativeMenuAction)
 })
@@ -86,6 +104,7 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="flex h-screen w-screen flex-col overflow-hidden bg-[#191d24] text-[#e8eef3]" :style="{ fontSize: `${12 * app.uiTextScale}px` }">
+    <div ref="nativeMenuSlot" class="shrink-0"></div>
     <div class="flex min-h-0 flex-1">
       <NavigationRail />
       <section class="relative min-w-0 flex-1 overflow-hidden bg-[#191d24]">
