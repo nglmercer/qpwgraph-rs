@@ -11,5 +11,7 @@
   "history.connect_ports": "Connect ports",
   "history.disconnect_ports": "Disconnect ports",
   "history.mute_node": "Mute node",
-  "history.unmute_node": "Unmute node"
+  "history.unmute_node": "Unmute node",
+  "history.move_node": "Move node",
+  "history.move_nodes": "Move nodes"
 }

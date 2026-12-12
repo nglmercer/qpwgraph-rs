@@ -171,5 +171,8 @@
   "status.patchbay_loaded": "Patchbay cargado",
   "status.patchbay_saved": "Patchbay guardado",
   "status.patchbay_snapshot_saved": "Instantánea de patchbay guardada",
-  "status.recorder_created_generic": "Grabador creado"
+  "status.recorder_created_generic": "Grabador creado",
+  "status.patchbay_profile_loaded": "Perfil de patchbay {name} cargado",
+  "status.action_not_wired": "{action} todavía no está conectado al servicio de UI",
+  "status.video_preview_disconnected": "La vista previa de vídeo aún no está conectada"
 }

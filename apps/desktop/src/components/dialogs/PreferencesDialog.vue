@@ -52,26 +52,26 @@ async function loadProfile(event: Event) {
   app.profileName = name
   try {
     await graph.loadPatchbayProfile(name)
-    app.notify(`Patchbay profile ${name} loaded`)
+    app.notify(app.t("status.patchbay_profile_loaded", { name }))
   } catch (error) {
     app.notify(error instanceof Error ? error.message : String(error), true)
   }
 }
 async function chooseRecordingDirectory() {
   const path = await chooseOpenPath({
-    title: "Choose recording directory",
+    title: app.t("recorder.dialog_choose_directory"),
     defaultPath: app.recordingDirectory || undefined,
     properties: ["openDirectory", "createDirectory"],
-  }, "Recording directory", app.recordingDirectory)
+  }, app.t("recorder.dialog_recording_directory"), app.recordingDirectory)
   if (path) app.recordingDirectory = path
 }
 async function choosePatchbayDirectory() {
   const currentDirectory = graph.snapshot.patchbayPath?.split(/[\\/]/).slice(0, -1).join("/") || ""
   const path = await chooseOpenPath({
-    title: "Choose patchbay directory",
+    title: app.t("patchbay.dialog_choose_directory"),
     defaultPath: currentDirectory || undefined,
     properties: ["openDirectory", "createDirectory"],
-  }, "Patchbay directory", currentDirectory)
+  }, app.t("patchbay.choose_directory"), currentDirectory)
   if (!path) return
   try {
     await graph.setPatchbayDirectory(path)
@@ -83,10 +83,10 @@ async function choosePatchbayDirectory() {
 async function savePatchbayAs() {
   const currentPath = graph.snapshot.patchbayPath || "default.qpwgraph"
   const path = await chooseSavePath({
-    title: "Save patchbay",
+    title: app.t("patchbay.dialog_save"),
     defaultPath: currentPath,
-    filters: [{ name: "QPWGraph patchbay", extensions: ["qpwgraph", "json", "xml"] }],
-  }, "Save patchbay as", currentPath)
+    filters: [{ name: app.t("patchbay.file_filter"), extensions: ["qpwgraph", "json", "xml"] }],
+  }, app.t("patchbay.dialog_save_as"), currentPath)
   if (!path) return
   try {
     await graph.patchbayAction("savePatchbay", undefined, path)
@@ -109,11 +109,11 @@ function baseName(path: string) {
 async function loadPatchbayFrom() {
   const currentPath = graph.snapshot.patchbayPath || "default.qpwgraph"
   const path = await chooseOpenPath({
-    title: "Load patchbay",
+    title: app.t("patchbay.dialog_load"),
     defaultPath: currentPath,
     properties: ["openFile"],
-    filters: [{ name: "QPWGraph patchbay", extensions: ["qpwgraph", "json", "xml"] }],
-  }, "Load patchbay from", currentPath)
+    filters: [{ name: app.t("patchbay.file_filter"), extensions: ["qpwgraph", "json", "xml"] }],
+  }, app.t("patchbay.dialog_load_from"), currentPath)
   if (!path) return
   await loadPatchbayPath(path)
 }
@@ -132,7 +132,7 @@ function scaleInput(event: Event, key: "uiTextScale" | "panelTextScale" | "nodeT
     <section class="relative flex h-[min(700px,calc(100%-32px))] w-[min(930px,calc(100%-32px))] flex-col overflow-hidden rounded-lg border border-[#607080] bg-[#202833fa] shadow-2xl shadow-black/60" @pointerdown.stop>
       <header class="relative flex h-12 shrink-0 items-center justify-center border-b border-[#3d4a56]">
         <h2 class="text-[20px] font-semibold text-[#eef3f7]">{{ app.t("preferences.title") }}</h2>
-        <button class="absolute right-3 top-2 flex h-8 w-8 items-center justify-center rounded hover:bg-[#344252]" @click="app.closeDialog()"><img src="/icons/close.svg" class="h-4 w-4" alt="Close" /></button>
+        <button class="absolute right-3 top-2 flex h-8 w-8 items-center justify-center rounded hover:bg-[#344252]" @click="app.closeDialog()"><img src="/icons/close.svg" class="h-4 w-4" :alt="app.t('app.close')" /></button>
       </header>
       <div class="flex h-11 shrink-0 items-end gap-2 border-b border-[#3d4a56] px-3">
         <button class="h-8 rounded-t border border-b-0 px-4 text-[12px]" :class="app.preferencesTab === 0 ? 'border-[#617080] bg-[#29323c] text-[#f0f4f7]' : 'border-transparent text-[#8798a7]'" @click="app.preferencesTab = 0">⚙ {{ app.t("preferences.tab.interface") }}</button>

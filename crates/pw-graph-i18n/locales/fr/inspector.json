@@ -53,5 +53,6 @@
   "inspector.typography": "Typographie",
   "inspector.typography_recommended": "Utiliser les tailles recommandées",
   "inspector.ui_text_scale": "Texte de l’application",
-  "inspector.unpinned": "Non épinglée"
+  "inspector.unpinned": "Non épinglée",
+  "inspector.no_node_selected": "Aucun nœud sélectionné"
 }

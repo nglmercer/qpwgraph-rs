@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useAppStore } from "@/stores/app"
+
+const app = useAppStore()
 defineProps<{
   title: string
   width?: string
@@ -16,7 +19,7 @@ const emit = defineEmits<{ close: [] }>()
     >
       <header class="flex h-11 shrink-0 items-center justify-between border-b border-[#42505e] bg-[#29323c] px-4">
         <h2 class="text-[13px] font-semibold text-[#f0f4f7]">{{ title }}</h2>
-        <button class="flex h-7 w-7 items-center justify-center rounded hover:bg-[#344252]" aria-label="Close" @click="emit('close')">
+        <button class="flex h-7 w-7 items-center justify-center rounded hover:bg-[#344252]" :aria-label="app.t('app.close')" @click="emit('close')">
           <img src="/icons/close.svg" alt="" class="h-4 w-4" />
         </button>
       </header>

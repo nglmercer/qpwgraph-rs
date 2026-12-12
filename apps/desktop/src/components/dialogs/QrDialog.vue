@@ -13,7 +13,7 @@ const relay = computed(() => graph.snapshot.relay)
   <DialogShell :title="app.t('relay.qr_title')" width="min(430px, calc(100% - 48px))" height="auto" @close="app.closeDialog()">
     <div class="flex flex-col items-center gap-4 p-5">
       <div v-if="relay.qrImageDataUrl" class="rounded border border-[#455464] bg-white p-3">
-        <img :src="relay.qrImageDataUrl" class="h-56 w-56 [image-rendering:pixelated]" alt="Relay pairing QR code" />
+        <img :src="relay.qrImageDataUrl" class="h-56 w-56 [image-rendering:pixelated]" :alt="app.t('relay.qr_alt')" />
       </div>
       <div v-else class="flex h-48 w-48 items-center justify-center rounded border border-[#455464] bg-[#edf3f7] p-4 text-center text-[11px] text-[#344252]">
         {{ app.t("relay.qr_unavailable") }}

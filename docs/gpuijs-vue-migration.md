@@ -66,8 +66,10 @@ Restos conocidos antes de borrar Slint:
    comparte los JSON canónicos con Rust y cubre los estados visibles de
    patchbay/relay/canvas en español y francés; algunos errores textuales que
    llegan desde backends externos o enums de diagnóstico pueden seguir en
-   inglés. Diagnósticos nativos completos y
-   empaquetado siguen incompletos. Atajos ya están en `shortcuts.ts` testeable;
+   inglés. Los diagnósticos de identidad de nodo, efectos y patchbay ya se
+   generan en el servicio backend con selector resolution/metadata completos
+   en vez de usar solo resúmenes locales. Empaquetado sigue incompleto. Atajos
+   ya están en `shortcuts.ts` testeable;
    el menú Linux ya usa `Menu.mountApplicationMenu` de gpuijs y cambia de
    idioma en runtime junto con la app; el tray ya usa la nueva API `Tray`,
    aunque el tray real requiere validación en un escritorio con

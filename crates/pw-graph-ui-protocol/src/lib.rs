@@ -474,6 +474,16 @@ pub struct UiLink {
 pub enum UiRequest {
     #[serde(rename = "getSnapshot")]
     GetSnapshot { id: u64 },
+    #[serde(rename = "getNodeDiagnostics")]
+    GetNodeDiagnostics { id: u64, node: String },
+    #[serde(rename = "getEffectDiagnostics")]
+    GetEffectDiagnostics {
+        id: u64,
+        #[serde(rename = "instanceId")]
+        instance_id: String,
+    },
+    #[serde(rename = "getPatchbayDiagnostics")]
+    GetPatchbayDiagnostics { id: u64 },
     #[serde(rename = "connect")]
     Connect {
         id: u64,
@@ -715,6 +725,9 @@ impl UiRequest {
     pub fn id(&self) -> u64 {
         match self {
             Self::GetSnapshot { id }
+            | Self::GetNodeDiagnostics { id, .. }
+            | Self::GetEffectDiagnostics { id, .. }
+            | Self::GetPatchbayDiagnostics { id }
             | Self::Connect { id, .. }
             | Self::Disconnect { id, .. }
             | Self::MoveNode { id, .. }
@@ -794,5 +807,27 @@ mod tests {
         assert_eq!(id, 7);
         assert_eq!(output_node, "Audio Capture");
         assert_eq!(input_port, "playback_FL");
+    }
+
+    #[test]
+    fn diagnostics_commands_parse_camel_case_fields() {
+        let node: UiRequest =
+            serde_json::from_str(r#"{"type":"getNodeDiagnostics","id":8,"node":"42"}"#).unwrap();
+        assert!(matches!(node, UiRequest::GetNodeDiagnostics { id: 8, .. }));
+
+        let effect: UiRequest =
+            serde_json::from_str(r#"{"type":"getEffectDiagnostics","id":9,"instanceId":"gate-1"}"#)
+                .unwrap();
+        let UiRequest::GetEffectDiagnostics { instance_id, .. } = effect else {
+            panic!("expected getEffectDiagnostics");
+        };
+        assert_eq!(instance_id, "gate-1");
+
+        let patchbay: UiRequest =
+            serde_json::from_str(r#"{"type":"getPatchbayDiagnostics","id":10}"#).unwrap();
+        assert!(matches!(
+            patchbay,
+            UiRequest::GetPatchbayDiagnostics { id: 10 }
+        ));
     }
 }

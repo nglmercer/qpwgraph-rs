@@ -162,5 +162,6 @@
   "relay.remote_routing": "Enrutamiento de audio remoto",
   "relay.session_negotiating": "negociando",
   "relay.state_active": "activo",
-  "relay.state_inactive": "inactivo"
+  "relay.state_inactive": "inactivo",
+  "relay.qr_alt": "Código QR de emparejamiento de relay"
 }

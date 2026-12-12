@@ -22,10 +22,10 @@ async function chooseSavePath(index: number) {
   const recording = graph.snapshot.recoveredRecordings[index]
   if (!recording) return
   let destination = await pickSavePath({
-    title: "Save recovered recording",
+    title: app.t("recorder.dialog_save_recovered"),
     defaultPath: `${app.recordingDirectory || ""}/${fileName(recording.path)}`,
-    filters: [{ name: "WAV audio", extensions: ["wav"] }],
-  }, "Save recovered recording as", fileName(recording.path))
+    filters: [{ name: app.t("recorder.wav_audio"), extensions: ["wav"] }],
+  }, app.t("recorder.dialog_save_recovered_as"), fileName(recording.path))
   if (!destination) return
   if (!destination.toLowerCase().endsWith(".wav")) destination += ".wav"
   try {

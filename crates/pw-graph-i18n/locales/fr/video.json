@@ -19,5 +19,6 @@
   "video.preview_unavailable": "Aperçu indisponible",
   "video.preview_filter_title": "Aperçu : {name}",
   "video.preview_capture_title": "Aperçu : capture d’écran",
-  "video.stream_inactive": "Aucun flux vidéo n’est actif"
+  "video.stream_inactive": "Aucun flux vidéo n’est actif",
+  "video.preview_alt": "Aperçu vidéo"
 }
