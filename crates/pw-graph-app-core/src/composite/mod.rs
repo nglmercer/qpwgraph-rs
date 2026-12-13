@@ -420,14 +420,13 @@ impl RecorderDriver for CompositeDriver {
             return true;
         }
         #[cfg(target_os = "windows")]
-        if self
+        let windows_supported = self
             .windows_audio
             .as_ref()
-            .is_some_and(RecorderDriver::supports_recorders)
-        {
-            return true;
-        }
-        false
+            .is_some_and(RecorderDriver::supports_recorders);
+        #[cfg(not(target_os = "windows"))]
+        let windows_supported = false;
+        windows_supported
     }
 
     fn create_recorder(

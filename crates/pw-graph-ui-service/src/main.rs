@@ -43,7 +43,7 @@ type Peers = Arc<Mutex<Vec<Sender<String>>>>;
 
 enum ServiceBackend {
     Demo(Box<DemoDriver>),
-    Live(CompositeDriver),
+    Live(Box<CompositeDriver>),
 }
 
 impl ServiceBackend {
@@ -77,7 +77,7 @@ impl ServiceBackend {
         } else {
             names.join("+")
         };
-        (Self::Live(driver), name)
+        (Self::Live(Box::new(driver)), name)
     }
 
     fn backend_name(&self) -> &str {
@@ -707,14 +707,14 @@ impl ServiceBackend {
     fn as_driver(&self) -> &dyn GraphDriver {
         match self {
             Self::Demo(driver) => driver.as_ref(),
-            Self::Live(driver) => driver,
+            Self::Live(driver) => driver.as_ref(),
         }
     }
 
     fn as_driver_mut(&mut self) -> &mut dyn GraphDriver {
         match self {
             Self::Demo(driver) => driver.as_mut(),
-            Self::Live(driver) => driver,
+            Self::Live(driver) => driver.as_mut(),
         }
     }
 }

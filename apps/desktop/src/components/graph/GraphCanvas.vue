@@ -144,7 +144,9 @@ function updatePointer(event: PointerEvent) {
 
 function beginWindowDrag() {
   window.addEventListener("pointermove", onPointerMove)
-  window.addEventListener("pointerup", endDrag, { once: true })
+  // Node and port elements stop pointerup propagation for connection gestures. Capture the
+  // release at the window first so a plain node move still ends when it finishes over them.
+  window.addEventListener("pointerup", endDrag, { once: true, capture: true })
 }
 
 function startCanvasPointer(event: PointerEvent) {
@@ -471,11 +473,11 @@ onBeforeUnmount(() => {
     @contextmenu.prevent
     :style="gridStyle"
   >
-    <div
-      class="absolute left-0 top-0 h-0 w-0 origin-top-left"
-      :style="{ transform: `translate(${store.panX}px, ${store.panY}px) scale(${store.zoom})` }"
+    <svg
+      class="absolute left-0 top-0 overflow-hidden"
+      :style="{ width: `${size.width}px`, height: `${size.height}px`, pointerEvents: 'none' }"
     >
-      <svg class="absolute left-0 top-0 h-px w-px overflow-visible" :style="{ pointerEvents: 'none' }">
+      <g :transform="`translate(${store.panX} ${store.panY}) scale(${store.zoom})`">
         <path
           v-for="link in renderedLinks"
           :key="`hit-${link.id}`"
@@ -505,7 +507,12 @@ onBeforeUnmount(() => {
           stroke-dasharray="7 5"
           stroke-linecap="round"
         />
-      </svg>
+      </g>
+    </svg>
+    <div
+      class="absolute left-0 top-0 h-0 w-0 origin-top-left"
+      :style="{ transform: `translate(${store.panX}px, ${store.panY}px) scale(${store.zoom})` }"
+    >
       <div
         v-if="drag.current?.kind === 'box' && drag.current.active"
         class="pointer-events-none absolute border border-[#62a8ff] bg-[#62a8ff20]"

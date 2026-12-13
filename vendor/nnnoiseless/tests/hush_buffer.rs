@@ -60,7 +60,7 @@ fn denoise_hush_buffer_preserves_and_flushes_the_tail() {
     let mut streaming = model.denoiser().expect("Hush runtime should initialize");
     let mut raw = Vec::with_capacity(input.len() + HUSH_FRAME_SIZE);
     let mut frame_out = [0.0f32; HUSH_FRAME_SIZE];
-    for frame in input.chunks_exact(HUSH_FRAME_SIZE) {
+    for frame in input.as_chunks::<HUSH_FRAME_SIZE>().0 {
         streaming
             .process_frame(&mut frame_out, frame)
             .expect("Hush frame should process");

@@ -6,6 +6,9 @@
 //! On non-Windows hosts the signal generator still compiles and is unit tested,
 //! while the executable explains why the live smoke test cannot run.
 
+// Interleaved audio frames intentionally use `chunks_exact` for clarity.
+#![allow(clippy::chunks_exact_to_as_chunks)]
+
 #[cfg(any(target_os = "windows", test))]
 use std::f32::consts::TAU;
 #[cfg(target_os = "windows")]
