@@ -5,6 +5,9 @@
 //! filesystem/network work from [`EffectProcessor::process`]. This makes the
 //! same API usable from a PipeWire realtime callback and from an offline test.
 
+// Fixed-width audio sample conversion intentionally uses `chunks_exact` for clarity.
+#![allow(clippy::chunks_exact_to_as_chunks)]
+
 use adaptive_noise::AdaptiveNoiseSuppressorFactory;
 use serde::de::Error as DeserializeError;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};

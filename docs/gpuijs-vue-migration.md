@@ -5,8 +5,9 @@ patchbay, grabación, vídeo, persistencia principal y el primer slice real de
 relay (host/cliente, PIN/QR, discovery, sesiones, trusted peers, cancelación,
 reconexión automática y negociación modo/dirección cuando el backend nativo lo
 soporta). Todavía no debe considerarse sustitución completa de Slint:
-validación en vivo, tray, empaquetado multiplataforma y Windows siguen
-pendientes. La internacionalización runtime ya usa los catálogos canónicos de
+validación en vivo, tray Linux y empaquetado multiplataforma siguen
+pendientes; Windows ya tiene una validación nativa inicial contra el backend
+demo. La internacionalización runtime ya usa los catálogos canónicos de
 Rust en inglés/español/francés.
 
 ## Estado actual del slice
@@ -72,9 +73,14 @@ Restos conocidos antes de borrar Slint:
    ya están en `shortcuts.ts` testeable;
    el menú Linux ya usa `Menu.mountApplicationMenu` de gpuijs y cambia de
    idioma en runtime junto con la app; el tray ya usa la nueva API `Tray`,
-   aunque el tray real requiere validación en un escritorio con
-   StatusNotifierHost y Windows sigue pendiente de validación runtime.
-3. gpuijs/npm Linux y Windows siguen siendo bloqueos de plataforma.
+   aunque el tray real requiere validación Linux en un escritorio con
+   StatusNotifierHost. Windows ya pasó una validación runtime inicial del
+   grafo con backend demo y del close-to-tray portable; DPI y empaquetado
+   multiplataforma final siguen pendientes.
+3. La publicación npm de gpuijs sigue siendo un bloqueo de plataforma: los
+   hosts Windows ya compilan/empaquetan en CI, pero el paquete publicado
+   antiguo no los incluye y el desarrollo Windows requiere enlazar el checkout
+   local de gpuijs.
 
 Desarrollo local:
 
@@ -148,10 +154,10 @@ Vue SFC + Tailwind + Vite en navegador para iteración rápida
    `src/bridge/`. Migrar la UI sin extraer esa capa produciría una segunda
    copia de la lógica.
 3. **gpuijs soporta Vue 3 y Tailwind v4**, compila `.vue` y su host compila en
-   Linux y macOS, pero los paquetes npm Linux todavía no están publicados. Su
-   transporte/host también está construido alrededor de Unix sockets/FIFOs;
-   **Windows es el principal hueco de plataforma** para una sustitución
-   completa.
+   Linux, macOS y Windows. Los paquetes npm Linux/Windows todavía no están
+   publicados; en Windows el transporte ya usa named pipes y la validación
+   nativa inicial funciona, aunque upstream mantiene gaps de presentación,
+   scrolling y algunos casos SVG/DOM.
 4. **gpuijs no ejecuta Vite como servidor de desarrollo.** El CLI usa Bun para
    empaquetar y Tailwind CLI para CSS, aunque reproduce convenciones de Vite
    (estructura `src/main.ts`, imports CSS, SVG como componente, orden de

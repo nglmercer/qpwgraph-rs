@@ -4,6 +4,9 @@
 //! contracts live in [`api`], the deterministic implementation lives in
 //! [`demo`], and the native implementation is isolated in [`pipewire`].
 
+// Fixed-width byte parsing intentionally uses `chunks_exact` for clarity.
+#![allow(clippy::chunks_exact_to_as_chunks)]
+
 mod api;
 mod demo;
 #[cfg(target_os = "linux")]

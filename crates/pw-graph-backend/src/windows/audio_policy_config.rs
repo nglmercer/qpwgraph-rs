@@ -836,7 +836,7 @@ mod tests {
 
     #[test]
     fn display_name_only_identity_is_rejected_and_recorded() {
-        let policy = VerifiedAudioPolicyConfig::new(true);
+        let policy = activated_policy_for_identity_tests();
         let process = ProcessIdentity {
             executable_path_hash: None,
             executable_name: None,

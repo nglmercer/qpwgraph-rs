@@ -106,6 +106,12 @@ pub struct WindowsMidiDriver {
     next_link: u64,
 }
 
+// WinMM handles are not thread-affine, this backend opens devices without a
+// callback, and consumers serialize access to the driver (the UI service uses a
+// mutex). Moving the owner across threads is therefore sound; concurrent access
+// remains forbidden because the driver is not `Sync`.
+unsafe impl Send for WindowsMidiDriver {}
+
 /// Written out rather than derived because the struct owns MIDI handles and
 /// so implements `Drop`, which rules out the functional-update shorthand at
 /// every call site.
