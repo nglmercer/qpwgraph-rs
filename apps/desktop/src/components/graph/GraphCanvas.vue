@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue"
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from "vue"
 import { useGraphStore } from "@/stores/graph"
 import { useAppStore } from "@/stores/app"
 import type { UiLink, UiNode, UiPort } from "@/bridge/types"
@@ -8,7 +8,7 @@ import GraphNode from "./GraphNode.vue"
 
 const store = useGraphStore()
 const app = useAppStore()
-const viewport = ref<HTMLElement | null>(null)
+const viewport = shallowRef<HTMLElement | null>(null)
 const raisedNodeId = ref<string | null>(null)
 const size = reactive({ width: 1, height: 1 })
 let resizeObserver: ResizeObserver | null = null
@@ -17,7 +17,8 @@ type PanDrag = { kind: "pan"; startX: number; startY: number; panX: number; panY
 type BoxDrag = { kind: "box"; startX: number; startY: number; x: number; y: number; active: boolean; additive: boolean }
 type Position = { x: number; y: number }
 type NodeDrag = { kind: "node"; startX: number; startY: number; offset: Position; origins: Map<string, Position> }
-const drag = reactive<{ current: PanDrag | BoxDrag | NodeDrag | null }>({ current: null })
+type CanvasDrag = (PanDrag | BoxDrag | NodeDrag) & { pointerId: number; button: number }
+const drag = reactive<{ current: CanvasDrag | null }>({ current: null })
 const reroute = reactive<{ current: { link: UiLink; end: "output" | "input" } | null }>({ current: null })
 const pendingNode = reactive<{ id: string | null }>({ id: null })
 
@@ -154,14 +155,35 @@ function beginWindowDrag() {
   window.addEventListener("pointermove", onPointerMove)
   // Node and port elements stop pointerup propagation for connection gestures. Capture the
   // release at the window first so a plain node move still ends when it finishes over them.
-  window.addEventListener("pointerup", endDrag, { once: true, capture: true })
+  window.addEventListener("pointerup", onDragPointerUp, true)
+  window.addEventListener("pointercancel", onDragPointerCancel, true)
+  window.addEventListener("blur", clearWindowDrag)
+}
+
+function clearWindowDrag() {
+  drag.current = null
+  window.removeEventListener("pointermove", onPointerMove)
+  window.removeEventListener("pointerup", onDragPointerUp, true)
+  window.removeEventListener("pointercancel", onDragPointerCancel, true)
+  window.removeEventListener("blur", clearWindowDrag)
+}
+
+function onDragPointerUp(event: PointerEvent) {
+  const active = drag.current
+  if (active?.pointerId !== event.pointerId || active.button !== event.button) return
+  updateDragPosition(event)
+  endDrag()
+}
+
+function onDragPointerCancel(event: PointerEvent) {
+  if (drag.current?.pointerId === event.pointerId) clearWindowDrag()
 }
 
 function startCanvasPointer(event: PointerEvent) {
   if (event.button !== 0 && event.button !== 1) return
   updatePointer(event)
   if (event.button === 1) {
-    drag.current = { kind: "pan", startX: event.clientX, startY: event.clientY, panX: store.panX, panY: store.panY }
+    drag.current = { kind: "pan", pointerId: event.pointerId, button: event.button, startX: event.clientX, startY: event.clientY, panX: store.panX, panY: store.panY }
     beginWindowDrag()
     return
   }
@@ -180,7 +202,7 @@ function startCanvasPointer(event: PointerEvent) {
     return
   }
   store.clearSelection()
-  drag.current = { kind: "box", startX: point.x, startY: point.y, x: point.x, y: point.y, active: false, additive: event.shiftKey }
+  drag.current = { kind: "box", pointerId: event.pointerId, button: event.button, startX: point.x, startY: point.y, x: point.x, y: point.y, active: false, additive: event.shiftKey }
   beginWindowDrag()
 }
 
@@ -196,6 +218,8 @@ function startNodeDrag(event: PointerEvent, node: UiNode) {
   origins.set(node.id, { x: node.x, y: node.y })
   drag.current = {
     kind: "node",
+    pointerId: event.pointerId,
+    button: event.button,
     startX: event.clientX,
     startY: event.clientY,
     offset: { x: 0, y: 0 },
@@ -233,6 +257,17 @@ function applyBoxSelection() {
 }
 
 function onPointerMove(event: PointerEvent) {
+  const active = drag.current
+  if (active?.pointerId !== event.pointerId) return
+  if ((event.buttons & (active.button === 1 ? 4 : 1)) === 0) {
+    // A release outside the window may only be reported on the next move.
+    endDrag()
+    return
+  }
+  updateDragPosition(event)
+}
+
+function updateDragPosition(event: PointerEvent) {
   if (!drag.current) return
   if (drag.current.kind === "pan") {
     store.panX = drag.current.panX + event.clientX - drag.current.startX
@@ -272,8 +307,7 @@ function endDrag() {
       })
     }
   }
-  drag.current = null
-  window.removeEventListener("pointermove", onPointerMove)
+  clearWindowDrag()
 }
 
 function onWheel(event: WheelEvent) {
@@ -462,6 +496,7 @@ onMounted(() => {
     size.width = entry.contentRect.width
     size.height = entry.contentRect.height
   })
+  // GPUiJS dispatches ResizeObserver updates with the original DOM node.
   resizeObserver.observe(viewport.value)
   size.width = viewport.value.clientWidth
   size.height = viewport.value.clientHeight
@@ -469,7 +504,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
-  window.removeEventListener("pointermove", onPointerMove)
+  clearWindowDrag()
   window.removeEventListener("pointermove", updatePointer)
 })
 </script>
