@@ -9,6 +9,7 @@ import GraphNode from "./GraphNode.vue"
 const store = useGraphStore()
 const app = useAppStore()
 const viewport = ref<HTMLElement | null>(null)
+const raisedNodeId = ref<string | null>(null)
 const size = reactive({ width: 1, height: 1 })
 let resizeObserver: ResizeObserver | null = null
 
@@ -185,6 +186,7 @@ function startCanvasPointer(event: PointerEvent) {
 
 function startNodeDrag(event: PointerEvent, node: UiNode) {
   if (event.button !== 0) return
+  raisedNodeId.value = node.id
   if (!store.selectedNodeIds.has(node.id)) store.selectNode(node, event.shiftKey)
   const origins = new Map<string, Position>()
   for (const id of store.selectedNodeIds) {
@@ -204,6 +206,7 @@ function startNodeDrag(event: PointerEvent, node: UiNode) {
 
 function selectNode(event: PointerEvent, node: UiNode) {
   if (drag.current?.kind === "node") return
+  raisedNodeId.value = node.id
   store.selectNode(node, event.shiftKey)
 }
 
@@ -362,6 +365,7 @@ function startNodeConnection(event: PointerEvent, node: UiNode) {
   if (event.button !== 0) return
   updatePointer(event)
   pendingNode.id = node.id
+  raisedNodeId.value = node.id
   store.selectNode(node, event.shiftKey)
   window.addEventListener("pointermove", updatePointer)
   window.addEventListener("pointerup", cancelConnection, { once: true })
@@ -522,7 +526,7 @@ onBeforeUnmount(() => {
     >
       <div
         v-if="drag.current?.kind === 'box' && drag.current.active"
-        class="pointer-events-none absolute border border-[#62a8ff] bg-[#62a8ff20]"
+        class="pointer-events-none absolute z-30 border border-[#62a8ff] bg-[#62a8ff20]"
         :style="{ left: `${boxRect().x}px`, top: `${boxRect().y}px`, width: `${boxRect().width}px`, height: `${boxRect().height}px` }"
       />
       <GraphNode
@@ -531,6 +535,7 @@ onBeforeUnmount(() => {
         :node="node"
         :position="displayPosition(node)"
         :selected="store.selectedNodeIds.has(node.id)"
+        :class="node.id === raisedNodeId ? 'z-20' : store.selectedNodeIds.has(node.id) ? 'z-10' : ''"
         :compact="app.thumbnailView"
         @drag-start="startNodeDrag"
         @select="selectNode"
