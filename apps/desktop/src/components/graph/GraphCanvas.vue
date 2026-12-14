@@ -521,7 +521,7 @@ onBeforeUnmount(() => {
       </g>
     </svg>
     <div
-      class="absolute left-0 top-0 h-0 w-0 origin-top-left"
+      class="pointer-events-none absolute inset-0 origin-top-left"
       :style="{ transform: `translate(${store.panX}px, ${store.panY}px) scale(${store.zoom})` }"
     >
       <div

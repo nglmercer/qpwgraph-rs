@@ -70,7 +70,7 @@ function meterSegments() {
 
 <template>
   <article
-    class="absolute select-none rounded-[7px] border shadow-lg shadow-black/20"
+    class="pointer-events-auto absolute left-0 top-0 select-none rounded-[7px] border shadow-lg shadow-black/20"
     :class="selected ? 'border-[#62a8ff] bg-[#293d58]' : 'border-[#536273] bg-[#242a31]'"
     :style="{ transform: `translate(${position.x}px, ${position.y}px)`, width: `${NODE_WIDTH}px`, height: `${height}px` }"
     @pointerdown.stop="bodyPointerDown"
