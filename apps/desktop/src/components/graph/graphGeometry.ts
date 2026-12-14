@@ -44,14 +44,14 @@ export function portRowTop(node: UiNode, index: number) {
   return BODY_TOP + controls + index * PORT_ROW_PITCH
 }
 
-export function portPosition(node: UiNode, portId: string) {
+export function portPosition(node: UiNode, portId: string, position: { x: number; y: number } = node) {
   const port = node.ports.find((candidate) => candidate.id === portId)
-  if (!port) return { x: node.x, y: node.y }
+  if (!port) return { x: position.x, y: position.y }
   const sameDirection = node.ports.filter((candidate) => candidate.direction === port.direction)
   const index = Math.max(0, sameDirection.findIndex((candidate) => candidate.id === port.id))
   return {
-    x: node.x + (port.direction === "Source" ? NODE_WIDTH - PIN_INSET : PIN_INSET),
-    y: node.y + portRowTop(node, index) + PORT_ROW_HEIGHT / 2,
+    x: position.x + (port.direction === "Source" ? NODE_WIDTH - PIN_INSET : PIN_INSET),
+    y: position.y + portRowTop(node, index) + PORT_ROW_HEIGHT / 2,
   }
 }
 
