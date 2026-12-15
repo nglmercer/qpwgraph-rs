@@ -60,10 +60,51 @@ pub(crate) fn resolve_selector<F>(
 where
     F: FnOnce() -> EndpointSelector,
 {
+    resolve_selector_with_mergers(graph, selector, legacy, &[])
+}
+
+/// Resolve with upstream's Merger semantics: when the precise resolution
+/// misses, a node whose name matches the same merger pattern as the saved
+/// selector's node name counts as the same node. Rules keep their exact
+/// stored names — only the scan generalizes.
+pub(crate) fn resolve_selector_with_mergers<F>(
+    graph: &Graph,
+    selector: Option<&EndpointSelector>,
+    legacy: F,
+    mergers: &[regex::Regex],
+) -> EndpointResolution
+where
+    F: FnOnce() -> EndpointSelector,
+{
     let selector = selector.cloned().unwrap_or_else(legacy);
     let result = graph.resolve_endpoint(&selector);
     if !matches!(result, EndpointResolution::Missing) {
         return result;
+    }
+    if !mergers.is_empty() && !selector.identity.node_name.is_empty() {
+        let saved_name = &selector.identity.node_name;
+        // Every live node sharing a merger pattern with the saved name is a
+        // candidate; try the most recently created first since applications
+        // recreate their nodes in ascending id order.
+        let mut candidates: Vec<_> = graph
+            .nodes
+            .values()
+            .filter(|node| node.name != *saved_name)
+            .filter(|node| {
+                mergers.iter().any(|pattern| {
+                    pattern.is_match(saved_name) && pattern.is_match(&node.name)
+                })
+            })
+            .collect();
+        candidates.sort_by_key(|node| std::cmp::Reverse(node.id));
+        for candidate in candidates {
+            let mut generalized = selector.clone();
+            generalized.identity.node_name = candidate.name.clone();
+            let retry = graph.resolve_endpoint(&generalized);
+            if !matches!(retry, EndpointResolution::Missing) {
+                return retry;
+            }
+        }
     }
     // A pre-v2 rule used one broad node type for both endpoints. Preserve the
     // old compatibility fallback, but only after the precise typed selector

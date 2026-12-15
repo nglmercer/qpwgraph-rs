@@ -523,6 +523,71 @@ fn apply_easy_pairs(application: &mut Application, port_keys: Vec<(PortKey, Port
     }
 }
 
+/// Link the selected nodes in canvas order (left to right, then top to
+/// bottom) as one undoable batch: upstream's Insert/Ctrl+C links the current
+/// selection without dragging, and the pairwise matching is the same logic an
+/// Easy-mode drag between two nodes uses, direction included.
+pub(crate) fn link_selected_nodes(application: &mut Application) {
+    if !application.source.capabilities().connect {
+        set_connection_feedback(
+            application,
+            application.t("status.connections_unavailable"),
+            true,
+        );
+        return;
+    }
+    if application.view.selected_nodes.len() < 2 {
+        set_connection_feedback(
+            application,
+            application.t("status.select_nodes_before_link"),
+            true,
+        );
+        return;
+    }
+    let mut ordered: Vec<_> = application.view.selected_nodes.iter().copied().collect();
+    let positions = |id: pw_graph_core::NodeId| {
+        application
+            .source
+            .graph()
+            .node(id)
+            .map(|node| node.position)
+            .unwrap_or([0.0, 0.0])
+    };
+    ordered.sort_by(|a, b| {
+        let (pa, pb) = (positions(*a), positions(*b));
+        pa[0]
+            .partial_cmp(&pb[0])
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(pa[1].partial_cmp(&pb[1]).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    // Every ordered pair of the selection is a candidate, not just neighbors:
+    // upstream's connect-selected links whatever is compatible, so a capture
+    // and a playback connect even with unrelated nodes in between.
+    let mut port_keys = Vec::new();
+    for (index, source) in ordered.iter().enumerate() {
+        for target in &ordered[index + 1..] {
+            let pairs = {
+                let graph = application.source.graph();
+                application
+                    .view
+                    .matching_port_pairs(graph, *source, *target)
+                    .into_iter()
+                    .filter_map(|(output, input)| {
+                        Some((graph.port_key(output)?, graph.port_key(input)?))
+                    })
+                    .collect::<Vec<_>>()
+            };
+            port_keys.extend(pairs);
+        }
+    }
+    if port_keys.is_empty() {
+        let message = application.t("status.easy_connect_no_pairs");
+        set_connection_feedback(application, message, true);
+        return;
+    }
+    apply_easy_pairs(application, port_keys);
+}
+
 fn pair_is_connectable(application: &Application, output: PortId, input: PortId) -> bool {
     !matches!(
         application.source.connection_support(output, input),

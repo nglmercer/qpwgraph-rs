@@ -23,6 +23,10 @@ pub(crate) struct UiGraphState {
     pub(super) local_appearances: BTreeMap<NodeId, NodeAppearance>,
     layout_cache_fingerprint: u64,
     layout_cache: BTreeMap<NodeId, [f32; 2]>,
+    /// Compiled `hidden_node_patterns`, rebuilt only when the configured
+    /// pattern list changes: snapshots rebuild per graph change and regex
+    /// compilation is not free enough to repeat every time.
+    hidden_patterns_cache: (Vec<String>, Vec<regex::Regex>),
 }
 
 impl UiGraphState {
@@ -46,6 +50,7 @@ impl UiGraphState {
             local_appearances: BTreeMap::new(),
             layout_cache_fingerprint: 0,
             layout_cache: BTreeMap::new(),
+            hidden_patterns_cache: (Vec::new(), Vec::new()),
         }
     }
 
@@ -76,6 +81,13 @@ impl UiGraphState {
         self.local_appearances
             .retain(|id, _| graph.nodes.contains_key(id));
 
+        if self.hidden_patterns_cache.0 != config.hidden_node_patterns {
+            self.hidden_patterns_cache = (
+                config.hidden_node_patterns.clone(),
+                compile_patterns(&config.hidden_node_patterns),
+            );
+        }
+        let hidden = self.hidden_patterns_cache.1.clone();
         let query = normalized_search_query(&self.search_query);
         let visible: BTreeSet<_> = graph
             .nodes
@@ -83,6 +95,7 @@ impl UiGraphState {
             .filter(|node| self.relay_nodes_visible || !is_relay_node(node))
             .filter(|node| self.media_filter.matches_node(graph, node))
             .filter(|node| search_matches_query(graph, node, query.as_str()))
+            .filter(|node| !matches_hidden_pattern(graph, node, &hidden))
             .map(|node| node.id)
             .collect();
         self.selected_nodes.retain(|id| visible.contains(id));
@@ -104,7 +117,28 @@ impl UiGraphState {
                 .get(&node.id)
                 .cloned()
                 .unwrap_or_else(|| appearances.get(&node.id).cloned().unwrap_or_default());
-            let ports = self.project_ports(graph, node);
+            let mut ports = self.project_ports(graph, node);
+            if !config.port_custom_names.is_empty() {
+                let node_key = crate::model::node_layout_key(node);
+                for group in &mut ports {
+                    // Custom labels only apply to single-port pins: a channel
+                    // group label describes several ports at once, and upstream
+                    // renames individual ports the same way.
+                    if group.ports.len() == 1 {
+                        if let Some(name) = graph
+                            .port(group.ports[0])
+                            .and_then(|port| {
+                                config
+                                    .port_custom_names
+                                    .get(&format!("{}
+{}", node_key, port.name))
+                            })
+                        {
+                            group.label = name.clone();
+                        }
+                    }
+                }
+            }
             for port in &ports {
                 for id in &port.ports {
                     pin_groups.insert(*id, port.pin_id);
@@ -269,6 +303,28 @@ impl UiGraphState {
 
     pub(crate) fn clear_selection(&mut self) {
         self.selected_nodes.clear();
+        self.selected_links.clear();
+    }
+
+    /// Select every node the projection leaves visible, dropping any link
+    /// selection: upstream's select-all covers nodes, and the visible set is
+    /// what the media filter and search leave on the canvas.
+    pub(crate) fn select_all_nodes(&mut self, snapshot: &GraphSnapshot) {
+        self.selected_links.clear();
+        self.selected_nodes = snapshot.nodes.iter().map(|node| node.node_id).collect();
+    }
+
+    /// Swap selected and unselected across the visible nodes. The selection
+    /// only ever holds visible ids (the projection prunes it), so the
+    /// inversion is the plain set difference.
+    pub(crate) fn invert_node_selection(&mut self, snapshot: &GraphSnapshot) {
+        let selected = std::mem::take(&mut self.selected_nodes);
+        self.selected_nodes = snapshot
+            .nodes
+            .iter()
+            .map(|node| node.node_id)
+            .filter(|id| !selected.contains(id))
+            .collect();
         self.selected_links.clear();
     }
 
@@ -763,6 +819,27 @@ fn normalized_search_query(query: &str) -> String {
     } else {
         trimmed.to_ascii_lowercase()
     }
+}
+
+/// Compile the configured hide patterns, dropping the ones that do not parse:
+/// a typo in preferences should not blank the graph, it should just not hide
+/// anything until fixed.
+fn compile_patterns(patterns: &[String]) -> Vec<regex::Regex> {
+    patterns
+        .iter()
+        .filter_map(|pattern| {
+            regex::RegexBuilder::new(pattern)
+                .case_insensitive(true)
+                .build()
+                .ok()
+        })
+        .collect()
+}
+
+/// Whether any hide pattern matches the node's name, the stable identifier
+/// a pattern author writes the list against.
+fn matches_hidden_pattern(_graph: &Graph, node: &Node, patterns: &[regex::Regex]) -> bool {
+    patterns.iter().any(|pattern| pattern.is_match(&node.name))
 }
 
 fn search_matches_query(graph: &Graph, node: &Node, query: &str) -> bool {

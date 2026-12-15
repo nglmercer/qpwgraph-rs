@@ -1100,3 +1100,63 @@ fn video_panels_grow_the_card_and_cameras_flag_without_a_panel() {
         crate::canvas::VIDEO_BLOCK_HEIGHT - crate::canvas::PORT_LIST_TOP
     );
 }
+
+#[test]
+fn select_all_and_invert_cover_only_visible_nodes() {
+    let graph = graph();
+    let config = AppConfig::default();
+    let mut state = UiGraphState::from_config(&config);
+    let snapshot = state.snapshot(&graph, &config);
+
+    state.select_all_nodes(&snapshot);
+    assert_eq!(state.selected_nodes.len(), 2);
+    assert!(state.selected_links.is_empty());
+
+    state.invert_node_selection(&snapshot);
+    assert!(state.selected_nodes.is_empty());
+
+    state.invert_node_selection(&snapshot);
+    assert_eq!(state.selected_nodes.len(), 2);
+
+    // Hidden by the media filter, the selection only covers what remains.
+    state.media_filter = MediaFilter::Midi;
+    let empty = state.snapshot(&graph, &config);
+    state.select_all_nodes(&empty);
+    assert!(state.selected_nodes.is_empty());
+}
+
+#[test]
+fn hidden_node_patterns_drop_matching_nodes_case_insensitively() {
+    let graph = graph();
+    let mut config = AppConfig::default();
+    config.hidden_node_patterns = vec!["^sou".into()];
+    let mut state = UiGraphState::from_config(&config);
+    let snapshot = state.snapshot(&graph, &config);
+    assert_eq!(snapshot.nodes.len(), 1);
+    assert_eq!(snapshot.nodes[0].node_id, NodeId(2));
+    // Links to hidden nodes leave the canvas with them.
+    assert!(snapshot.links.is_empty());
+
+    // A pattern that fails to compile disables nothing.
+    config.hidden_node_patterns = vec!["([".into()];
+    let snapshot = state.snapshot(&graph, &config);
+    assert_eq!(snapshot.nodes.len(), 2);
+}
+
+#[test]
+fn port_custom_names_override_single_port_pin_labels() {
+    let graph = graph();
+    let mut config = AppConfig::default();
+    let node_key = crate::model::node_layout_key(graph.node(NodeId(1)).unwrap());
+    config
+        .port_custom_names
+        .insert(format!("{}\noutput_FL", node_key), "Main Out".into());
+    let mut state = UiGraphState::from_config(&config);
+    let snapshot = state.snapshot(&graph, &config);
+    let node = snapshot
+        .nodes
+        .iter()
+        .find(|node| node.node_id == NodeId(1))
+        .unwrap();
+    assert_eq!(node.ports[0].label, "Main Out");
+}

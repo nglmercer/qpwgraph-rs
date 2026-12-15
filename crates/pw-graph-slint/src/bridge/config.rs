@@ -35,6 +35,10 @@ pub(crate) fn read_window_state(window: &MainWindow, application: &mut Applicati
     application.config.patchbay_toolbar = window.get_show_patchbay_toolbar();
     application.config.repel_overlapping_nodes = window.get_repel_overlaps();
     application.config.connect_through_nodes = window.get_connect_through();
+    application.config.hidden_node_patterns =
+        parse_pattern_list(&window.get_hidden_node_patterns());
+    application.config.merger_node_patterns =
+        parse_pattern_list(&window.get_merger_node_patterns());
     application.config.thumbnail_view = application.view.thumbnail_mode;
     application.config.ui_text_scale = window.get_ui_text_scale().clamp(0.8, 2.0);
     application.config.panel_text_scale = window.get_panel_text_scale().clamp(0.8, 2.0);
@@ -229,6 +233,17 @@ fn relay_receive_sink(selector: &str) -> RelayReceiveSink {
                 .to_owned(),
         ),
     }
+}
+
+/// Split the comma-separated preferences field into individual patterns.
+/// Commas are the separator rather than whitespace because regexes use
+/// spaces legitimately (`my app .*`).
+fn parse_pattern_list(text: &str) -> Vec<String> {
+    text.split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn sync_config(application: &mut Application) {

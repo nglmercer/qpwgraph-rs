@@ -1300,3 +1300,39 @@ fn video_links_round_trip_through_xml_with_video_types() {
         .any(|link| link.output_port == fresh_first.output_port
             && link.input_port == fresh_second.input_port));
 }
+
+#[test]
+fn merger_patterns_resolve_rules_across_recreated_node_names() {
+    let graph = graph_with_named_audio_edge(NodeType::PipeWire, NodeType::PipeWire, 0, 0);
+    // The saved rule references an instance name that no longer exists;
+    // upstream's Merger option treats nodes sharing a prefix regex as the
+    // same node during the scan.
+    let mut patchbay = Patchbay::new("merger");
+    let mut connection = PatchConnection::default();
+    connection.output_node = "Capture-998".into();
+    connection.output_name = "output".into();
+    connection.input_node = "Noise Gate (gate-1)".into();
+    connection.input_name = "input".into();
+    connection.port_type = PortType::Audio;
+    patchbay.connections.push(connection);
+
+    // Without merger patterns the exact node name misses.
+    assert!(matches!(
+        patchbay.resolve_rule(&graph, 0),
+        PatchbayResolution::WaitingForEndpoint { .. }
+    ));
+
+    patchbay.set_merger_patterns(vec!["^Capture".into()]);
+    let resolved = patchbay.resolve_rule(&graph, 0);
+    assert!(
+        matches!(resolved, PatchbayResolution::Resolved { .. }),
+        "merger should resolve the recreated node, got {resolved:?}"
+    );
+
+    // Unrelated patterns change nothing.
+    patchbay.set_merger_patterns(vec!["^Zoom".into()]);
+    assert!(matches!(
+        patchbay.resolve_rule(&graph, 0),
+        PatchbayResolution::WaitingForEndpoint { .. }
+    ));
+}

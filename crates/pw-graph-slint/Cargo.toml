@@ -35,6 +35,7 @@ pw-graph-patchbay = { path = "../pw-graph-patchbay" }
 pw-graph-video = { path = "../pw-graph-video" }
 pw-graph-utils = { path = "../pw-graph-utils" }
 rfd.workspace = true
+regex.workspace = true
 serde.workspace = true
 toml.workspace = true
 

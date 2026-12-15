@@ -1,4 +1,4 @@
-import { LineEdit } from "std-widgets.slint";
+import { ComboBox, LineEdit } from "std-widgets.slint";
 import { UiTheme } from "../foundation/theme.slint";
 import { UiI18n } from "../foundation/i18n.slint";
 import { ActionButton } from "../components/button.slint";
@@ -14,6 +14,9 @@ export component NodeAppearancePanel inherits DialogShell {
     in-out property <string> node-editor-node-name: "";
     in-out property <string> node-editor-custom-name: "";
     in-out property <string> node-editor-color: "";
+    in-out property <[string]> node-editor-port-names: [];
+    in-out property <int> node-editor-port-index: -1;
+    in-out property <string> node-editor-port-custom-name: "";
     callback action(string);
     VerticalLayout {
         x: 20px;
@@ -29,10 +32,23 @@ export component NodeAppearancePanel inherits DialogShell {
             label: UiI18n.localized("inspector.custom_color");
             LineEdit { height: 29px; text <=> root.node-editor-color; placeholder-text: "#RRGGBB"; }
         }
+        FormRow {
+            label: UiI18n.localized("inspector.port_to_rename");
+            ComboBox {
+                height: 29px;
+                model: root.node-editor-port-names;
+                current-index <=> root.node-editor-port-index;
+                selected => { root.action("node-appearance-port-selected"); }
+            }
+        }
+        FormRow {
+            label: UiI18n.localized("inspector.port_custom_name");
+            LineEdit { height: 29px; text <=> root.node-editor-port-custom-name; placeholder-text: UiI18n.localized("help.port_rename_placeholder"); }
+        }
     }
-    ActionButton { x: 20px; y: 176px; width: 135px; text: UiI18n.localized("inspector.reset_name"); clicked => { root.action("node-appearance-reset-name"); } }
-    ActionButton { x: 164px; y: 176px; width: 135px; text: UiI18n.localized("inspector.reset_color"); clicked => { root.action("node-appearance-reset-color"); } }
-    ActionButton { x: 20px; y: 208px; width: 135px; text: UiI18n.localized("inspector.debug_identity"); clicked => { root.action("node-identity-debug"); } }
-    ActionButton { x: parent.width - 190px; y: 236px; width: 78px; text: UiI18n.localized("shortcuts.close"); clicked => { root.action("node-appearance-close"); } }
-    ActionButton { x: parent.width - 104px; y: 236px; width: 84px; text: UiI18n.localized("inspector.save"); clicked => { root.action("node-appearance-save"); } }
+    ActionButton { x: 20px; y: 242px; width: 135px; text: UiI18n.localized("inspector.reset_name"); clicked => { root.action("node-appearance-reset-name"); } }
+    ActionButton { x: 164px; y: 242px; width: 135px; text: UiI18n.localized("inspector.reset_color"); clicked => { root.action("node-appearance-reset-color"); } }
+    ActionButton { x: 20px; y: 274px; width: 135px; text: UiI18n.localized("inspector.debug_identity"); clicked => { root.action("node-identity-debug"); } }
+    ActionButton { x: parent.width - 190px; y: 302px; width: 78px; text: UiI18n.localized("shortcuts.close"); clicked => { root.action("node-appearance-close"); } }
+    ActionButton { x: parent.width - 104px; y: 302px; width: 84px; text: UiI18n.localized("inspector.save"); clicked => { root.action("node-appearance-save"); } }
 }

@@ -6,7 +6,7 @@
 
 use super::model::{PatchConnection, Patchbay, PatchbayResolution, ReconcileReport};
 use super::selectors::{
-    connection_selectors, legacy_selector, resolve_selector, selectors_equivalent,
+    connection_selectors, legacy_selector, resolve_selector_with_mergers, selectors_equivalent,
 };
 use pw_graph_backend::GraphDriver;
 use pw_graph_core::{Direction, EndpointResolution, Graph, NodeType, PortId, PortKey};
@@ -18,6 +18,8 @@ impl Patchbay {
             version: 2,
             name: name.into(),
             connections: Vec::new(),
+            merger_patterns: Vec::new(),
+            merger_regexes: Vec::new(),
         }
     }
 
@@ -177,6 +179,8 @@ impl Patchbay {
         Self {
             version: self.version,
             name: self.name.clone(),
+            merger_patterns: self.merger_patterns.clone(),
+            merger_regexes: self.merger_regexes.clone(),
             connections: self
                 .connections
                 .iter()
@@ -225,24 +229,26 @@ impl Patchbay {
                 }
             };
         }
-        let output = resolve_selector(graph, connection.output_selector.as_ref(), || {
-            legacy_selector(
-                connection.output_node.clone(),
-                connection.output_name.clone(),
-                Direction::Source,
-                connection.port_type,
-                connection.effective_output_node_type(),
-            )
-        });
-        let input = resolve_selector(graph, connection.input_selector.as_ref(), || {
-            legacy_selector(
-                connection.input_node.clone(),
-                connection.input_name.clone(),
-                Direction::Sink,
-                connection.port_type,
-                connection.effective_input_node_type(),
-            )
-        });
+        let output =
+            resolve_selector_with_mergers(graph, connection.output_selector.as_ref(), || {
+                legacy_selector(
+                    connection.output_node.clone(),
+                    connection.output_name.clone(),
+                    Direction::Source,
+                    connection.port_type,
+                    connection.effective_output_node_type(),
+                )
+            }, &self.merger_regexes);
+        let input =
+            resolve_selector_with_mergers(graph, connection.input_selector.as_ref(), || {
+                legacy_selector(
+                    connection.input_node.clone(),
+                    connection.input_name.clone(),
+                    Direction::Sink,
+                    connection.port_type,
+                    connection.effective_input_node_type(),
+                )
+            }, &self.merger_regexes);
         match (output, input) {
             (
                 EndpointResolution::Exact(output) | EndpointResolution::UniqueFallback(output),

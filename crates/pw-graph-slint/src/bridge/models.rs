@@ -42,6 +42,23 @@ use super::{
     HistoryRow, LinkRow, MainWindow, MinimapNode, NodeRow, PortRow, RuleRow, ShortcutRow, UiI18n,
 };
 use crate::names::{compact_label, display_node_name, display_port_name};
+fn sync_pattern_field(
+    window: &MainWindow,
+    configured: &[String],
+    current: slint::SharedString,
+    setter: impl Fn(&MainWindow, String),
+) {
+    let parsed: Vec<String> = current
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect();
+    if parsed != configured {
+        setter(window, configured.join(", "));
+    }
+}
+
 pub(crate) fn sync_models(
     window: &MainWindow,
     application: &mut Application,
@@ -51,6 +68,9 @@ pub(crate) fn sync_models(
     geometry: &Rc<RefCell<CanvasGeometry>>,
     geometry_version: &Rc<Cell<i32>>,
 ) {
+    application
+        .patchbay
+        .set_merger_patterns(application.config.merger_node_patterns.clone());
     application.view.relay_nodes_visible = relay_nodes_visible(application);
     let backend_profiles = read_backend_profiles(&application.source);
     let video_panels = video_panels_by_node(application);
@@ -241,6 +261,21 @@ pub(crate) fn sync_models(
     ) {
         window.set_recent_patchbay_paths(model);
     }
+    // Only write the pattern lists back when the field's content no longer
+    // parses to the configured list: rewriting on every sync would eat the
+    // separators while the user is still typing.
+    sync_pattern_field(
+        window,
+        &application.config.hidden_node_patterns,
+        window.get_hidden_node_patterns(),
+        |window, value| window.set_hidden_node_patterns(value.into()),
+    );
+    sync_pattern_field(
+        window,
+        &application.config.merger_node_patterns,
+        window.get_merger_node_patterns(),
+        |window, value| window.set_merger_node_patterns(value.into()),
+    );
     window.set_zoom(application.view.zoom);
     window.set_pan_x(application.view.pan[0]);
     window.set_pan_y(application.view.pan[1]);
