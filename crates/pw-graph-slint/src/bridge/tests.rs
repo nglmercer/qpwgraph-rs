@@ -300,7 +300,7 @@ fn connection_feedback_is_transient() {
 #[test]
 fn shortcut_catalog_matches_the_documented_help_dialog() {
     let i18n = I18n::from_language("en");
-    assert_eq!(shortcut_rows(&i18n, "").len(), 22);
+    assert_eq!(shortcut_rows(&i18n, "").len(), 28);
     let filtered = shortcut_rows(&i18n, "thumbnail");
     assert_eq!(filtered.len(), 1);
     assert_eq!(filtered[0].keys.as_str(), "T");

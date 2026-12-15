@@ -44,6 +44,57 @@ pub(crate) fn handle_action(window: &MainWindow, application: &mut Application, 
         },
         "zoom-in" => application.view.zoom = (application.view.zoom * 1.1).clamp(0.35, 2.5),
         "zoom-out" => application.view.zoom = (application.view.zoom / 1.1).clamp(0.35, 2.5),
+        "zoom-reset" => application.view.zoom = 1.0,
+        "zoom-fit" => {
+            // Fit the visible nodes in the viewport: screen = world * zoom +
+            // pan, so the pan centers the world bounding box once the zoom
+            // makes it smaller than the canvas on both axes.
+            let viewport_width = window.get_canvas_width_();
+            let viewport_height = window.get_canvas_height_();
+            let nodes = &application.snapshot.nodes;
+            if viewport_width > 1.0 && viewport_height > 1.0 && !nodes.is_empty() {
+                let (mut min_x, mut min_y) = (f32::MAX, f32::MAX);
+                let (mut max_x, mut max_y) = (f32::MIN, f32::MIN);
+                for node in nodes {
+                    min_x = min_x.min(node.position[0]);
+                    min_y = min_y.min(node.position[1]);
+                    max_x = max_x.max(node.position[0] + node.width);
+                    max_y = max_y.max(node.position[1] + node.height);
+                }
+                let margin = 48.0;
+                let world_w = (max_x - min_x).max(1.0);
+                let world_h = (max_y - min_y).max(1.0);
+                let zoom = ((viewport_width - margin * 2.0) / world_w)
+                    .min((viewport_height - margin * 2.0) / world_h)
+                    .clamp(0.35, 2.5);
+                application.view.zoom = zoom;
+                application.view.pan = [
+                    viewport_width / 2.0 - (min_x + max_x) / 2.0 * zoom,
+                    viewport_height / 2.0 - (min_y + max_y) / 2.0 * zoom,
+                ];
+            }
+        }
+        "select-all" => {
+            let snapshot = application.snapshot.clone();
+            application.view.select_all_nodes(&snapshot);
+            application.status = application.tf(
+                "status.selected_count",
+                &[("count", application.view.selected_nodes.len().to_string())],
+            );
+        }
+        "select-none" => {
+            application.view.clear_selection();
+            application.status = application.t("status.selection_cleared");
+        }
+        "invert-selection" => {
+            let snapshot = application.snapshot.clone();
+            application.view.invert_node_selection(&snapshot);
+            application.status = application.tf(
+                "status.selected_count",
+                &[("count", application.view.selected_nodes.len().to_string())],
+            );
+        }
+        "link-selected" => super::connections::link_selected_nodes(application),
         "toggle-thumbnail" => {
             application.view.thumbnail_mode = !application.view.thumbnail_mode;
             application.status = application.t("status.thumbnail_changed");
@@ -193,6 +244,26 @@ pub(crate) fn handle_action(window: &MainWindow, application: &mut Application, 
         "node-appearance-reset-name" => window.set_node_editor_custom_name("".into()),
         "node-appearance-reset-color" => window.set_node_editor_color("".into()),
         "node-appearance-save" => save_node_appearance(window, application),
+        "node-appearance-port-selected" => {
+            if let Some(node_id) = application.view.selected_nodes.iter().next().copied() {
+                if let Some(node) = application.source.graph().node(node_id) {
+                    let index = window.get_node_editor_port_index();
+                    let graph = application.source.graph();
+                    let ports: Vec<_> = node.ports.iter().filter_map(|id| graph.port(*id)).collect();
+                    if let Some(port) = ports.get(index.max(0) as usize) {
+                        let key = format!("{}
+{}", crate::model::node_layout_key(node), port.name);
+                        let custom = application
+                            .config
+                            .port_custom_names
+                            .get(&key)
+                            .cloned()
+                            .unwrap_or_default();
+                        window.set_node_editor_port_custom_name(custom.into());
+                    }
+                }
+            }
+        }
         "relay" => {
             let show = !window.get_show_relay();
             window.set_show_relay(show);
@@ -721,6 +792,33 @@ fn open_node_appearance(window: &MainWindow, application: &mut Application) {
             .unwrap_or_default()
             .into(),
     );
+    // Port rename mirrors upstream: one row per real port of the node, keyed
+    // by the stable layout identity so the label survives restarts.
+    let node_key = crate::model::node_layout_key(node);
+    let graph = application.source.graph();
+    let port_names: Vec<slint::SharedString> = node
+        .ports
+        .iter()
+        .filter_map(|id| graph.port(*id))
+        .map(|port| port.name.clone().into())
+        .collect();
+    let model = std::rc::Rc::new(slint::VecModel::from(port_names));
+    window.set_node_editor_port_names(slint::ModelRc::from(model));
+    window.set_node_editor_port_index(if node.ports.is_empty() { -1 } else { 0 });
+    let first_custom = node
+        .ports
+        .first()
+        .and_then(|id| graph.port(*id))
+        .and_then(|port| {
+            application
+                .config
+                .port_custom_names
+                .get(&format!("{}
+{}", node_key, port.name))
+        })
+        .cloned()
+        .unwrap_or_default();
+    window.set_node_editor_port_custom_name(first_custom.into());
     window.set_show_node_editor(true);
 }
 
@@ -763,6 +861,27 @@ fn save_node_appearance(window: &MainWindow, application: &mut Application) {
         .node_view_by_name
         .insert(node_layout_key(node), appearance.clone());
     application.view.set_local_appearance(node_id, appearance);
+
+    let port_index = window.get_node_editor_port_index();
+    if port_index >= 0 {
+        let node_key = crate::model::node_layout_key(node);
+        let graph = application.source.graph();
+        let ports: Vec<_> = node
+            .ports
+            .iter()
+            .filter_map(|id| graph.port(*id))
+            .collect();
+        if let Some(port) = ports.get(port_index as usize) {
+            let key = format!("{}
+{}", node_key, port.name);
+            let custom = window.get_node_editor_port_custom_name().trim().to_owned();
+            if custom.is_empty() || custom == port.name {
+                application.config.port_custom_names.remove(&key);
+            } else {
+                application.config.port_custom_names.insert(key, custom);
+            }
+        }
+    }
     window.set_show_node_editor(false);
     application.status = application.t("status.node_appearance_saved");
 }

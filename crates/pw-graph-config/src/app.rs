@@ -37,6 +37,21 @@ pub struct AppConfig {
     pub panel_text_scale: f32,
     /// Multiplier for node titles, port labels, and node counters.
     pub node_text_scale: f32,
+    /// Node names or titles (case-insensitive regular expressions) that never
+    /// appear on the graph, mirroring upstream qpwgraph's Filter option.
+    #[serde(default)]
+    pub hidden_node_patterns: Vec<String>,
+    /// Node name or title prefixes (case-insensitive regular expressions)
+    /// whose matches count as the same node during patchbay scan, mirroring
+    /// upstream qpwgraph's Merger option.
+    #[serde(default)]
+    pub merger_node_patterns: Vec<String>,
+    /// Custom port labels keyed by `<node layout key>` and the port name
+    /// joined with a newline separator, mirroring
+    /// upstream qpwgraph's port rename. Layout keys are identity-based so the
+    /// rename survives application restarts the same way node renames do.
+    #[serde(default)]
+    pub port_custom_names: std::collections::BTreeMap<String, String>,
     pub media_filter: String,
     /// Case-insensitive text used to hide non-matching nodes and ports.
     pub graph_search: String,
@@ -281,6 +296,9 @@ impl Default for AppConfig {
             ui_text_scale: 1.10,
             panel_text_scale: 1.20,
             node_text_scale: 1.15,
+            hidden_node_patterns: Vec::new(),
+            merger_node_patterns: Vec::new(),
+            port_custom_names: std::collections::BTreeMap::new(),
             media_filter: "all".into(),
             graph_search: String::new(),
             sort_type: "name".into(),

@@ -6,7 +6,7 @@
 
 use super::model::{PatchConnection, Patchbay, PatchbayResolution, ReconcileReport};
 use super::selectors::{
-    connection_selectors, legacy_selector, resolve_selector, selectors_equivalent,
+    connection_selectors, legacy_selector, resolve_selector_with_mergers, selectors_equivalent,
 };
 use pw_graph_backend::GraphDriver;
 use pw_graph_core::{Direction, EndpointResolution, Graph, NodeType, PortId, PortKey};
@@ -18,6 +18,8 @@ impl Patchbay {
             version: 2,
             name: name.into(),
             connections: Vec::new(),
+            merger_patterns: Vec::new(),
+            merger_regexes: Vec::new(),
         }
     }
 
@@ -61,6 +63,38 @@ impl Patchbay {
         };
         let output_selector = graph.port_key(output_port).map(|key| key.selector());
         let input_selector = graph.port_key(input_port).map(|key| key.selector());
+        // A rule that already resolves to this exact pair covers it even when
+        // the stored identity differs — merger patterns deliberately resolve
+        // across recreated node names. Adopting the live identity into that
+        // rule (instead of pushing a duplicate) keeps a later user disconnect
+        // able to remove the only rule that would recreate the link.
+        let covering_index = (0..self.connections.len()).find(|&index| {
+            matches!(
+                self.resolve_rule(graph, index),
+                PatchbayResolution::Resolved { output, input }
+                    if output == output_port && input == input_port
+            )
+        });
+        if let Some(index) = covering_index.filter(|&index| {
+            let connection = &self.connections[index];
+            !(connection.output_port == output_port && connection.input_port == input_port)
+        }) {
+            let connection = &mut self.connections[index];
+            connection.pinned |= pinned;
+            connection.output_port = output_port;
+            connection.input_port = input_port;
+            connection.node_type = output_node.node_type;
+            connection.output_node_type = Some(output_node.node_type);
+            connection.input_node_type = Some(input_node.node_type);
+            connection.port_type = output.port_type;
+            connection.output_node = output_node.name.clone();
+            connection.output_name = output.name.clone();
+            connection.input_node = input_node.name.clone();
+            connection.input_name = input.name.clone();
+            connection.output_selector = output_selector.clone();
+            connection.input_selector = input_selector.clone();
+            return;
+        }
         if let Some(connection) = self.connections.iter_mut().find(|connection| {
             let selector_match = connection
                 .output_selector
@@ -177,6 +211,8 @@ impl Patchbay {
         Self {
             version: self.version,
             name: self.name.clone(),
+            merger_patterns: self.merger_patterns.clone(),
+            merger_regexes: self.merger_regexes.clone(),
             connections: self
                 .connections
                 .iter()
@@ -225,24 +261,26 @@ impl Patchbay {
                 }
             };
         }
-        let output = resolve_selector(graph, connection.output_selector.as_ref(), || {
-            legacy_selector(
-                connection.output_node.clone(),
-                connection.output_name.clone(),
-                Direction::Source,
-                connection.port_type,
-                connection.effective_output_node_type(),
-            )
-        });
-        let input = resolve_selector(graph, connection.input_selector.as_ref(), || {
-            legacy_selector(
-                connection.input_node.clone(),
-                connection.input_name.clone(),
-                Direction::Sink,
-                connection.port_type,
-                connection.effective_input_node_type(),
-            )
-        });
+        let output =
+            resolve_selector_with_mergers(graph, connection.output_selector.as_ref(), || {
+                legacy_selector(
+                    connection.output_node.clone(),
+                    connection.output_name.clone(),
+                    Direction::Source,
+                    connection.port_type,
+                    connection.effective_output_node_type(),
+                )
+            }, &self.merger_regexes);
+        let input =
+            resolve_selector_with_mergers(graph, connection.input_selector.as_ref(), || {
+                legacy_selector(
+                    connection.input_node.clone(),
+                    connection.input_name.clone(),
+                    Direction::Sink,
+                    connection.port_type,
+                    connection.effective_input_node_type(),
+                )
+            }, &self.merger_regexes);
         match (output, input) {
             (
                 EndpointResolution::Exact(output) | EndpointResolution::UniqueFallback(output),

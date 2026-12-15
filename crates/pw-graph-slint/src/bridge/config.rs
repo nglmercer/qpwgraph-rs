@@ -35,6 +35,10 @@ pub(crate) fn read_window_state(window: &MainWindow, application: &mut Applicati
     application.config.patchbay_toolbar = window.get_show_patchbay_toolbar();
     application.config.repel_overlapping_nodes = window.get_repel_overlaps();
     application.config.connect_through_nodes = window.get_connect_through();
+    application.config.hidden_node_patterns =
+        parse_pattern_list(&window.get_hidden_node_patterns());
+    application.config.merger_node_patterns =
+        parse_pattern_list(&window.get_merger_node_patterns());
     application.config.thumbnail_view = application.view.thumbnail_mode;
     application.config.ui_text_scale = window.get_ui_text_scale().clamp(0.8, 2.0);
     application.config.panel_text_scale = window.get_panel_text_scale().clamp(0.8, 2.0);
@@ -229,6 +233,41 @@ fn relay_receive_sink(selector: &str) -> RelayReceiveSink {
                 .to_owned(),
         ),
     }
+}
+
+/// Split the comma-separated preferences field into individual patterns.
+/// Commas are the separator rather than whitespace because regexes use
+/// spaces legitimately (`my app .*`), but commas inside character classes
+/// (`[a,b]`) and repeat counts (`{1,3}`) are part of the regex itself, so
+/// the split tracks bracket depth instead of splitting on every comma.
+pub(crate) fn parse_pattern_list(text: &str) -> Vec<String> {
+    let mut patterns = Vec::new();
+    let mut current = String::new();
+    let mut class_depth = 0u32;
+    let mut brace_depth = 0u32;
+    for ch in text.chars() {
+        match ch {
+            '[' if brace_depth == 0 => class_depth += 1,
+            ']' if class_depth > 0 => class_depth -= 1,
+            '{' if class_depth == 0 => brace_depth += 1,
+            '}' if brace_depth > 0 => brace_depth -= 1,
+            ',' if class_depth == 0 && brace_depth == 0 => {
+                let trimmed = current.trim();
+                if !trimmed.is_empty() {
+                    patterns.push(trimmed.to_owned());
+                }
+                current.clear();
+                continue;
+            }
+            _ => {}
+        }
+        current.push(ch);
+    }
+    let trimmed = current.trim();
+    if !trimmed.is_empty() {
+        patterns.push(trimmed.to_owned());
+    }
+    patterns
 }
 
 fn sync_config(application: &mut Application) {

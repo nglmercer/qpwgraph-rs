@@ -9,6 +9,7 @@ authors.workspace = true
 publish = false
 
 [dependencies]
+regex.workspace = true
 pw-graph-backend = { path = "../pw-graph-backend" }
 pw-graph-core = { path = "../pw-graph-core" }
 pw-graph-utils = { path = "../pw-graph-utils" }
