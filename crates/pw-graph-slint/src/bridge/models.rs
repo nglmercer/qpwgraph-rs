@@ -48,12 +48,7 @@ fn sync_pattern_field(
     current: slint::SharedString,
     setter: impl Fn(&MainWindow, String),
 ) {
-    let parsed: Vec<String> = current
-        .split(',')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .map(str::to_string)
-        .collect();
+    let parsed = super::config::parse_pattern_list(&current);
     if parsed != configured {
         setter(window, configured.join(", "));
     }

@@ -237,13 +237,37 @@ fn relay_receive_sink(selector: &str) -> RelayReceiveSink {
 
 /// Split the comma-separated preferences field into individual patterns.
 /// Commas are the separator rather than whitespace because regexes use
-/// spaces legitimately (`my app .*`).
-fn parse_pattern_list(text: &str) -> Vec<String> {
-    text.split(',')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .map(str::to_string)
-        .collect()
+/// spaces legitimately (`my app .*`), but commas inside character classes
+/// (`[a,b]`) and repeat counts (`{1,3}`) are part of the regex itself, so
+/// the split tracks bracket depth instead of splitting on every comma.
+pub(crate) fn parse_pattern_list(text: &str) -> Vec<String> {
+    let mut patterns = Vec::new();
+    let mut current = String::new();
+    let mut class_depth = 0u32;
+    let mut brace_depth = 0u32;
+    for ch in text.chars() {
+        match ch {
+            '[' if brace_depth == 0 => class_depth += 1,
+            ']' if class_depth > 0 => class_depth -= 1,
+            '{' if class_depth == 0 => brace_depth += 1,
+            '}' if brace_depth > 0 => brace_depth -= 1,
+            ',' if class_depth == 0 && brace_depth == 0 => {
+                let trimmed = current.trim();
+                if !trimmed.is_empty() {
+                    patterns.push(trimmed.to_owned());
+                }
+                current.clear();
+                continue;
+            }
+            _ => {}
+        }
+        current.push(ch);
+    }
+    let trimmed = current.trim();
+    if !trimmed.is_empty() {
+        patterns.push(trimmed.to_owned());
+    }
+    patterns
 }
 
 fn sync_config(application: &mut Application) {
