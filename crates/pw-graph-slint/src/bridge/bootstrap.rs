@@ -49,8 +49,13 @@ pub(super) fn bootstrap_application(args: &Args) -> (Rc<RefCell<Application>>, M
     restore_node_positions(&mut source, &config);
     let patchbay_file = selected_patchbay_path(&config);
     let patchbay_activated = config.patchbay_activated;
-    let patchbay = Patchbay::load_from(&patchbay_file)
+    let mut patchbay = Patchbay::load_from(&patchbay_file)
         .unwrap_or_else(|_| Patchbay::new(patchbay_file.display().to_string()));
+    // Merger patterns must be in place before the first activation and the
+    // effect-route restore: both resolve rules, and doing either one without
+    // the merger list would leave generalized nodes disconnected until some
+    // unrelated change triggered another pass.
+    patchbay.set_merger_patterns(config.merger_node_patterns.clone());
     restore_standalone_effects(&mut source, &config, &mut status, &i18n);
     if config.patchbay_activated {
         match patchbay.activate(
