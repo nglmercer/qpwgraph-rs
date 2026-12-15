@@ -545,11 +545,15 @@ pub(crate) fn link_selected_nodes(application: &mut Application) {
         return;
     }
     let mut ordered: Vec<_> = application.view.selected_nodes.iter().copied().collect();
+    // Order by the positions the canvas shows, not the backend's: arranged or
+    // loaded layouts live in the view's effective positions, and the visible
+    // left-to-right order is what the user means by the selection order.
     let positions = |id: pw_graph_core::NodeId| {
         application
-            .source
-            .graph()
-            .node(id)
+            .snapshot
+            .nodes
+            .iter()
+            .find(|node| node.node_id == id)
             .map(|node| node.position)
             .unwrap_or([0.0, 0.0])
     };
