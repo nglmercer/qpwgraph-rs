@@ -4,6 +4,8 @@
 //! applied only after a processor has produced its output, which means a
 //! user's boost cannot make the denoiser's input noise louder.
 
+pub(crate) use qpw_dsp::rms_db;
+
 const AUTO_GAIN_MIN_DB: f32 = 0.0;
 const AUTO_GAIN_MAX_DB: f32 = 6.0;
 const AUTO_GAIN_ATTACK_MS: f32 = 200.0;
@@ -64,14 +66,8 @@ impl GainCompensation {
         }
 
         if !self.automatic {
-            let gain = 10.0_f32.powf(self.output_gain_db / 20.0);
-            for sample in buffer {
-                *sample = if sample.is_finite() {
-                    (*sample * gain).clamp(-1.0, 1.0)
-                } else {
-                    0.0
-                };
-            }
+            // Providers constrain the knob to the supported DSP range.
+            let _ = qpw_dsp::apply_gain_db(buffer, self.output_gain_db);
             return;
         }
 
@@ -92,39 +88,8 @@ impl GainCompensation {
             self.automatic_gain_db = self
                 .automatic_gain_db
                 .clamp(AUTO_GAIN_MIN_DB, AUTO_GAIN_MAX_DB);
-            let gain = 10.0_f32.powf((self.output_gain_db + self.automatic_gain_db) / 20.0);
-
-            for sample in frame {
-                *sample = if sample.is_finite() {
-                    (*sample * gain).clamp(-1.0, 1.0)
-                } else {
-                    0.0
-                };
-            }
+            let _ = qpw_dsp::apply_gain_db(frame, self.output_gain_db + self.automatic_gain_db);
         }
-    }
-}
-
-/// Return the RMS level in dBFS for an interleaved buffer.
-pub(crate) fn rms_db(samples: &[f32]) -> f32 {
-    if samples.is_empty() {
-        return RMS_FLOOR_DB;
-    }
-
-    let mut sum = 0.0_f64;
-    for &sample in samples {
-        let sample = if sample.is_finite() {
-            f64::from(sample)
-        } else {
-            0.0
-        };
-        sum += sample * sample;
-    }
-    let rms = (sum / samples.len() as f64).sqrt() as f32;
-    if rms > 0.0 && rms.is_finite() {
-        (20.0 * rms.log10()).max(RMS_FLOOR_DB)
-    } else {
-        RMS_FLOOR_DB
     }
 }
 

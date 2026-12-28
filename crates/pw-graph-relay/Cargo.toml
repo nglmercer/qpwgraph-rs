@@ -10,6 +10,7 @@ publish = false
 description = "Networked audio relay engine: wire protocol, transport, pairing, and sessions"
 
 [dependencies]
+qpw-audio.workspace = true
 hmac.workspace = true
 sha2.workspace = true
 hkdf.workspace = true

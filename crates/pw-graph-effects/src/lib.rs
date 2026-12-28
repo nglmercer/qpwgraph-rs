@@ -16,6 +16,9 @@ use std::sync::Arc;
 use thiserror::Error;
 
 mod adaptive_noise;
+#[cfg(test)]
+mod allocations;
+mod dsp;
 mod gain;
 mod hush_delay;
 mod hush_diagnostics;
@@ -28,6 +31,7 @@ pub mod lifecycle;
 pub mod resources;
 pub mod wasm;
 pub use adaptive_noise::AdaptiveNoiseSuppressor;
+pub use dsp::{COMPRESSOR_ID, GAIN_ID, HIGH_PASS_ID, LIMITER_ID, LOW_PASS_ID, PARAMETRIC_EQ_ID};
 pub use hush_diagnostics::{
     classify_health, HushDiagnostics, HushDiagnosticsSnapshot, HushHealthInput, HushHealthWindow,
 };
@@ -307,6 +311,45 @@ impl AudioSpec {
         }
         Ok(())
     }
+
+    fn dsp_format(self) -> Result<qpw_dsp::AudioFormat, EffectError> {
+        self.validate()?;
+        qpw_dsp::AudioFormat::new(self.sample_rate, self.channels).map_err(|_| {
+            EffectError::InvalidAudioSpec {
+                sample_rate: self.sample_rate,
+                channels: self.channels,
+                max_frames: self.max_frames,
+            }
+        })
+    }
+
+    fn validate_block(self, block: &[f32], frames: u32) -> Result<(), EffectError> {
+        if frames > self.max_frames {
+            return Err(EffectError::FrameLimitExceeded {
+                frames,
+                max_frames: self.max_frames,
+            });
+        }
+        let expected = (frames as usize)
+            .checked_mul(usize::from(self.channels))
+            .ok_or(EffectError::InternalBufferOverflow)?;
+        if block.len() != expected {
+            return Err(EffectError::InvalidBufferLength {
+                actual: block.len(),
+                expected,
+            });
+        }
+        Ok(())
+    }
+}
+
+// Preserve finite samples exactly, including floating-point headroom.
+fn bypass_block(buffer: &mut [f32]) {
+    for sample in buffer {
+        if !sample.is_finite() {
+            *sample = 0.0;
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -336,6 +379,11 @@ pub enum EffectError {
         channels: u16,
         max_frames: u32,
     },
+    #[error(transparent)]
+    Dsp(#[from] qpw_dsp::DspError),
+    #[cfg(feature = "wasm")]
+    #[error(transparent)]
+    WasmProcess(wasm::WasmFault),
     #[error("effect has not been prepared")]
     NotPrepared,
     #[error("audio buffer has {actual} samples, expected {expected}")]
@@ -424,6 +472,32 @@ pub trait EffectProcessor: Send {
     fn reset(&mut self);
 }
 
+/// The router can run any provider through the portable processor contract.
+/// Preparation, parameters and provider-specific diagnostics stay in the SDK.
+impl qpw_effects::Processor for dyn EffectProcessor + '_ {
+    type Error = EffectError;
+
+    fn process(&mut self, block: &mut [f32], frames: u32) -> Result<(), Self::Error> {
+        EffectProcessor::process(self, block, frames)
+    }
+
+    fn set_host_bypass(&mut self, bypassed: bool) -> bool {
+        EffectProcessor::set_host_bypass(self, bypassed)
+    }
+
+    fn set_channel_mask(&mut self, mask: u16) {
+        EffectProcessor::set_channel_mask(self, mask);
+    }
+
+    fn has_failed(&self) -> bool {
+        EffectProcessor::has_failed(self)
+    }
+
+    fn reset(&mut self) {
+        EffectProcessor::reset(self);
+    }
+}
+
 /// A source of effect instances and the metadata needed to negotiate them.
 ///
 /// The provider owns the non-realtime construction boundary.  The default
@@ -480,6 +554,7 @@ pub struct EffectHost {
 impl EffectHost {
     pub fn new() -> Self {
         let mut host = Self::default();
+        dsp::register(&mut host);
         host.register(Box::new(NoiseGateFactory));
         host.register(Box::new(AdaptiveNoiseSuppressorFactory));
         host.register(hush_noise::HushNoiseSuppressor::factory());
@@ -721,28 +796,23 @@ impl EffectProvider for NoiseGateFactory {
 #[derive(Clone, Debug)]
 pub struct NoiseGate {
     descriptor: EffectDescriptor,
-    spec: Option<AudioSpec>,
-    threshold_db: f32,
-    attack_ms: f32,
-    hold_ms: f32,
-    release_ms: f32,
+    prepared: Option<(AudioSpec, qpw_dsp::NoiseGate)>,
+    settings: qpw_dsp::GateSettings,
     bypass: bool,
-    gain: f32,
-    hold_frames: u32,
 }
 
 impl Default for NoiseGate {
     fn default() -> Self {
         Self {
             descriptor: noise_gate_descriptor(),
-            spec: None,
-            threshold_db: -45.0,
-            attack_ms: 5.0,
-            hold_ms: 40.0,
-            release_ms: 120.0,
+            prepared: None,
+            settings: qpw_dsp::GateSettings {
+                threshold_db: -45.0,
+                attack_ms: 5.0,
+                hold_ms: 40.0,
+                release_ms: 120.0,
+            },
             bypass: false,
-            gain: 0.0,
-            hold_frames: 0,
         }
     }
 }
@@ -755,14 +825,6 @@ impl NoiseGate {
             .find(|parameter| parameter.id == id)
             .map(|parameter| (parameter.minimum, parameter.maximum))
     }
-
-    fn coefficient(milliseconds: f32, sample_rate: u32) -> f32 {
-        if milliseconds <= 0.0 {
-            0.0
-        } else {
-            (-1.0 / (milliseconds * 0.001 * sample_rate as f32)).exp()
-        }
-    }
 }
 
 impl EffectProcessor for NoiseGate {
@@ -771,71 +833,20 @@ impl EffectProcessor for NoiseGate {
     }
 
     fn prepare(&mut self, spec: AudioSpec) -> Result<(), EffectError> {
-        spec.validate()?;
-        self.spec = Some(spec);
-        self.gain = 0.0;
-        self.hold_frames = 0;
+        let format = spec.dsp_format()?;
+        let gate = qpw_dsp::NoiseGate::new(format, self.settings)?;
+        self.prepared = Some((spec, gate));
         Ok(())
     }
 
     fn process(&mut self, buffer: &mut [f32], frames: u32) -> Result<(), EffectError> {
-        let Some(spec) = self.spec.as_ref() else {
-            return Err(EffectError::NotPrepared);
-        };
-        if frames > spec.max_frames {
-            return Err(EffectError::FrameLimitExceeded {
-                frames,
-                max_frames: spec.max_frames,
-            });
-        }
-        let expected = frames as usize * spec.channels as usize;
-        if buffer.len() != expected {
-            return Err(EffectError::InvalidBufferLength {
-                actual: buffer.len(),
-                expected,
-            });
-        }
-        // Bypass is transparent for valid samples, but a malformed sample is
-        // still replaced with digital silence. This keeps the standalone SDK
-        // contract consistent with the PipeWire host's realtime sanitizer.
+        let (spec, gate) = self.prepared.as_mut().ok_or(EffectError::NotPrepared)?;
+        spec.validate_block(buffer, frames)?;
         if self.bypass {
-            for sample in buffer {
-                if !sample.is_finite() {
-                    *sample = 0.0;
-                }
-            }
+            bypass_block(buffer);
             return Ok(());
         }
-
-        let threshold = 10.0_f32.powf(self.threshold_db / 20.0);
-        let attack = Self::coefficient(self.attack_ms, spec.sample_rate);
-        let release = Self::coefficient(self.release_ms, spec.sample_rate);
-        let hold_limit = (self.hold_ms * 0.001 * spec.sample_rate as f32) as u32;
-        let channels = spec.channels as usize;
-
-        for frame in buffer.chunks_exact_mut(channels) {
-            let mut level = 0.0_f32;
-            for sample in frame.iter_mut() {
-                if !sample.is_finite() {
-                    *sample = 0.0;
-                }
-                level = level.max(sample.abs());
-            }
-
-            if level >= threshold {
-                self.hold_frames = hold_limit;
-                self.gain = 1.0 - (1.0 - self.gain) * attack;
-            } else if self.hold_frames > 0 {
-                self.hold_frames -= 1;
-            } else {
-                self.gain *= release;
-            }
-
-            for sample in frame {
-                *sample *= self.gain;
-            }
-        }
-        Ok(())
+        gate.process(buffer).map_err(EffectError::Dsp)
     }
 
     fn set_parameter(&mut self, id: &str, value: f32) -> Result<(), EffectError> {
@@ -850,10 +861,10 @@ impl EffectProcessor for NoiseGate {
         }
         let value = value.clamp(minimum, maximum);
         match id {
-            NOISE_GATE_THRESHOLD => self.threshold_db = value,
-            NOISE_GATE_ATTACK => self.attack_ms = value,
-            NOISE_GATE_HOLD => self.hold_ms = value,
-            NOISE_GATE_RELEASE => self.release_ms = value,
+            NOISE_GATE_THRESHOLD => self.settings.threshold_db = value,
+            NOISE_GATE_ATTACK => self.settings.attack_ms = value,
+            NOISE_GATE_HOLD => self.settings.hold_ms = value,
+            NOISE_GATE_RELEASE => self.settings.release_ms = value,
             NOISE_GATE_BYPASS => {
                 let bypass = value >= 0.5;
                 if self.bypass != bypass {
@@ -863,12 +874,16 @@ impl EffectProcessor for NoiseGate {
             }
             _ => unreachable!("descriptor and parameter match are kept together"),
         }
+        if let Some((_, gate)) = &mut self.prepared {
+            gate.configure(self.settings)?;
+        }
         Ok(())
     }
 
     fn reset(&mut self) {
-        self.gain = 0.0;
-        self.hold_frames = 0;
+        if let Some((_, gate)) = &mut self.prepared {
+            gate.reset();
+        }
     }
 }
 
@@ -901,6 +916,30 @@ mod tests {
         })
         .unwrap();
         gate
+    }
+
+    #[test]
+    fn portable_host_runs_an_sdk_gate_and_restores_invalid_blocks() {
+        let mut gate: Box<dyn EffectProcessor> = Box::new(prepared_gate());
+        let mut block = [0.001; 2];
+        let mut dry = [0.0; 2];
+        assert!(qpw_effects::process_guarded(
+            gate.as_mut(),
+            false,
+            &mut block,
+            &mut dry,
+            1
+        ));
+        assert_eq!(block, [0.0; 2]);
+        block.fill(0.75);
+        assert!(!qpw_effects::process_guarded(
+            gate.as_mut(),
+            false,
+            &mut block,
+            &mut dry,
+            2
+        ));
+        assert_eq!(block, [0.75; 2]);
     }
 
     #[test]

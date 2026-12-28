@@ -147,6 +147,10 @@ pub trait AudioSink: Send {
 /// returned before anything is mutated.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum RouterError {
+    #[error("a reconnected endpoint changed format")]
+    ChangedFormat,
+    #[error("invalid audio matrix: {0}")]
+    Matrix(#[from] qpw_audio::AudioError),
     #[error("no audio source is registered as {0:?}")]
     UnknownSource(SourceId),
     #[error("no audio destination is registered as {0:?}")]

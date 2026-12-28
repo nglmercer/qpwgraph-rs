@@ -1,10 +1,8 @@
 //! Validate a complete route table, then allocate its conversion and mix buffers.
 
-use super::{
-    Branch, ChannelMap, Destination, Mix, Route, RouteId, RouteSpec, RouteTable, RouterCore,
-    RouterError, SinkId, VariableResampler,
-};
+use super::{Branch, Matrix, Mix, Route, RouteId, RouteSpec, RouteTable, RouterCore, RouterError};
 use crate::router::{MeterReading, RouteMetrics};
+use qpw_router::Target;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -92,65 +90,56 @@ impl RouterCore {
     /// depends on for reroute.
     pub fn set_routes(&mut self, specs: &[RouteSpec]) -> Result<(), RouterError> {
         self.validate_routes(specs)?;
-        // Mix accumulators are keyed by sink and shared by every route that
-        // feeds it, which is what makes several sources into one destination
-        // a mix instead of a race.
-        let mut mix_index: BTreeMap<SinkId, usize> = BTreeMap::new();
+        let mut matrix = Matrix::new(self.config.block_frames)?;
+        let mut mix_index = BTreeMap::new();
         let mut mixes: Vec<Mix> = Vec::new();
+        let mut lanes = Vec::new();
+        for (route, spec) in specs.iter().enumerate() {
+            let format = self.sources[&spec.source].format;
+            let input = qpw_audio::AudioFormat::try_from(format)?;
+            if !spec.gain.is_finite() {
+                return Err(qpw_audio::AudioError::InvalidGain.into());
+            }
+            for branch in &spec.branches {
+                if !branch.gain.is_finite() {
+                    return Err(qpw_audio::AudioError::InvalidGain.into());
+                }
+                let mut targets = Vec::with_capacity(branch.destinations.len());
+                for destination in &branch.destinations {
+                    let sink = destination.sink;
+                    let format = self.sinks[&sink].format;
+                    let output_format = qpw_audio::AudioFormat::try_from(format)?;
+                    let output = *mix_index.entry(sink).or_insert_with(|| {
+                        mixes.push(Mix {
+                            sink,
+                            channels: format.channels,
+                            contributors: Vec::new(),
+                        });
+                        matrix.add_output(output_format)
+                    });
+                    mixes[output].contributors.push(route);
+                    targets.push(Target {
+                        output,
+                        gain: destination.gain,
+                    });
+                }
+                lanes.push(matrix.add_branch(input, &targets)?);
+            }
+        }
+        let mut lanes = lanes.into_iter();
         let mut routes = Vec::with_capacity(specs.len());
-
         for spec in specs {
             let source_format = self.sources[&spec.source].format;
             let block_samples = source_format.samples(self.config.block_frames);
             let mut branches = Vec::with_capacity(spec.branches.len());
             for (index, branch) in spec.branches.iter().enumerate() {
-                let mut destinations = Vec::with_capacity(branch.destinations.len());
-                for destination in &branch.destinations {
-                    let sink_format = self.sinks[&destination.sink].format;
-                    let max_out_frames =
-                        source_format.resampled_capacity(sink_format, self.config.block_frames);
-                    let mix = *mix_index.entry(destination.sink).or_insert_with(|| {
-                        mixes.push(Mix {
-                            sink: destination.sink,
-                            buffer: Vec::new(),
-                            frames: 0,
-                            channels: sink_format.channels,
-                            contributors: Vec::new(),
-                        });
-                        mixes.len() - 1
-                    });
-                    // The accumulator has to hold the loudest demand of any
-                    // route feeding it, not just this one.
-                    let wanted = sink_format.samples(max_out_frames);
-                    if mixes[mix].buffer.len() < wanted {
-                        mixes[mix].buffer.resize(wanted, 0.0);
-                    }
-                    mixes[mix]
-                        .contributors
-                        .push((routes.len(), index, destinations.len()));
-                    destinations.push(Destination {
-                        mix,
-                        gain: destination.gain,
-                        map: ChannelMap::between(source_format.channels, sink_format.channels),
-                        // Keep unused interpolation input ahead of the next block.
-                        staging: vec![0.0; sink_format.samples(self.config.block_frames * 2)],
-                        staged_frames: 0,
-                        converted: vec![0.0; wanted],
-                        resampler: VariableResampler::new(
-                            source_format.sample_rate,
-                            sink_format.sample_rate,
-                            sink_format.channels,
-                        ),
-                    });
-                }
-
                 // Meters survive a route table replacement, so a reroute does
                 // not blank the UI's level bars.
                 let meter = Arc::clone(self.meters.entry((spec.id, index)).or_default());
                 branches.push(Branch {
                     processors: branch.processors.clone(),
                     gain: branch.gain,
-                    destinations,
+                    lane: lanes.next().expect("one lane per validated branch"),
                     block: vec![0.0; block_samples],
                     fallback: if branch.processors.is_empty() {
                         Vec::new()
@@ -178,7 +167,17 @@ impl RouterCore {
             });
         }
 
-        self.table = RouteTable { routes, mixes };
+        self.report.lost.clear();
+        self.report.lost.reserve(routes.len());
+        self.pending.retain(|_, pending| *pending);
+        for route in &routes {
+            self.pending.entry(route.id).or_default();
+        }
+        self.table = RouteTable {
+            routes,
+            mixes,
+            matrix,
+        };
         // Meters for branches that no longer exist would otherwise keep
         // reporting the last level they saw.
         let live_branches = self.live_branches();

@@ -1,17 +1,14 @@
 use crate::service::ServiceState;
+use pw_graph_app_core::video::PreviewTarget;
 use pw_graph_backend::video::{
-    ScreenCastRequest, ScreenCastSource, VideoFilterRequest, VirtualDisplayRequest,
+    ScreenCastRequest, ScreenCastSource, VideoDriver, VirtualDisplayRequest,
 };
 
 pub(super) fn preview_response(
-    state: &ServiceState,
+    driver: &dyn VideoDriver,
     target: &str,
 ) -> Result<(Option<String>, String), String> {
-    let preview = if target == "capture" {
-        state.backend.driver().screen_cast_preview()
-    } else {
-        state.backend.driver().video_preview(target)
-    };
+    let preview = PreviewTarget::from_key(target).and_then(|target| target.preview(driver));
     let Some(preview) = preview else {
         return Err("video preview is not available".to_owned());
     };
@@ -89,17 +86,9 @@ pub(super) fn create_filter(
         scale: scale.map(|[width, height]| pw_graph_video::filters::ScaleSize { width, height }),
     };
 
-    let existing = state.backend.driver().video_filters().len() + 1;
-    let request = VideoFilterRequest {
-        instance_id: format!("{filter_id}-{existing}"),
-        filter_id,
-        params,
-        position: [x.unwrap_or(260.0), y.unwrap_or(180.0)],
-    };
     state
-        .backend
-        .driver_mut()
-        .create_video_filter(request)
+        .video_filters
+        .create(state.backend.driver_mut(), filter_id, params, [x, y])
         .map(|_| ())
         .map_err(|error| error.to_string())
 }
@@ -143,7 +132,72 @@ pub(super) fn create_display(
 
 #[cfg(test)]
 mod tests {
-    use super::bmp_data_url;
+    use super::*;
+
+    #[test]
+    fn camera_target_uses_shared_frame_and_rejects_other_nodes() {
+        use pw_graph_backend::video::VideoPreviewHandle;
+        use pw_graph_core::NodeId;
+        use pw_graph_video::{VideoFrame, VideoPixelFormat, VideoSpec};
+        use std::sync::Arc;
+
+        struct Camera(VideoPreviewHandle);
+        impl VideoDriver for Camera {
+            fn camera_preview(&self, node: NodeId) -> Option<VideoPreviewHandle> {
+                (node.0 == u64::MAX).then(|| self.0.clone())
+            }
+        }
+
+        let driver = Camera(VideoPreviewHandle::new());
+        let key = PreviewTarget::Camera(NodeId(u64::MAX)).key();
+        assert_eq!(
+            preview_response(&driver, &key).unwrap(),
+            (None, "idle".into())
+        );
+        let spec = VideoSpec::new(1, 1, 30, 1, VideoPixelFormat::Rgba).unwrap();
+        let frame = Arc::new(VideoFrame::new(spec, vec![9, 2, 3, 255]).unwrap());
+        driver.0.publish_shared(frame.clone());
+        let (image, status) = preview_response(&driver, &key).unwrap();
+        assert_eq!(image.unwrap(), bmp_data_url(&frame).unwrap());
+        assert!(status.starts_with("1x1@30"));
+        assert!(Arc::ptr_eq(&frame, &driver.0.latest().unwrap()));
+        for invalid in ["camera:42", "camera:/dev/video0", "capture", "grayscale-1"] {
+            assert!(preview_response(&driver, invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn adding_a_filter_after_removal_keeps_snapshot_targets_unique() {
+        let (mut state, _) = ServiceState::open(pw_graph_app_core::BackendOptions {
+            demo: true,
+            ..Default::default()
+        });
+        let add = |state: &mut ServiceState| {
+            create_filter(state, "grayscale".into(), None, None, None, None).unwrap();
+        };
+        add(&mut state);
+        add(&mut state);
+        state
+            .backend
+            .driver_mut()
+            .remove_video_filter("grayscale-1")
+            .unwrap();
+        add(&mut state);
+        let snapshot = state.snapshot();
+        assert_eq!(snapshot.video_filters.len(), 2);
+        for filter in snapshot.video_filters {
+            let node = snapshot
+                .nodes
+                .iter()
+                .find(|node| node.id == filter.node_id)
+                .unwrap();
+            assert_eq!(
+                node.video_preview_target.as_ref(),
+                Some(&filter.instance_id)
+            );
+        }
+    }
+
     #[test]
     fn preview_bmp_uses_thumbnail_size_and_padded_bottom_up_rows() {
         use pw_graph_video::{VideoFrame, VideoPixelFormat, VideoSpec};

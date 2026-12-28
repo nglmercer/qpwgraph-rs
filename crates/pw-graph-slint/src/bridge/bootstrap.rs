@@ -126,6 +126,7 @@ pub(super) fn bootstrap_application(args: &Args) -> (Rc<RefCell<Application>>, M
         effect_media_tab: EffectMediaTab::Audio,
         effect_draft_enabled: true,
         effect_draft_parameters: BTreeMap::new(),
+        effect_sequence: Default::default(),
         pending_effect_tickets: BTreeMap::new(),
         effect_debug_name: String::new(),
         effect_debug_health: String::new(),
@@ -159,7 +160,7 @@ pub(super) fn bootstrap_application(args: &Args) -> (Rc<RefCell<Application>>, M
         #[cfg(feature = "relay")]
         relay_trusted_auto_attempt_at: None,
         #[cfg(feature = "relay")]
-        relay_trusted_candidate_failures: BTreeMap::new(),
+        relay_trusted_candidate_failures: Default::default(),
         #[cfg(feature = "relay")]
         relay_trusted_refused: BTreeSet::new(),
         #[cfg(feature = "relay")]

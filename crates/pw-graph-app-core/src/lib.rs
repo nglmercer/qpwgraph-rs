@@ -23,6 +23,11 @@ use pw_graph_backend::PipewireDriver;
 use pw_graph_backend::{WindowsAudioDriver, WindowsMidiDriver};
 
 mod composite;
+pub mod diagnostics;
+pub mod effects;
+#[cfg(feature = "relay")]
+pub mod relay;
+pub mod video;
 
 pub use composite::{route_for_ports, CompositeDriver};
 

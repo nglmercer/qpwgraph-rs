@@ -1,4 +1,5 @@
 use crate::source::ApplicationDriver;
+use pw_graph_app_core::effects::default_parameters;
 use pw_graph_backend::{
     EffectCreateRequest, EffectEvent, EffectInstance, EffectLoadStage, EffectTarget, GraphDriver,
 };
@@ -8,7 +9,6 @@ use pw_graph_i18n::I18n;
 use slint::{Model, ModelRc, SharedString, VecModel};
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use super::app::{set_app_feedback, Application, EffectMediaTab, PendingEffectUi};
@@ -16,14 +16,6 @@ use super::video as video_dialog;
 use super::{EffectOperationRow, EffectParameterRow, EffectRow, MainWindow};
 
 pub(crate) use super::effects_restore::{restore_inserted_effects, restore_standalone_effects};
-
-fn default_parameters(descriptor: &EffectDescriptor) -> BTreeMap<String, f32> {
-    descriptor
-        .parameters
-        .iter()
-        .map(|parameter| (parameter.id.clone(), parameter.default))
-        .collect()
-}
 
 fn available_descriptors(driver: &dyn GraphDriver) -> Vec<EffectDescriptor> {
     let descriptors = driver.effect_descriptors();
@@ -68,7 +60,20 @@ pub(crate) fn create_effect(window: &MainWindow, application: &mut Application) 
         return;
     }
 
-    let instance_id = unique_effect_id(application);
+    let instance_id = match application.effect_sequence.audio(
+        &descriptor.id,
+        &application.source.driver().effect_instances(),
+        &application.config,
+    ) {
+        Ok(id) => id,
+        Err(error) => {
+            application.status = application.tf(
+                "status.effect_create_failed",
+                &[("error", error.to_string())],
+            );
+            return;
+        }
+    };
     let parameters = application.effect_draft_parameters.clone();
     let enabled = application.effect_draft_enabled;
     let position = preferred_effect_position(application);
@@ -550,28 +555,6 @@ fn preferred_effect_position(application: &Application) -> [f32; 2] {
         .map(|node| node.position[0])
         .fold(0.0_f32, f32::max);
     [rightmost + 290.0, 180.0]
-}
-
-fn unique_effect_id(application: &Application) -> String {
-    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    loop {
-        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let id = format!("slint-effect-{sequence}");
-        if !application
-            .source
-            .driver()
-            .effect_instances()
-            .iter()
-            .any(|effect| effect.config.instance_id == id)
-            && !application
-                .config
-                .effects
-                .iter()
-                .any(|effect| effect.instance.instance_id == id)
-        {
-            return id;
-        }
-    }
 }
 
 pub(crate) fn effect_rows(source: &ApplicationDriver, i18n: &I18n) -> Vec<EffectRow> {

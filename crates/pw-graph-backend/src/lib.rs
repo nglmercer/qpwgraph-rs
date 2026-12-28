@@ -20,7 +20,7 @@ pub mod native;
 mod pipewire;
 /// PCM routing, processing, metering and recording.
 pub mod router;
-/// Linux video contracts: filters, screen capture, previews.
+/// Video contracts: filters, screen capture, previews.
 pub mod video;
 
 pub use api::*;
@@ -82,7 +82,7 @@ pub fn existing_connections(driver: &dyn GraphDriver) -> BTreeSet<(PortId, PortI
 }
 
 /// Create an idle direct driver. Opening a physical stream requires a link.
-pub fn open_native_media() -> BackendResult<Box<dyn GraphDriver>> {
+pub fn open_native_media() -> BackendResult<Box<dyn video::MediaGraphDriver>> {
     #[cfg(all(
         feature = "native-media",
         target_pointer_width = "64",

@@ -1,7 +1,6 @@
 use crate::service::relay::connections::{
-    clear_trusted_candidate_refused, connect_trusted_peer, connection_refused,
-    note_trusted_candidate_failure, note_trusted_candidate_refused, retry_pending_relay_reconnect,
-    schedule_relay_reconnect,
+    clear_trusted_candidate_refused, connect_trusted_peer, note_trusted_candidate_refused,
+    retry_pending_relay_reconnect, schedule_relay_reconnect,
 };
 use crate::service::relay::direction::{
     advance_relay_direction_switch, handle_relay_mode_resolved, poll_relay_direction_switch_timeout,
@@ -11,16 +10,17 @@ use crate::service::relay::{
     trusted_secret_for,
 };
 use crate::service::{RelaySessionPeerState, ServiceState};
-use pw_graph_config::RelayMode as ConfigRelayMode;
+use pw_graph_app_core::relay::{
+    config_mode, connection_refused, direction_mode, USB_POLL_INTERVAL,
+};
 use pw_graph_ui_protocol::UiRelayEnrollment;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub(in crate::service) fn poll_relay_usb_hotplug(state: &mut ServiceState) {
-    const POLL_INTERVAL: Duration = Duration::from_secs(1);
     if state
         .relay
         .usb_last_poll
-        .is_some_and(|last| last.elapsed() < POLL_INTERVAL)
+        .is_some_and(|last| last.elapsed() < USB_POLL_INTERVAL)
     {
         return;
     }
@@ -164,11 +164,7 @@ pub(in crate::service) fn relay_events_pending(state: &mut ServiceState) -> bool
                 mode,
                 ..
             } => {
-                let mode = match mode {
-                    pw_graph_backend::RelayMode::Emitter => ConfigRelayMode::Emitter,
-                    pw_graph_backend::RelayMode::Receiver => ConfigRelayMode::Receiver,
-                };
-                handle_relay_mode_resolved(state, id, generation, mode);
+                handle_relay_mode_resolved(state, id, generation, config_mode(mode));
             }
             pw_graph_backend::RelayEvent::DirectionResolved {
                 id,
@@ -176,25 +172,17 @@ pub(in crate::service) fn relay_events_pending(state: &mut ServiceState) -> bool
                 direction,
                 ..
             } => {
-                let mode = match direction {
-                    pw_graph_backend::RelayDirection::MobileToDesktop => ConfigRelayMode::Receiver,
-                    pw_graph_backend::RelayDirection::DesktopToMobile => ConfigRelayMode::Emitter,
-                };
-                handle_relay_mode_resolved(state, id, generation, mode);
+                handle_relay_mode_resolved(state, id, generation, direction_mode(direction));
             }
             pw_graph_backend::RelayEvent::SessionLost { id, reason } => {
                 state.relay.levels.remove(&id.0);
                 let manual = state.relay.manual_disconnects.remove(&id.0);
                 let session_peer = state.relay.session_peers.remove(&id.0);
-                let mut advance_switch = false;
-                if let Some(switch) = state.relay.direction_switch.as_mut() {
-                    if switch.sessions.remove(&id.0) {
-                        if switch.sessions.is_empty() && !switch.resolved {
-                            switch.resolved = true;
-                        }
-                        advance_switch = switch.resolved;
-                    }
-                }
+                let advance_switch = state
+                    .relay
+                    .direction_switch
+                    .as_mut()
+                    .is_some_and(|switch| switch.lost(id));
                 if state
                     .relay
                     .connecting
@@ -204,7 +192,11 @@ pub(in crate::service) fn relay_events_pending(state: &mut ServiceState) -> bool
                     if let Some(attempt) = state.relay.connecting.take() {
                         if !manual && attempt.trusted {
                             if let Some(peer_id) = attempt.peer_id {
-                                note_trusted_candidate_failure(state, &peer_id, &attempt.target);
+                                state.relay.trusted_candidate_failures.failed(
+                                    &peer_id,
+                                    &attempt.target,
+                                    Instant::now(),
+                                );
                                 if connection_refused(&reason) {
                                     note_trusted_candidate_refused(
                                         state,

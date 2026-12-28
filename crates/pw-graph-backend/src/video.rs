@@ -1,4 +1,4 @@
-//! Linux video backend contracts: filters, screen capture, and previews.
+//! Video backend contracts: filters, screen capture, and camera previews.
 //!
 //! Like [`crate::api::EffectDriver`], video support is layered beside the
 //! graph API: backends without video keep the default `Unsupported` answers.
@@ -188,6 +188,10 @@ pub struct VideoNodeInfo {
     pub preview_state: PreviewState,
 }
 
+/// Graphs that also expose video controls, including direct camera previews.
+pub trait MediaGraphDriver: crate::GraphDriver + VideoDriver {}
+impl<T: crate::GraphDriver + VideoDriver> MediaGraphDriver for T {}
+
 /// Video support layered beside [`crate::api::GraphDriver`].
 ///
 /// Default methods report `Unsupported` so non-Linux backends and builds
@@ -246,6 +250,12 @@ pub trait VideoDriver {
     /// Preview handle for a filter instance. Clones share the stream; polling
     /// never touches the realtime thread.
     fn video_preview(&self, _instance_id: &str) -> Option<VideoPreview> {
+        None
+    }
+
+    /// Observe an already connected camera. Requesting a preview must never
+    /// open a device and does not require filter or screen-capture support.
+    fn camera_preview(&self, _node: NodeId) -> Option<VideoPreview> {
         None
     }
 

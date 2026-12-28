@@ -12,14 +12,13 @@ mod routes;
 pub use contracts::*;
 
 use pw_graph_effects::{AudioSpec, EffectProcessor};
-use qpw_audio::resample::VariableResampler;
+use qpw_router::Matrix;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::diagnostics::RouteDiagnostics;
 use super::format::AudioFormat;
 use super::meter::MeterCell;
-use qpw_audio::dsp::ChannelMap;
 
 struct SourceSlot {
     source: Box<dyn AudioSource>,
@@ -39,27 +38,11 @@ struct ProcessorSlot {
     bypassed: bool,
 }
 
-/// One destination of a live route, with the buffers its conversion needs.
-struct Destination {
-    /// Index into the mix accumulators, resolved once at build time so the
-    /// cycle never searches a map.
-    mix: usize,
-    gain: f32,
-    map: ChannelMap,
-    /// Source-rate audio already in the sink's channel geometry, waiting for
-    /// the resampler. Carries the frames the resampler could not yet use.
-    staging: Vec<f32>,
-    staged_frames: usize,
-    /// Resampler output for this block.
-    converted: Vec<f32>,
-    resampler: VariableResampler,
-}
-
 /// One live processed path out of a route.
 struct Branch {
     processors: Vec<ProcessorId>,
     gain: f32,
-    destinations: Vec<Destination>,
+    lane: usize,
     /// This branch's own copy of the block, so its effects cannot reach a
     /// sibling branch's audio.
     block: Vec<f32>,
@@ -92,21 +75,28 @@ struct Route {
     diagnostics: Arc<RouteDiagnostics>,
 }
 
-/// One sink's accumulator for a block.
+/// Control identities associated with one output in the streaming matrix.
 struct Mix {
     sink: SinkId,
-    buffer: Vec<f32>,
-    frames: usize,
     channels: u16,
-    /// Route, branch and destination indices, fixed for this table's lifetime.
-    contributors: Vec<(usize, usize, usize)>,
+    contributors: Vec<usize>,
 }
 
 /// The installed route table plus its accumulators. Replaced as a unit.
-#[derive(Default)]
 struct RouteTable {
     routes: Vec<Route>,
     mixes: Vec<Mix>,
+    matrix: Matrix,
+}
+
+impl Default for RouteTable {
+    fn default() -> Self {
+        Self {
+            routes: Vec::new(),
+            mixes: Vec::new(),
+            matrix: Matrix::new(1).expect("valid empty table"),
+        }
+    }
 }
 
 /// The engine.
@@ -121,6 +111,9 @@ pub struct RouterCore {
     sinks: BTreeMap<SinkId, SinkSlot>,
     processors: BTreeMap<ProcessorId, ProcessorSlot>,
     table: RouteTable,
+    report: ProcessReport,
+    pending: BTreeMap<RouteId, bool>,
+    pub(super) timing: qpw_runtime::Timing,
     /// One meter per branch: a route with an effect on one path and none on
     /// another has two different levels to report.
     meters: BTreeMap<(RouteId, usize), Arc<MeterCell>>,
@@ -150,6 +143,27 @@ impl RouterCore {
             config,
             ..Self::default()
         }
+    }
+
+    pub(super) fn take_losses(&mut self) -> Vec<RouteId> {
+        let mut ids = Vec::new();
+        for (&id, pending) in &mut self.pending {
+            if std::mem::take(pending) {
+                ids.push(id);
+            }
+        }
+        ids
+    }
+
+    pub(super) fn retry_losses(&mut self, ids: Vec<RouteId>) {
+        for id in ids {
+            self.pending.insert(id, true);
+        }
+    }
+
+    /// Timing of the most recent paced block. Empty for a manually stepped core.
+    pub fn timing_snapshot(&self) -> qpw_runtime::Timing {
+        self.timing
     }
 
     pub fn config(&self) -> RouterConfig {
@@ -187,6 +201,60 @@ impl RouterCore {
         let format = sink.format();
         validate_format(format)?;
         self.sinks.insert(id, SinkSlot { sink, format });
+        Ok(())
+    }
+
+    /// Replace a stopped capture endpoint without rebuilding any other ring.
+    /// A different geometry needs a new route table and an explicit reconnect.
+    pub fn replace_source(
+        &mut self,
+        id: SourceId,
+        source: Box<dyn AudioSource>,
+    ) -> Result<(), RouterError> {
+        let slot = self
+            .sources
+            .get_mut(&id)
+            .ok_or(RouterError::UnknownSource(id))?;
+        if slot.format != source.format() {
+            return Err(RouterError::ChangedFormat);
+        }
+        slot.source = source;
+        if let Some(id) = self
+            .table
+            .routes
+            .iter()
+            .find(|r| r.source == id)
+            .map(|r| r.id)
+        {
+            self.reset_route(id)?;
+        }
+        Ok(())
+    }
+
+    /// Reconnect a stopped playback stream, preserving route identities.
+    pub fn replace_sink(
+        &mut self,
+        id: SinkId,
+        sink: Box<dyn AudioSink>,
+    ) -> Result<(), RouterError> {
+        let slot = self
+            .sinks
+            .get_mut(&id)
+            .ok_or(RouterError::UnknownSink(id))?;
+        if slot.format != sink.format() {
+            return Err(RouterError::ChangedFormat);
+        }
+        slot.sink = sink;
+        if let Some(mix) = self.table.mixes.iter().find(|m| m.sink == id) {
+            let routes: Vec<_> = mix
+                .contributors
+                .iter()
+                .map(|&i| self.table.routes[i].id)
+                .collect();
+            for route in routes {
+                self.reset_route(route)?;
+            }
+        }
         Ok(())
     }
 
@@ -263,7 +331,7 @@ impl RouterCore {
     /// Remove a destination, handing it back for disposal.
     pub fn remove_sink(&mut self, id: SinkId) -> Result<Box<dyn AudioSink>, RouterError> {
         if let Some(mix) = self.table.mixes.iter().find(|mix| mix.sink == id) {
-            let (route, _, _) = mix.contributors[0];
+            let route = mix.contributors[0];
             return Err(RouterError::StillRouted(self.table.routes[route].id));
         }
         self.sinks
@@ -344,10 +412,9 @@ impl RouterCore {
             slot.source.reset();
         }
         for branch in route.branches.iter_mut() {
-            for destination in branch.destinations.iter_mut() {
-                destination.resampler.reset();
-                destination.staged_frames = 0;
-                if let Some(slot) = self.sinks.get_mut(&self.table.mixes[destination.mix].sink) {
+            self.table.matrix.reset(branch.lane)?;
+            for output in self.table.matrix.targets(branch.lane) {
+                if let Some(slot) = self.sinks.get_mut(&self.table.mixes[output].sink) {
                     slot.sink.reset();
                 }
             }

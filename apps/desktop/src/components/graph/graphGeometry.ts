@@ -25,6 +25,7 @@ export function isRecorder(node: UiNode) {
 }
 
 export function hasVideoPanel(node: UiNode) {
+  if (node.nodeType === "NativeMedia") return !!node.videoPreviewTarget
   return node.ports.some((port) => port.portType === "Video")
 }
 

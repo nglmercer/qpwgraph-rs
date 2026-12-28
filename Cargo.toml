@@ -47,10 +47,15 @@ authors = ["qpwgraph-rs contributors"]
 opt-level = 3
 
 [workspace.dependencies]
-qpw-audio = { git = "https://github.com/nglmercer/qpw-media.git", rev = "69a6b4c7b542378cb60af4d45ffc1680ff7e9f11" }
-qpw-video = { git = "https://github.com/nglmercer/qpw-media.git", rev = "69a6b4c7b542378cb60af4d45ffc1680ff7e9f11" }
-qpw-native = { git = "https://github.com/nglmercer/qpw-media.git", rev = "69a6b4c7b542378cb60af4d45ffc1680ff7e9f11" }
-qpw-devices = { git = "https://github.com/nglmercer/qpw-media.git", rev = "69a6b4c7b542378cb60af4d45ffc1680ff7e9f11" }
+qpw-audio = { git = "https://github.com/nglmercer/qpw-media.git", rev = "fe4516846593ad53d5e0b92aa258605458213d41" }
+qpw-video = { git = "https://github.com/nglmercer/qpw-media.git", rev = "fe4516846593ad53d5e0b92aa258605458213d41" }
+qpw-native = { git = "https://github.com/nglmercer/qpw-media.git", rev = "fe4516846593ad53d5e0b92aa258605458213d41" }
+qpw-devices = { git = "https://github.com/nglmercer/qpw-media.git", rev = "fe4516846593ad53d5e0b92aa258605458213d41" }
+qpw-runtime = { git = "https://github.com/nglmercer/qpw-media.git", rev = "fe4516846593ad53d5e0b92aa258605458213d41" }
+qpw-router = { git = "https://github.com/nglmercer/qpw-media.git", rev = "fe4516846593ad53d5e0b92aa258605458213d41" }
+qpw-recording = { git = "https://github.com/nglmercer/qpw-media.git", rev = "fe4516846593ad53d5e0b92aa258605458213d41" }
+qpw-dsp = { git = "https://github.com/nglmercer/qpw-media.git", rev = "fe4516846593ad53d5e0b92aa258605458213d41" }
+qpw-effects = { git = "https://github.com/nglmercer/qpw-media.git", rev = "fe4516846593ad53d5e0b92aa258605458213d41" }
 base64 = "0.22"
 slint = { version = "=1.17.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software"] }
 slint-build = "=1.17.1"
@@ -66,7 +71,7 @@ windows = "0.62.2"
 windows-core = "0.62.2"
 hmac = "0.12"
 sha2 = "0.10"
-wasmi = { version = "2.0", default-features = false, features = ["std", "validate"] }
+wasmi = { version = "2.0", default-features = false, features = ["std", "validate", "portable-dispatch"] }
 hkdf = "0.12"
 spake2 = "0.4"
 chacha20poly1305 = "0.10"

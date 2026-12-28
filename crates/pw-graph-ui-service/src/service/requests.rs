@@ -37,7 +37,7 @@ pub(super) fn process_request(
     match request {
         UiRequest::GetSnapshot { .. } => Ok(()),
         UiRequest::GetVideoPreview { target, .. } => {
-            let (image, status) = video::preview_response(state, &target)?;
+            let (image, status) = video::preview_response(state.backend.driver(), &target)?;
             return Ok(Reply::Preview { image, status });
         }
         UiRequest::GetNodeDiagnostics { node, .. } => {
@@ -501,27 +501,12 @@ fn begin_effect(
         .into_iter()
         .find(|descriptor| descriptor.id == effect_id)
         .ok_or_else(|| format!("unknown effect {effect_id}"))?;
-    let parameters = descriptor
-        .parameters
-        .into_iter()
-        .map(|parameter| (parameter.id, parameter.default))
-        .collect();
+    let parameters = pw_graph_app_core::effects::default_parameters(&descriptor);
     let instances = driver.effect_instances();
-    // Pending requests have no instance yet. Never reuse their IDs or an ID
-    // from a removed effect that a client might still reference.
-    let instance_id = loop {
-        state.effect_sequence = state
-            .effect_sequence
-            .checked_add(1)
-            .ok_or("effect identifier space exhausted")?;
-        let candidate = format!("{effect_id}-{}", state.effect_sequence);
-        if !instances
-            .iter()
-            .any(|instance| instance.config.instance_id == candidate)
-        {
-            break candidate;
-        }
-    };
+    let instance_id = state
+        .effect_sequence
+        .audio(&effect_id, &instances, &state.config)
+        .map_err(|error| error.to_string())?;
     driver
         .begin_create_effect(EffectCreateRequest {
             instance_id,

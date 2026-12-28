@@ -21,6 +21,7 @@ impl ServiceState {
         let patchbay_path = self.patchbay_path.as_deref();
         let capabilities = driver.capabilities();
         let graph = driver.graph();
+        let previews = pw_graph_app_core::video::preview_targets(driver);
 
         let layout_key_counts = layout_key_counts(graph);
         let nodes = graph
@@ -67,6 +68,7 @@ impl ServiceState {
                 };
                 UiNode {
                     id: node.id.0.to_string(),
+                    video_preview_target: previews.get(&node.id).map(|target| target.key()),
                     name: node.name.clone(),
                     node_type: format!("{:?}", node.node_type),
                     x: node.position[0],

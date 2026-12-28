@@ -60,16 +60,34 @@ thread. Socket threads exchange owned messages with that thread.
 
 ## Shared audio and video
 
-The workspace pins the four [qpw-media](https://github.com/nglmercer/qpw-media)
-crates to one Git revision. Update all four entries together with Cargo.lock.
+The workspace pins the nine [qpw-media](https://github.com/nglmercer/qpw-media)
+crates to one Git revision. Update all nine entries together with Cargo.lock.
 A fresh checkout builds without a local copy of the library.
 
 | Shared code | Responsibility in qpwgraph-rs |
 | --- | --- |
-| `qpw_audio` handles sample cleanup, gain, channel mapping, mixing, variable-rate conversion, PCM, WAV, level measurement and the sample ring | The router schedules effects, groups routes, estimates clock drift and tracks device health. The recorder owns file recovery and the write thread. |
-| `qpw_video` provides frame storage, format geometry, transforms and bounded channels | The graph carries sequence numbers and timestamps, selects the original sampling and rounding rules, and supplies thumbnail buffers to the two frontends. |
+| `qpw_audio` handles sample cleanup, gain, channel mapping, mixing, variable-rate conversion, PCM, WAV, level measurement and the sample ring | The graph negotiates endpoint formats and keeps stream state between relay packets. |
+| `qpw_video` provides frame storage, RGBA composition, transforms and bounded channels | The graph carries sequence numbers and timestamps, selects the original sampling and rounding rules, and supplies thumbnail buffers to the two frontends. |
 | `qpw_devices` discovers device paths and names | The direct driver maintains graph IDs through inventory changes and removes links to departed devices. |
 | `qpw_native` opens PCM streams, cameras and display windows | Device workers own the native handles and transfer audio through three-block rings. |
+| `qpw_router` preallocates the streaming matrix, mixes branches and corrects drift from sink fill levels | The graph validates route identities, effect compatibility and endpoint lifetimes. |
+| `qpw_runtime` owns the stream worker handshake, shutdown and absolute deadlines | The host opens devices on their owner threads and handles retries on refresh. |
+| `qpw_dsp` implements gain, RMS, filters, EQ, dynamics and a gate | The host maps effect descriptors and parameters to processors. |
+| `qpw_effects` runs guarded blocks with caller-provided dry buffers | The host owns the plugin ABI, Wasmi instruction limits and Hush inference. |
+| `qpw_recording` drains a bounded queue to WAV and repairs unfinished files | The host chooses when to start, resume, save and offer recovery. |
+
+Slint and the WebSocket service use the same [video commands](../crates/pw-graph-app-core/src/video.rs),
+[relay policy](../crates/pw-graph-app-core/src/relay.rs) and [node reports](../crates/pw-graph-app-core/src/diagnostics.rs).
+The frontends retain their presentation, translation and persistence code.
+Relay handover tracks offers by generation and session so a late reply cannot
+complete a newer switch.
+
+The effect catalog includes gain, high-pass and low-pass filters, a parametric
+EQ band, compressor and limiter. Chain multiple bands for a wider equalizer.
+Changing a filter or dynamics parameter rebuilds its kernel and resets its
+history. The graph keeps the requested cutoff and limits the active value to
+49.9% of the stream rate. Both UIs reserve instance IDs when they submit a
+request and skip IDs already present in the graph or saved configuration.
 
 ### Backend selection
 
@@ -90,8 +108,12 @@ Windows. A device in use by a sound server can refuse direct access.
 Connecting a camera to the preview sink requests 640×480 YUYV at 30 fps
 through V4L2 or Media Foundation. The worker uses the negotiated dimensions
 and presents RGBA to X11/XWayland or Win32 GDI. Closing a window retires
-its link on refresh. An unsupported format or failed open leaves the previous
-connections intact. Direct access is built on x86-64 and ARM64 Linux and
+its link on refresh. Each reader in the owning graph shares the most recent
+immutable frame with the display worker. An active camera advertises a
+`videoPreviewTarget` string. Pass that value to `getVideoPreview` without
+converting the graph ID to a JavaScript number. Opening the panel never starts
+a camera. Separate processes have separate graphs. An unsupported format or
+failed open leaves the previous connections intact. Direct access is built on x86-64 and ARM64 Linux and
 Windows. The backend crate exposes it through its `native-media` feature.
 
 Each driver owns its links and runtime objects. The composite routes mutations

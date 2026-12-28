@@ -1,112 +1,33 @@
 //! One audio block. Buffers and sink feedback paths are prepared in routes.
 
-use super::{
-    AudioFormat, ChannelMap, Destination, Mix, ProcessReport, ProcessorSlot, RouteDiagnostics,
-    RouteTable, RouterCore, StreamHealth,
-};
+use super::{ProcessReport, RouteTable, RouterCore, StreamHealth};
 use crate::router::RouteFault;
 use qpw_audio::dsp;
 use std::time::Instant;
 
-/// Proportional gain of the drift controller, in ratio units per unit of
-/// fill-level error. Small on purpose: correcting a full buffer in one block
-/// would be audible, and the error it fights accumulates over minutes.
-const DRIFT_GAIN: f64 = 20.0 / 1_000_000.0;
-
-impl ProcessorSlot {
-    /// Keep the last good signal when a plugin fails partway through a block.
-    fn process(&mut self, block: &mut [f32], fallback: &mut [f32], frames: usize) -> bool {
-        let aligned_bypass = self.processor.set_host_bypass(self.bypassed);
-        if self.bypassed && !aligned_bypass {
-            return true;
-        }
-        fallback.copy_from_slice(block);
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.processor.process(block, frames as u32)
-        }));
-        if !matches!(result, Ok(Ok(()))) || !block.iter().all(|sample| sample.is_finite()) {
-            block.copy_from_slice(fallback);
-            return false;
-        }
-        // Stateful workers can supply an aligned dry signal while failed.
-        !self.processor.has_failed()
-    }
-}
-
-impl Destination {
-    /// Map channels before converting the rate. Unconsumed frames stay in
-    /// staging across blocks, even when drift correction returns to unity.
-    fn mix_block(
-        &mut self,
-        input: &[f32],
-        source: AudioFormat,
-        mix: &mut Mix,
-        diagnostics: &RouteDiagnostics,
-    ) -> bool {
-        let channels = usize::from(mix.channels);
-        let signal = if self.map == ChannelMap::Identity
-            && self.staged_frames == 0
-            && self.resampler.is_passthrough()
-        {
-            input
-        } else {
-            let frames = source.frames(input.len());
-            let mapped = self.map.apply(
-                input,
-                source.channels,
-                &mut self.staging[self.staged_frames * channels..],
-                mix.channels,
-            );
-            if mapped < frames {
-                diagnostics.note_source_overrun((frames - mapped) as u64);
-            }
-            self.staged_frames += mapped;
-            let available = self.staged_frames * channels;
-            let converted = self
-                .resampler
-                .process_or_copy(&self.staging[..available], &mut self.converted);
-            if converted.consumed != 0 {
-                self.staging
-                    .copy_within(converted.consumed * channels..available, 0);
-                self.staged_frames -= converted.consumed;
-            }
-            &self.converted[..converted.produced * channels]
-        };
-        let written = dsp::mix_into(signal, &mut mix.buffer, self.gain);
-        mix.frames = mix.frames.max(written / channels);
-        if written < signal.len() {
-            diagnostics.note_sink_overrun(((signal.len() - written) / channels) as u64);
-            return false;
-        }
-        true
-    }
-}
-
 impl RouterCore {
-    /// Move one block using preallocated buffers. Only device loss needs
-    /// space in the returned list. Ordinary dropouts update route counters.
-    pub fn process(&mut self) -> ProcessReport {
+    /// Report storage belongs to the installed graph, even during simultaneous
+    /// device failures. Clone the report on the control side if it must escape.
+    pub fn process(&mut self) -> &ProcessReport {
         let block_frames = self.config.block_frames;
-        let mut report = ProcessReport {
-            frames: block_frames,
-            lost: Vec::new(),
-        };
-
         let RouterCore {
             sources,
             sinks,
             processors,
             table,
             frame_clock,
+            report,
+            pending,
             ..
         } = self;
-        let RouteTable { routes, mixes } = table;
-
-        // A short contributor must never replay a previous cycle's tail.
-        for mix in mixes.iter_mut() {
-            mix.buffer.fill(0.0);
-            mix.frames = 0;
-        }
+        report.frames = block_frames;
+        report.lost.clear();
+        let RouteTable {
+            routes,
+            mixes,
+            matrix,
+        } = table;
+        matrix.begin();
 
         for route in routes.iter_mut() {
             let route_started = Instant::now();
@@ -166,8 +87,13 @@ impl RouterCore {
                 let effects_started = Instant::now();
                 for id in &branch.processors {
                     if let Some(slot) = processors.get_mut(id) {
-                        processor_failed |=
-                            !slot.process(block, &mut branch.fallback[..samples], frames);
+                        processor_failed |= !qpw_effects::process_guarded(
+                            slot.processor.as_mut(),
+                            slot.bypassed,
+                            block,
+                            &mut branch.fallback,
+                            frames as u32,
+                        );
                     }
                 }
                 effect_us += effects_started.elapsed().as_micros() as u64;
@@ -178,16 +104,24 @@ impl RouterCore {
                 // are about to receive.
                 branch.meter.observe(block, *frame_clock);
 
-                for destination in branch.destinations.iter_mut() {
-                    destination_backed_up |= !destination.mix_block(
-                        block,
-                        route.format,
-                        &mut mixes[destination.mix],
-                        &route.diagnostics,
-                    );
-                    queue_depth += destination.staged_frames as u64;
-                    ratio = destination.resampler.ratio();
-                    drift_ppm = destination.resampler.drift_ppm();
+                let stats = matrix
+                    .send(branch.lane, block)
+                    .expect("validated branch geometry");
+                if stats.input_drops != 0 {
+                    route
+                        .diagnostics
+                        .note_source_overrun(stats.input_drops as u64);
+                }
+                if stats.output_drops != 0 {
+                    route
+                        .diagnostics
+                        .note_sink_overrun(stats.output_drops as u64);
+                    destination_backed_up = true;
+                }
+                queue_depth += stats.queued_frames as u64;
+                if stats.drift_ppm.abs() >= f64::abs(drift_ppm) {
+                    ratio = stats.ratio;
+                    drift_ppm = stats.drift_ppm;
                 }
             }
 
@@ -206,19 +140,23 @@ impl RouterCore {
             }
         }
 
-        for mix in mixes.iter_mut() {
+        for (output, mix) in mixes.iter().enumerate() {
             let Some(slot) = sinks.get_mut(&mix.sink) else {
                 continue;
             };
-            let samples = mix.frames * mix.channels as usize;
-            if samples == 0 {
+            let pcm = matrix.output(output).expect("validated matrix output");
+            if pcm.is_empty() {
                 continue;
             }
-            let written = slot.sink.write(&mix.buffer[..samples]);
-            let backlog = slot.sink.backlog();
-            for &(route, branch, destination) in &mix.contributors {
-                let route = &mut routes[route];
-                let destination = &mut route.branches[branch].destinations[destination];
+            let frames = pcm.len() / usize::from(mix.channels);
+            let written = slot.sink.write(pcm);
+            if let Some(backlog) = slot.sink.backlog() {
+                matrix
+                    .set_fill(output, backlog.fill())
+                    .expect("validated matrix output");
+            }
+            for &index in &mix.contributors {
+                let route = &routes[index];
                 if written.health == StreamHealth::Lost {
                     route.diagnostics.set_fault(RouteFault::DeviceLost);
                     if !report.lost.contains(&route.id) {
@@ -226,23 +164,18 @@ impl RouterCore {
                     }
                     continue;
                 }
-                if written.frames < mix.frames {
+                if written.frames < frames {
                     route
                         .diagnostics
-                        .note_sink_overrun((mix.frames - written.frames) as u64);
+                        .note_sink_overrun((frames - written.frames) as u64);
                     route.diagnostics.set_fault(RouteFault::SinkBackedUp);
-                }
-                // Steer the conversion so the destination's own buffer settles
-                // at half full: too empty and it will underrun on the next
-                // hiccup, too full and latency grows for no benefit.
-                if let Some(backlog) = backlog {
-                    destination
-                        .resampler
-                        .set_drift((backlog.fill() - 0.5) * DRIFT_GAIN * 2.0);
                 }
             }
         }
 
+        for id in &report.lost {
+            *pending.get_mut(id).expect("registered loss flag") = true;
+        }
         *frame_clock += block_frames as u64;
         report
     }

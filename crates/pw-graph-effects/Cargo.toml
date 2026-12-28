@@ -13,6 +13,8 @@ default = []
 wasm = ["dep:wasmi"]
 
 [dependencies]
+qpw-effects.workspace = true
+qpw-dsp.workspace = true
 nnnoiseless = { path = "../../vendor/nnnoiseless", default-features = false, features = ["hush"] }
 serde.workspace = true
 serde_json.workspace = true

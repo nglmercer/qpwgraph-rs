@@ -47,20 +47,13 @@ impl AudioFormat {
     pub const fn is_valid(&self) -> bool {
         self.sample_rate > 0 && self.channels > 0
     }
+}
 
-    /// Output frames that `frames` input frames become at `target`'s rate,
-    /// rounded up, plus one frame of slack for the resampler's fractional
-    /// phase.
-    ///
-    /// Used to size buffers once, on the control thread, so the real-time
-    /// path never has to ask whether a conversion will fit.
-    pub fn resampled_capacity(&self, target: AudioFormat, frames: usize) -> usize {
-        if self.sample_rate == 0 {
-            return 0;
-        }
-        let numerator = frames as u64 * u64::from(target.sample_rate);
-        let scaled = numerator.div_ceil(u64::from(self.sample_rate));
-        scaled as usize + 1
+impl TryFrom<AudioFormat> for qpw_audio::AudioFormat {
+    type Error = qpw_audio::AudioError;
+
+    fn try_from(format: AudioFormat) -> Result<Self, Self::Error> {
+        Self::new(format.sample_rate, format.channels)
     }
 }
 
@@ -87,14 +80,10 @@ mod tests {
     }
 
     #[test]
-    fn resampled_capacity_rounds_up_and_leaves_room_for_the_fractional_phase() {
-        let source = AudioFormat::new(44_100, 2);
-        let target = AudioFormat::new(48_000, 2);
-        // 480 input frames at 44.1 kHz are 522.4 frames at 48 kHz.
-        assert_eq!(source.resampled_capacity(target, 480), 523 + 1);
-        // 480 frames at 48 kHz are exactly 441 at 44.1 kHz, and the slack
-        // frame is still reserved.
-        assert_eq!(target.resampled_capacity(source, 480), 441 + 1);
+    fn checked_conversion_enforces_portable_limits() {
+        let stereo = qpw_audio::AudioFormat::try_from(AudioFormat::new(48_000, 2)).unwrap();
+        assert_eq!((stereo.sample_rate(), stereo.channels()), (48_000, 2));
+        assert!(qpw_audio::AudioFormat::try_from(AudioFormat::new(48_000, 65)).is_err());
     }
 
     #[test]

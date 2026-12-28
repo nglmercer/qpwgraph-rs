@@ -102,15 +102,22 @@ rather than trading a dropout for unbounded latency and memory.
 Device workers hand audio to a bounded `qpw_audio::sample_ring`. The
 `router::thread` worker pulls each block, and `RouterCore` processes it
 on that same thread. A stalled device cannot block the router. Route changes
-run between blocks. Channel mapping and clock correction use
-`qpw_audio::dsp::ChannelMap` and `qpw_audio::resample::VariableResampler`
-directly.
+run between blocks. A bounded command channel holds up to 64 jobs.
+`qpw_runtime::Cadence` maintains deadlines and skips elapsed periods after
+a stall. `qpw_router::Matrix` owns branch fan-out, sink accumulators,
+channel mapping and variable-rate conversion. Sink fill steers each path
+within 20 ppm of its nominal rate.
 
-`RouterCore::process` itself allocates nothing, locks nothing, and formats no
-strings. Control operations — registering a device, replacing the route table,
-changing an effect parameter — run as closures on the router thread between
-blocks, and anything the core gives up on removal is handed back so it is
-dropped on the caller's thread rather than between two blocks of audio.
+`RouterCore::process` borrows the current table's report buffer. Each
+installed route has storage for a loss indication. The owner drains those
+flags between blocks. The integration test in
+[realtime.rs](../crates/pw-graph-backend/tests/realtime.rs) counts heap
+operations on that thread through mixing, rate conversion, native Rust effects
+and device loss. Control jobs and plugin internals have separate budgets.
+WASM modules compile before use and run with a fresh instruction allowance
+per block. Growth of guest memory is disabled during processing. A Wasmi
+trap can allocate internally. Neither the fuel allowance nor panic recovery
+gives an arbitrary guest a hard wall-clock guarantee.
 
 Hush uses the same platform-neutral `EffectProcessor` contract here as it does
 for PipeWire. The router callback only performs bounded queue operations; its
@@ -141,6 +148,18 @@ visible throughout.
 
 ## Diagnostics
 
+With direct audio active, open the connected node's diagnostic report in
+either UI. It includes discarded capture frames or playback silence, the
+nominal block duration, processing time, scheduling delay, skipped periods
+and the router thread's cumulative kernel and user CPU time when available.
+The processing percentage divides elapsed time by the block's budget.
+Hardware and driver latency require an independent measurement.
+
+On refresh the direct driver checks that a device still exists before
+retrying a failed audio stream once. A matching format preserves the link
+identity and the other workers. A second failure, missing device or format
+change retires affected links. Closing a camera window never starts a retry.
+
 Every route carries the counters the parity roadmap asks for: source and sink
 underruns and overruns, discontinuities, restarts, frames processed, queue
 depth, resampler ratio, clock drift in ppm, and per-block timings for the route
@@ -158,6 +177,23 @@ is clamped well below audibility, because an unclamped error term turns a
 transient stall into a permanent pitch shift.
 
 ## Tests
+
+Run the portable checks with generated data on Linux or Windows. The
+`native::` tests use a fake inventory and synthetic device workers.
+
+```sh
+cargo xtask test -p pw-graph-backend --locked --features native-media --lib -- native:: router:: --test-threads=1
+cargo xtask test -p pw-graph-backend --locked --test realtime
+cargo xtask test -p pw-graph-effects --locked --all-features --lib -- dsp:: wasm::
+cargo xtask test -p pw-graph-app-core --locked --lib -- video:: effects:: relay::
+```
+
+To compare timing across machines, use the
+[synthetic benchmark](https://github.com/nglmercer/qpw-media/blob/fe4516846593ad53d5e0b92aa258605458213d41/crates/native/examples/stress.rs)
+at the revision pinned in Cargo.lock. In that repository run
+`cargo run --release --frozen --example stress -- 2000` and record CPU,
+OS, load and the reported percentiles. No device or display is opened.
+
 
 `crates/pw-graph-backend/src/router/tests.rs` asserts the routing semantics
 against in-memory endpoints — no driver, no audio server, no listening. Fan-out,

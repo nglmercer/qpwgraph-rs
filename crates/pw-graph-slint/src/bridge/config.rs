@@ -13,7 +13,9 @@ use super::relay::{
 use super::utils::{language_code, localized_meter_policy, meter_policy_from_index};
 use super::MainWindow;
 #[cfg(feature = "relay")]
-use pw_graph_backend::{RelayEndpointInfo, RelayReceiveSink, RelaySendSource};
+use pw_graph_app_core::relay::{relay_receive_sink, relay_send_source};
+#[cfg(feature = "relay")]
+use pw_graph_backend::RelayEndpointInfo;
 
 pub(crate) fn read_window_state(window: &MainWindow, application: &mut Application) {
     #[cfg(feature = "relay")]
@@ -185,29 +187,6 @@ fn relay_selector_id(index: i32, choices: &[RelayEndpointInfo], current: &str) -
         .unwrap_or_else(|| current.to_owned())
 }
 
-#[cfg(feature = "relay")]
-fn relay_send_source(selector: &str) -> RelaySendSource {
-    match selector {
-        "default-input" | "" => RelaySendSource::DefaultInput,
-        "default-output-monitor" => RelaySendSource::DefaultOutputMonitor,
-        "manual" => RelaySendSource::ManualGraph,
-        selector => selector
-            .strip_prefix("input:")
-            .map(|id| RelaySendSource::InputDevice(id.to_owned()))
-            .or_else(|| {
-                selector
-                    .strip_prefix("monitor:")
-                    .map(|id| RelaySendSource::OutputMonitor(id.to_owned()))
-            })
-            .or_else(|| {
-                selector
-                    .strip_prefix("application:")
-                    .map(|id| RelaySendSource::Application(id.to_owned()))
-            })
-            .unwrap_or_else(|| RelaySendSource::InputDevice(selector.to_owned())),
-    }
-}
-
 #[cfg(all(feature = "relay", target_os = "windows"))]
 #[allow(dead_code)]
 fn relay_endpoint_id(
@@ -223,21 +202,6 @@ fn relay_endpoint_id(
         .get(position)
         .map(|(id, _)| id.clone())
         .or_else(|| current.map(str::to_owned))
-}
-
-#[cfg(feature = "relay")]
-fn relay_receive_sink(selector: &str) -> RelayReceiveSink {
-    match selector {
-        "default-output" | "" => RelayReceiveSink::DefaultOutput,
-        "virtual-microphone" => RelayReceiveSink::VirtualMicrophone,
-        "manual" => RelayReceiveSink::ManualGraph,
-        selector => RelayReceiveSink::OutputDevice(
-            selector
-                .strip_prefix("output:")
-                .unwrap_or(selector)
-                .to_owned(),
-        ),
-    }
 }
 
 /// Split the comma-separated preferences field into individual patterns.

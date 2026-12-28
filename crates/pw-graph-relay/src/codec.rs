@@ -7,6 +7,7 @@
 
 use crate::protocol::CodecKind;
 use crate::RelayError;
+use qpw_audio::pcm::PcmFormat;
 use std::fmt;
 
 /// Per-channel Opus bitrate. Music through the device-playback capture is the
@@ -97,11 +98,10 @@ struct PcmEncoder;
 
 impl AudioEncode for PcmEncoder {
     fn encode(&mut self, pcm: &[f32], out: &mut Vec<u8>) -> Result<usize, RelayError> {
-        out.clear();
-        out.reserve(pcm.len() * 4);
-        for sample in pcm {
-            out.extend_from_slice(&sample.to_le_bytes());
-        }
+        out.resize(std::mem::size_of_val(pcm), 0);
+        PcmFormat::F32Le
+            .encode(pcm, out)
+            .map_err(|error| RelayError::Codec(error.to_string()))?;
         Ok(out.len())
     }
 }
@@ -119,27 +119,23 @@ impl AudioDecode for PcmDecoder {
     /// perturb the stream's timing instead of being dropped as the corrupt
     /// packet it is.
     fn decode(&mut self, payload: &[u8], out: &mut [f32]) -> Result<usize, RelayError> {
-        let expected = self.format.frame_samples();
-        if payload.len() != expected * 4 {
+        let samples = self.format.frame_samples();
+        let bytes = samples * PcmFormat::F32Le.bytes_per_sample();
+        if payload.len() != bytes {
             return Err(RelayError::Codec(format!(
-                "PCM frame of {} bytes is not the negotiated {} bytes",
-                payload.len(),
-                expected * 4
+                "PCM frame of {} bytes is not the negotiated {bytes} bytes",
+                payload.len()
             )));
         }
-        let samples = expected;
         if samples > out.len() {
             return Err(RelayError::Codec(format!(
                 "PCM frame of {samples} samples exceeds the {} sample buffer",
                 out.len()
             )));
         }
-        for (index, slot) in out.iter_mut().take(samples).enumerate() {
-            let bytes = payload[index * 4..index * 4 + 4]
-                .try_into()
-                .expect("slice is exactly 4 bytes");
-            *slot = f32::from_le_bytes(bytes);
-        }
+        PcmFormat::F32Le
+            .decode(payload, &mut out[..samples])
+            .map_err(|error| RelayError::Codec(error.to_string()))?;
         Ok(samples)
     }
 
@@ -269,6 +265,25 @@ mod tests {
         let mut out = vec![0.0; 960];
         assert_eq!(decoder.decode(&payload, &mut out).unwrap(), 960);
         assert_eq!(out, pcm);
+    }
+
+    #[test]
+    fn raw_pcm_preserves_finite_headroom_and_silences_nonfinite_samples() {
+        let format = AudioFormat::new(16_000, 1, 10);
+        let mut pcm = vec![0.0; format.frame_samples()];
+        pcm[..3].copy_from_slice(&[1.5, f32::NAN, f32::INFINITY]);
+        let mut payload = Vec::new();
+        PcmEncoder.encode(&pcm, &mut payload).unwrap();
+        assert_eq!(&payload[..4], &1.5f32.to_le_bytes());
+        assert_eq!(&payload[4..12], &[0; 8]);
+        payload[4..8].copy_from_slice(&f32::NEG_INFINITY.to_le_bytes());
+        let mut decoder = PcmDecoder { format };
+        let mut out = vec![0.25; pcm.len() + 1];
+        assert!(decoder.decode(&payload, &mut out[..1]).is_err());
+        assert_eq!(out[0], 0.25);
+        assert_eq!(decoder.decode(&payload, &mut out).unwrap(), pcm.len());
+        assert_eq!(&out[..3], &[1.5, 0.0, 0.0]);
+        assert_eq!(out[pcm.len()], 0.25);
     }
 
     #[test]
