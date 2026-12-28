@@ -155,12 +155,10 @@ pub(super) fn install_registry_listener(
 /// listener callback is invoked on the same thread loop as the registry, so an
 /// Rc-backed collection is sufficient and avoids putting raw PipeWire
 /// proxies behind a cross-thread mutex.
-/// Held for its `Drop` order (listener before proxy); never read directly.
-#[allow(dead_code)]
 pub(super) struct MetadataBinding {
     /// Drop the listener before its metadata proxy.
-    pub(super) listener: pw::metadata::MetadataListener,
-    pub(super) metadata: pw::metadata::Metadata,
+    _listener: pw::metadata::MetadataListener,
+    _metadata: pw::metadata::Metadata,
 }
 
 pub(super) type MetadataBindings = Rc<RefCell<Vec<(u32, MetadataBinding)>>>;
@@ -233,8 +231,8 @@ pub(super) fn install_default_metadata_listener(
             bindings_for_global.borrow_mut().push((
                 global.id,
                 MetadataBinding {
-                    listener: metadata_listener,
-                    metadata,
+                    _listener: metadata_listener,
+                    _metadata: metadata,
                 },
             ));
         })

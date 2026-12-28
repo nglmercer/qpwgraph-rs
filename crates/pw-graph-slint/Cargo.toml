@@ -15,9 +15,9 @@ path = "src/main.rs"
 
 [features]
 default = ["pipewire", "alsa", "relay", "tray", "screencast", "wasm"]
-pipewire = ["pw-graph-backend/pipewire", "pw-graph-app-core/pipewire"]
-alsa = ["dep:pw-graph-alsamidi", "pw-graph-alsamidi/alsa", "pw-graph-app-core/alsa"]
-relay = ["pw-graph-backend/relay", "pw-graph-app-core/relay"]
+pipewire = ["pw-graph-app-core/pipewire"]
+alsa = ["pw-graph-app-core/alsa"]
+relay = ["pw-graph-app-core/relay"]
 tray = ["dep:ksni"]
 screencast = ["pw-graph-backend/screencast"]
 wasm = ["pw-graph-backend/wasm"]
@@ -36,12 +36,14 @@ pw-graph-video = { path = "../pw-graph-video" }
 pw-graph-utils = { path = "../pw-graph-utils" }
 rfd.workspace = true
 regex.workspace = true
-serde.workspace = true
-toml.workspace = true
+
+# Skia requires Visual C++ for a Windows build. MinGW uses the shared
+# software renderer. Linux and Windows MSVC keep both renderers.
+[target.'cfg(not(all(target_os = "windows", target_env = "gnu")))'.dependencies]
+slint = { workspace = true, features = ["renderer-skia"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3.6", default-features = false, features = ["blocking", "async-io"], optional = true }
-pw-graph-alsamidi = { path = "../pw-graph-alsamidi", default-features = false, optional = true }
 
 # The notification-area tray. Only the window, menu, and shell-icon surfaces:
 # the tray runs its own hidden window and touches nothing else.

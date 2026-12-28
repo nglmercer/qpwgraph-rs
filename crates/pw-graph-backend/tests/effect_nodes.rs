@@ -6,8 +6,7 @@
 //! inserted into (and later removed from) an existing route.
 
 use pw_graph_backend::{
-    DemoDriver, EffectCreateRequest, EffectDriver, EffectEvent, EffectInsertRequest,
-    EffectNodeRequest, EffectTarget, GraphDriver,
+    DemoDriver, EffectCreateRequest, EffectDriver, EffectEvent, EffectTarget, GraphDriver,
 };
 use pw_graph_core::{Direction, NodeType, PortId, PortType};
 use pw_graph_effects::{ChannelPolicy, NOISE_GATE_ID, NOISE_GATE_THRESHOLD};
@@ -15,15 +14,17 @@ use std::collections::BTreeMap;
 use std::thread;
 use std::time::{Duration, Instant};
 
-fn effect_request(instance_id: &str) -> EffectNodeRequest {
-    EffectNodeRequest {
+fn effect_request(instance_id: &str) -> EffectCreateRequest {
+    EffectCreateRequest {
         instance_id: instance_id.into(),
         effect_id: NOISE_GATE_ID.into(),
         module_path: None,
         enabled: true,
         parameters: BTreeMap::new(),
         channel_policy: ChannelPolicy::Auto,
-        position: [240.0, 160.0],
+        target: EffectTarget::Standalone {
+            position: [240.0, 160.0],
+        },
     }
 }
 
@@ -93,7 +94,7 @@ fn standalone_effect_node_can_be_manually_patched_and_removed() {
     let mut driver = DemoDriver::demo();
 
     let instance = driver
-        .create_effect_node(effect_request("standalone-gate"))
+        .create_demo_effect(effect_request("standalone-gate"))
         .expect("a built-in effect should create a graph node");
 
     assert!(driver.supports_effect_nodes());
@@ -155,10 +156,10 @@ fn standalone_effect_node_can_be_manually_patched_and_removed() {
 fn matching_effect_instances_keep_distinct_stable_port_keys() {
     let mut driver = DemoDriver::demo();
     let first = driver
-        .create_effect_node(effect_request("gate-a"))
+        .create_demo_effect(effect_request("gate-a"))
         .expect("the first gate should be created");
     let second = driver
-        .create_effect_node(effect_request("gate-b"))
+        .create_demo_effect(effect_request("gate-b"))
         .expect("the second gate should be created");
 
     let first_input = driver.graph().port_key(first.input_port).unwrap();
@@ -196,16 +197,18 @@ fn inserted_effect_restores_the_original_route_when_removed() {
     let destination = driver.graph().port_key(PortId(3)).unwrap();
 
     let instance = driver
-        .insert_effect(EffectInsertRequest {
+        .create_demo_effect(EffectCreateRequest {
             instance_id: "inserted-gate".into(),
             effect_id: NOISE_GATE_ID.into(),
             module_path: None,
-            source: source.clone(),
-            destination: destination.clone(),
             enabled: true,
             parameters: BTreeMap::new(),
             channel_policy: ChannelPolicy::Auto,
-            position: [310.0, 190.0],
+            target: EffectTarget::Insert {
+                source: source.clone(),
+                destination: destination.clone(),
+                position: [310.0, 190.0],
+            },
         })
         .expect("insertion should replace the direct route with an effect");
 
@@ -252,25 +255,35 @@ fn effect_node_creation_rejects_invalid_and_duplicate_requests_atomically() {
     unknown_parameter
         .parameters
         .insert("not-a-noise-gate-parameter".into(), 1.0);
-    assert!(driver.create_effect_node(unknown_parameter).is_err());
+    assert!(driver.create_demo_effect(unknown_parameter).is_err());
     assert_eq!(driver.graph(), &initial_graph);
     assert!(driver.effect_instances().is_empty());
 
     let mut unknown_effect = effect_request("unknown-effect");
     unknown_effect.effect_id = "does-not-exist".into();
-    assert!(driver.create_effect_node(unknown_effect).is_err());
+    assert!(driver.create_demo_effect(unknown_effect).is_err());
+    assert_eq!(driver.graph(), &initial_graph);
+    assert!(driver.effect_instances().is_empty());
+
+    // A requested module must go through its provider. Silently using
+    // the built-in gate here used to report success for an absent module.
+    let mut missing_module = effect_request("missing-module");
+    missing_module.module_path = Some("missing-demo-fixture/noise-gate.wasm".into());
+    assert!(driver.create_demo_effect(missing_module).is_err());
     assert_eq!(driver.graph(), &initial_graph);
     assert!(driver.effect_instances().is_empty());
 
     let created = driver
-        .create_effect_node(effect_request("kept-effect"))
+        .create_demo_effect(effect_request("kept-effect"))
         .expect("the valid request should create an effect");
     let graph_after_create = driver.graph().clone();
     let instances_after_create = driver.effect_instances();
 
     let mut duplicate = effect_request("kept-effect");
-    duplicate.position = [999.0, 999.0];
-    assert!(driver.create_effect_node(duplicate).is_err());
+    duplicate.target = EffectTarget::Standalone {
+        position: [999.0, 999.0],
+    };
+    assert!(driver.create_demo_effect(duplicate).is_err());
     assert_eq!(driver.graph(), &graph_after_create);
     assert_eq!(driver.effect_instances(), instances_after_create);
     assert_eq!(driver.effect_instances()[0].node_id, created.node_id);
@@ -280,19 +293,15 @@ fn effect_node_creation_rejects_invalid_and_duplicate_requests_atomically() {
 fn effect_configuration_is_preserved_and_parameter_updates_are_validated() {
     let mut driver = DemoDriver::demo();
     let mut request = effect_request("configured-gate");
-    request.module_path = Some("effects/noise-gate.wasm".into());
     request.enabled = false;
     request
         .parameters
         .insert(NOISE_GATE_THRESHOLD.into(), -24.0);
 
     let instance = driver
-        .create_effect_node(request)
+        .create_demo_effect(request)
         .expect("valid configuration should be applied before the node is exposed");
-    assert_eq!(
-        instance.config.module_path.as_deref(),
-        Some("effects/noise-gate.wasm")
-    );
+    assert_eq!(instance.config.module_path, None);
     assert!(!instance.config.enabled);
     assert_eq!(
         instance.config.parameters.get(NOISE_GATE_THRESHOLD),

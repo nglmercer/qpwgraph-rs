@@ -44,7 +44,8 @@ fn restore_saved_effects(
     if saved.is_empty() {
         return;
     }
-    if !source.supports_effect_nodes() {
+    let driver = source.driver_mut();
+    if !driver.supports_effect_nodes() {
         status.push_str(" · ");
         status.push_str(&i18n.format(
             "status.restore_effects_unavailable",
@@ -54,45 +55,34 @@ fn restore_saved_effects(
     }
 
     for saved in saved {
-        let result = match (&saved.source, &saved.destination) {
-            (Some(source_port), Some(destination_port)) => source
-                .connect_by_key_if_missing(source_port, destination_port)
-                .map(|_| ())
-                .and_then(|_| {
-                    source
-                        .begin_create_effect(EffectCreateRequest {
-                            instance_id: saved.instance.instance_id.clone(),
-                            effect_id: saved.instance.effect_id.clone(),
-                            module_path: saved.instance.module_path.clone(),
-                            enabled: saved.instance.enabled,
-                            parameters: saved.instance.parameters.clone(),
-                            channel_policy: saved.instance.channel_policy,
-                            target: EffectTarget::Insert {
-                                source: source_port.clone(),
-                                destination: destination_port.clone(),
-                                position: saved.position,
-                            },
-                        })
-                        .map(|_| ())
+        // Only complete endpoint pairs or standalone instances reach this loop.
+        let target = match (saved.source, saved.destination) {
+            (Some(source), Some(destination)) => driver
+                .connect_by_key_if_missing(&source, &destination)
+                .map(|_| EffectTarget::Insert {
+                    source,
+                    destination,
+                    position: saved.position,
                 }),
-            (None, None) => source
-                .begin_create_effect(EffectCreateRequest {
-                    instance_id: saved.instance.instance_id.clone(),
-                    effect_id: saved.instance.effect_id.clone(),
-                    module_path: saved.instance.module_path.clone(),
-                    enabled: saved.instance.enabled,
-                    parameters: saved.instance.parameters.clone(),
-                    channel_policy: saved.instance.channel_policy,
-                    target: EffectTarget::Standalone {
-                        position: saved.position,
-                    },
-                })
-                .map(|_| ()),
-            _ => Err("effect routing is incomplete".into()),
+            (None, None) => Ok(EffectTarget::Standalone {
+                position: saved.position,
+            }),
+            _ => continue,
         };
+        let result = target.and_then(|target| {
+            driver.begin_create_effect(EffectCreateRequest {
+                instance_id: saved.instance.instance_id,
+                effect_id: saved.instance.effect_id,
+                module_path: saved.instance.module_path,
+                enabled: saved.instance.enabled,
+                parameters: saved.instance.parameters,
+                channel_policy: saved.instance.channel_policy,
+                target,
+            })
+        });
         if let Err(error) = result {
             status.push_str(" · ");
-            status.push_str(&i18n.format("status.restore_effect", &[("error", error)]));
+            status.push_str(&i18n.format("status.restore_effect", &[("error", error.to_string())]));
         }
     }
 }

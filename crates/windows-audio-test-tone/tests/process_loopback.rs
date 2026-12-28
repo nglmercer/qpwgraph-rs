@@ -21,7 +21,7 @@ use pw_graph_backend::{
 };
 #[cfg(feature = "relay-tests")]
 use pw_graph_backend::{
-    RelayCodecKind, RelayDirection, RelayDriver, RelayHostRequest, RelayMode, RelaySendSource,
+    RelayCodecKind, RelayDriver, RelayHostRequest, RelayMode, RelaySendSource,
     RelayTransportPreference,
 };
 use std::collections::BTreeSet;
@@ -940,8 +940,6 @@ fn application_relay_keeps_the_authenticated_control_session_when_target_exits()
                 codec: RelayCodecKind::Opus,
                 frame_ms: 10,
                 transport: RelayTransportPreference::Auto,
-                direction: RelayDirection::MobileToDesktop,
-                direction_generation: 1,
                 mode: RelayMode::Receiver,
                 mode_generation: 1,
             })

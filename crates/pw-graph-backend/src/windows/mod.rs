@@ -154,3 +154,7 @@ impl ProcessAudioCapabilities {
         }
     }
 }
+
+// The session backend uses the default unsupported answers for video filters
+// and screencasts. Direct camera streams are owned by the direct driver.
+impl crate::video::VideoDriver for WindowsAudioDriver {}

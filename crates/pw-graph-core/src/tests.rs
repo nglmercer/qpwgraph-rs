@@ -675,6 +675,7 @@ fn backend_ids_round_trip_each_public_namespace() {
         (BackendNamespace::AlsaMidi, BackendKind::AlsaMidi),
         (BackendNamespace::WindowsAudio, BackendKind::WindowsAudio),
         (BackendNamespace::WindowsMidi, BackendKind::WindowsMidi),
+        (BackendNamespace::NativeMedia, BackendKind::NativeMedia),
         (BackendNamespace::Demo, BackendKind::Demo),
     ] {
         let id = encode_backend_id(namespace, 0x1234_5678);

@@ -99,11 +99,12 @@ rather than trading a dropout for unbounded latency and memory.
 
 ## Threading
 
-`RouterCore` is single-threaded, and that is the whole design rather than a
-limitation. Devices never call into it: they hand audio over through the
-bounded ring in `router::buffer`, and the router pulls on its own thread
-(`router::thread`). So a device that stalls cannot stall the router, and
-structural changes run between blocks rather than inside a device callback.
+Device workers hand audio to a bounded `qpw_audio::sample_ring`. The
+`router::thread` worker pulls each block, and `RouterCore` processes it
+on that same thread. A stalled device cannot block the router. Route changes
+run between blocks. Channel mapping and clock correction use
+`qpw_audio::dsp::ChannelMap` and `qpw_audio::resample::VariableResampler`
+directly.
 
 `RouterCore::process` itself allocates nothing, locks nothing, and formats no
 strings. Control operations — registering a device, replacing the route table,

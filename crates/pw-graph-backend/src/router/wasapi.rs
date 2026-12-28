@@ -7,7 +7,7 @@
 //! apartment is a crash waiting for a race.
 //!
 //! The thread and the router never share anything but the bounded ring in
-//! [`super::buffer`]. So a device that stalls cannot stall the router, a
+//! [`qpw_audio::sample_ring`]. So a device that stalls cannot stall the router, a
 //! router that stalls cannot stall the device, and neither has to know the
 //! other's period.
 //!
@@ -38,7 +38,7 @@ use windows::Win32::System::Com::{self, CLSCTX_ALL, COINIT_MULTITHREADED};
 use crate::api::{BackendError, BackendResult};
 
 use super::endpoints::{
-    ring_sink, ring_source, RingSink, RingSinkDrain, RingSource, RingSourceFeed,
+    ring_sink, ring_source, RingSink, RingSinkDrain, RingSource, RingSourceFeed, ENDPOINT_PCM,
 };
 use super::format::AudioFormat;
 
@@ -205,7 +205,7 @@ fn spawn(
     format: AudioFormat,
     carrier: Carrier,
 ) -> BackendResult<WasapiEndpoint> {
-    if !format.is_valid() {
+    if qpw_audio::AudioFormat::new(format.sample_rate, format.channels).is_err() {
         return Err(BackendError::native(format!(
             "{} Hz with {} channels is not a usable endpoint format",
             format.sample_rate, format.channels
@@ -313,6 +313,18 @@ fn run(
         }
     };
 
+    // The endpoint's negotiated capacity bounds both capture and render packets.
+    let buffer_frames = match unsafe { client.GetBufferSize() } {
+        Ok(frames) if frames > 0 => frames,
+        Ok(_) => {
+            let _ = started.send(Err(BackendError::native("empty WASAPI buffer")));
+            return;
+        }
+        Err(error) => {
+            let _ = started.send(Err(native("query the endpoint buffer size", error)));
+            return;
+        }
+    };
     if let Err(error) = unsafe { client.Start() } {
         let _ = started.send(Err(native("start the audio client", error)));
         return;
@@ -320,8 +332,10 @@ fn run(
     let _ = started.send(Ok(()));
 
     match pump {
-        Pump::Capture(service, feed) => capture_loop(&service, feed, format, stop),
-        Pump::Render(service, drain) => render_loop(&client, &service, drain, format, stop),
+        Pump::Capture(service, feed) => capture_loop(&service, feed, format, buffer_frames, stop),
+        Pump::Render(service, drain) => {
+            render_loop(&client, &service, drain, format, buffer_frames, stop)
+        }
     }
 
     let _ = unsafe { client.Stop() };
@@ -385,15 +399,15 @@ fn open_client(
 
 /// Interleaved float in the router's geometry.
 fn wave_format(format: AudioFormat) -> Audio::WAVEFORMATEX {
-    let bits = 32u16;
-    let block_align = format.channels * bits / 8;
+    let width = ENDPOINT_PCM.bytes_per_sample() as u16;
+    let block_align = format.channels * width;
     Audio::WAVEFORMATEX {
         wFormatTag: WAVE_FORMAT_IEEE_FLOAT,
         nChannels: format.channels,
         nSamplesPerSec: format.sample_rate,
         nAvgBytesPerSec: format.sample_rate * u32::from(block_align),
         nBlockAlign: block_align,
-        wBitsPerSample: bits,
+        wBitsPerSample: width * 8,
         cbSize: 0,
     }
 }
@@ -403,13 +417,10 @@ fn capture_loop(
     capture: &Audio::IAudioCaptureClient,
     mut feed: RingSourceFeed,
     format: AudioFormat,
+    buffer_frames: u32,
     stop: &AtomicBool,
 ) {
-    let channels = usize::from(format.channels);
-    // Preallocated once: the silent-packet path needs a buffer, and
-    // allocating one per packet on the capture thread is the allocation §8.1
-    // forbids.
-    let silence = vec![0.0f32; format.samples(4096)];
+    let mut scratch = vec![0.0f32; format.samples(buffer_frames as usize)];
 
     while !stop.load(Ordering::Acquire) {
         let mut pending = match unsafe { capture.GetNextPacketSize() } {
@@ -433,43 +444,26 @@ fn capture_loop(
                 feed.mark_lost();
                 return;
             }
-            if frames > 0 {
-                let samples = frames as usize * channels;
-                if buffer_flags & Audio::AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
-                    // WASAPI may hand back a silent packet without filling the
-                    // buffer at all, so the silence is synthesised rather than
-                    // read from whatever the pointer happens to hold.
-                    let mut left = samples;
-                    while left > 0 {
-                        let pushed = feed.push(&silence[..left.min(silence.len())]);
-                        if pushed == 0 {
-                            // The ring is full; the rest of the silence is
-                            // dropped rather than spun on.
-                            break;
-                        }
-                        left -= pushed;
-                    }
-                } else if !data.is_null() {
-                    // Safety: WASAPI guarantees `data` points at `frames`
-                    // frames in the format the client was initialized with,
-                    // which is the float geometry `wave_format` requested.
-                    let block = unsafe { std::slice::from_raw_parts(data.cast::<f32>(), samples) };
-                    // A short push is the router falling behind; the ring
-                    // counts it, and dropping the tail is better than growing
-                    // latency without bound.
-                    feed.push(block);
+            let silent = buffer_flags & Audio::AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
+            let valid = if frames == 0 {
+                true
+            } else if frames > buffer_frames || (!silent && data.is_null()) {
+                false
+            } else {
+                let samples = format.samples(frames as usize);
+                let payload = if silent {
+                    None
                 } else {
-                    // A non-silent packet must carry a readable buffer. Do
-                    // not turn malformed device data into plausible silence.
-                    let release = unsafe { capture.ReleaseBuffer(frames) };
-                    feed.mark_lost();
-                    if release.is_err() {
-                        feed.mark_lost();
-                    }
-                    return;
-                }
-            }
-            if unsafe { capture.ReleaseBuffer(frames) }.is_err() {
+                    let bytes = samples * ENDPOINT_PCM.bytes_per_sample();
+                    // Safety: a non-silent packet holds exactly this many
+                    // readable bytes until ReleaseBuffer. No f32 alignment
+                    // or initialized silent-packet storage is assumed.
+                    Some(unsafe { std::slice::from_raw_parts(data, bytes) })
+                };
+                feed.push_packet(payload, &mut scratch[..samples]).is_ok()
+            };
+            // Always return the packet, including malformed packets.
+            if unsafe { capture.ReleaseBuffer(frames) }.is_err() || !valid {
                 feed.mark_lost();
                 return;
             }
@@ -490,17 +484,11 @@ fn render_loop(
     render: &Audio::IAudioRenderClient,
     mut drain: RingSinkDrain,
     format: AudioFormat,
+    buffer_frames: u32,
     stop: &AtomicBool,
 ) {
-    let buffer_frames = match unsafe { client.GetBufferSize() } {
-        Ok(frames) if frames > 0 => frames,
-        _ => {
-            drain.mark_lost();
-            return;
-        }
-    };
-    let channels = usize::from(format.channels);
-    let mut scratch = vec![0.0f32; buffer_frames as usize * channels];
+    let mut scratch = vec![0.0f32; format.samples(buffer_frames as usize)];
+    let mut packet = vec![0u8; scratch.len() * ENDPOINT_PCM.bytes_per_sample()];
 
     while !stop.load(Ordering::Acquire) {
         let padding = match unsafe { client.GetCurrentPadding() } {
@@ -515,13 +503,11 @@ fn render_loop(
             thread::sleep(POLL_INTERVAL);
             continue;
         }
-        let wanted = available as usize * channels;
-        let filled = drain.pull(&mut scratch[..wanted]);
-        // Whatever the router did not supply is silence. Repeating the
-        // previous buffer would turn a dropout into a stutter, which sounds
-        // like a fault in the audio rather than a gap in it.
-        if filled < wanted {
-            scratch[filled..wanted].fill(0.0);
+        let wanted = format.samples(available as usize);
+        let payload = &mut packet[..wanted * ENDPOINT_PCM.bytes_per_sample()];
+        if drain.pull_packet(&mut scratch[..wanted], payload).is_err() {
+            drain.mark_lost();
+            return;
         }
 
         let data = match unsafe { render.GetBuffer(available) } {
@@ -531,11 +517,10 @@ fn render_loop(
                 return;
             }
         };
-        // Safety: WASAPI just handed back a buffer for exactly `available`
-        // frames in the client's float format, and `wanted` is that many
-        // samples.
+        // Safety: GetBuffer returned storage for the requested frame count.
+        // Copy bytes into it without borrowing potentially uninitialized memory.
         unsafe {
-            std::ptr::copy_nonoverlapping(scratch.as_ptr(), data.cast::<f32>(), wanted);
+            std::ptr::copy_nonoverlapping(payload.as_ptr(), data, payload.len());
             if render.ReleaseBuffer(available, 0).is_err() {
                 drain.mark_lost();
                 return;

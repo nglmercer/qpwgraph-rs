@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use crate::format::VideoSpec;
 use crate::frame::VideoFrame;
 use crate::queue::LatestFrame;
+use qpw_video::{Frame, FrameBuffer, PixelFormat, Rect, Transform, VideoSpec as MediaSpec};
 
 /// State shown by a preview surface.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -117,100 +118,121 @@ impl VideoPreview {
     }
 }
 
-/// Convert a frame to tightly packed RGBA8 pixels for display surfaces.
-///
-/// Packed formats are swizzled; planar formats use integer BT.601. Returns
-/// `None` only for internally inconsistent frames, which validated
-/// construction makes unreachable.
-pub fn video_frame_to_rgba_bytes(frame: &VideoFrame) -> Option<Vec<u8>> {
-    use crate::format::VideoPixelFormat;
-
-    let (width, height) = (frame.width() as usize, frame.height() as usize);
-    let pixels = width.checked_mul(height)?;
-    let mut out = vec![0u8; pixels.checked_mul(4)?];
-    match frame.format() {
-        VideoPixelFormat::Rgba => {
-            out.copy_from_slice(frame.bytes());
-        }
-        VideoPixelFormat::Rgbx => {
-            for (src, dst) in frame
-                .bytes()
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .zip(out.as_chunks_mut::<4>().0.iter_mut())
-            {
-                dst[0] = src[0];
-                dst[1] = src[1];
-                dst[2] = src[2];
-                dst[3] = 255;
-            }
-        }
-        VideoPixelFormat::Bgrx => {
-            for (src, dst) in frame
-                .bytes()
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .zip(out.as_chunks_mut::<4>().0.iter_mut())
-            {
-                dst[0] = src[2];
-                dst[1] = src[1];
-                dst[2] = src[0];
-                dst[3] = 255;
-            }
-        }
-        VideoPixelFormat::Nv12 | VideoPixelFormat::I420 => {
-            yuv_to_rgba(frame, &mut out)?;
-        }
-    }
-    Some(out)
+/// An RGBA view rendered directly at the preview size. Creating the view
+/// borrows the graph frame and does not allocate an intermediate image.
+pub struct RgbaPreview<'a> {
+    source: Frame<'a>,
+    target: MediaSpec,
+    transform: Transform,
 }
 
-fn yuv_to_rgba(frame: &VideoFrame, out: &mut [u8]) -> Option<()> {
-    use crate::frame::PlanarLayout;
-
-    let (width, height) = (frame.width() as usize, frame.height() as usize);
-    let bytes = frame.bytes();
-    // Per-pixel chroma lookup for both planar layouts.
-    let chroma = |x: usize, y: usize| -> Option<(u8, u8)> {
-        match frame.planar_layout()? {
-            PlanarLayout::I420 { u, v, .. } => {
-                let (cw, cx, cy) = (width / 2, x / 2, y / 2);
-                Some((
-                    *bytes.get(u.start + cy * cw + cx)?,
-                    *bytes.get(v.start + cy * cw + cx)?,
-                ))
-            }
-            PlanarLayout::Nv12 { uv, .. } => {
-                let (cw, cx, cy) = (width / 2, x / 2, y / 2);
-                let base = uv.start + cy * cw * 2 + cx * 2;
-                Some((*bytes.get(base)?, *bytes.get(base + 1)?))
-            }
-        }
-    };
-    let y_plane_len = width * height;
-    let y_plane = bytes.get(..y_plane_len)?;
-    for y in 0..height {
-        for x in 0..width {
-            let y_value = i32::from(y_plane[y * width + x]);
-            let (u, v) = chroma(x, y)?;
-            let (u, v) = (i32::from(u) - 128, i32::from(v) - 128);
-            // Integer BT.601 with rounding.
-            let r = (y_value + ((359 * v) >> 8)).clamp(0, 255) as u8;
-            let g = (y_value - ((88 * u + 183 * v) >> 8)).clamp(0, 255) as u8;
-            let b = (y_value + ((454 * u) >> 8)).clamp(0, 255) as u8;
-            let dst = (y * width + x) * 4;
-            out.get_mut(dst..dst + 4)?.copy_from_slice(&[r, g, b, 255]);
-        }
+impl<'a> RgbaPreview<'a> {
+    /// Sample every Nth source pixel along both axes, keeping the longest
+    /// edge at most 640 pixels. The final incomplete group is omitted.
+    pub fn thumbnail(frame: &'a VideoFrame) -> Option<Self> {
+        let step = frame.width().max(frame.height()).div_ceil(640);
+        Self::with_step(frame, step)
     }
-    Some(())
+
+    fn with_step(frame: &'a VideoFrame, step: u32) -> Option<Self> {
+        let source = frame.media_frame();
+        let width = (frame.width() / step).max(1);
+        let height = (frame.height() / step).max(1);
+        let target = MediaSpec::new(width, height, PixelFormat::Rgba, source.spec().fps()).ok()?;
+        // Crop the remainder so the sampler always lands on x*N, y*N,
+        // even for non-divisible dimensions and subsampled source planes.
+        let crop = (step > 1).then_some(Rect {
+            x: 0,
+            y: 0,
+            width: (width * step).min(frame.width()),
+            height: (height * step).min(frame.height()),
+        });
+        Some(Self {
+            source,
+            target,
+            transform: Transform {
+                crop,
+                ..Transform::default()
+            },
+        })
+    }
+
+    pub fn width(&self) -> u32 {
+        self.target.width()
+    }
+    pub fn height(&self) -> u32 {
+        self.target.height()
+    }
+
+    /// Render into exactly width × height × 4 caller-owned bytes.
+    pub fn render_into(&self, output: &mut [u8]) -> Result<(), qpw_video::VideoError> {
+        self.transform.apply_with(
+            self.source,
+            self.target,
+            output,
+            crate::filters::GRAPH_PIXELS,
+        )
+    }
+
+    pub fn to_bytes(&self) -> Option<Vec<u8>> {
+        let mut pixels = FrameBuffer::allocate(self.target).ok()?;
+        self.render_into(pixels.bytes_mut()).ok()?;
+        Some(pixels.into_bytes())
+    }
+}
+
+/// Convert a full-size frame to RGBA8. Graph previews use full-range BT.601
+/// for planar input and ignore X bytes.
+pub fn video_frame_to_rgba_bytes(frame: &VideoFrame) -> Option<Vec<u8>> {
+    RgbaPreview::with_step(frame, 1)?.to_bytes()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::format::VideoPixelFormat;
+
+    #[test]
+    fn thumbnail_matches_integer_steps_on_packed_and_subsampled_frames() {
+        for format in VideoPixelFormat::ALL {
+            let spec = VideoSpec::new(1282, 8, 30, 1, format).unwrap();
+            let mut frame = VideoFrame::allocate(spec).unwrap();
+            for (i, byte) in frame.bytes_mut().iter_mut().enumerate() {
+                *byte = (i % 251) as u8;
+            }
+            let full = video_frame_to_rgba_bytes(&frame).unwrap();
+            let preview = RgbaPreview::thumbnail(&frame).unwrap();
+            assert_eq!((preview.width(), preview.height()), (427, 2));
+            let pixels = preview.to_bytes().unwrap();
+            for (i, pixel) in pixels.chunks_exact(4).enumerate() {
+                let src = ((i / 427) * 3 * 1282 + (i % 427) * 3) * 4;
+                assert_eq!(pixel, &full[src..src + 4], "{format} at {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn thumbnail_handles_a_single_column_and_rejects_short_storage() {
+        let spec = VideoSpec::new(1, 641, 30, 1, VideoPixelFormat::Rgba).unwrap();
+        let frame = VideoFrame::allocate(spec).unwrap();
+        let preview = RgbaPreview::thumbnail(&frame).unwrap();
+        assert_eq!((preview.width(), preview.height()), (1, 320));
+        let mut short = [9; 8];
+        assert!(preview.render_into(&mut short).is_err());
+        assert_eq!(short, [9; 8]);
+    }
+
+    #[test]
+    fn preview_preserves_full_range_levels_and_signed_color_rounding() {
+        for format in [VideoPixelFormat::I420, VideoPixelFormat::Nv12] {
+            let spec = VideoSpec::new(2, 2, 30, 1, format).unwrap();
+            let input = VideoFrame::new(spec, vec![0, 16, 235, 255, 120, 150]).unwrap();
+            assert_eq!(
+                video_frame_to_rgba_bytes(&input).unwrap(),
+                [30, 0, 0, 255, 46, 4, 1, 255, 255, 223, 220, 255, 255, 243, 240, 255],
+            );
+        }
+    }
 
     #[test]
     fn preview_serves_newest_frame_and_survives_restart() {

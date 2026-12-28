@@ -125,15 +125,13 @@ impl UiGraphState {
                     // group label describes several ports at once, and upstream
                     // renames individual ports the same way.
                     if group.ports.len() == 1 {
-                        if let Some(name) = graph
-                            .port(group.ports[0])
-                            .and_then(|port| {
-                                config
-                                    .port_custom_names
-                                    .get(&format!("{}
-{}", node_key, port.name))
-                            })
-                        {
+                        if let Some(name) = graph.port(group.ports[0]).and_then(|port| {
+                            config.port_custom_names.get(&format!(
+                                "{}
+{}",
+                                node_key, port.name
+                            ))
+                        }) {
                             group.label = name.clone();
                         }
                     }
@@ -929,6 +927,7 @@ pub(crate) fn topology_fingerprint(graph: &Graph) -> u64 {
                 NodeType::WindowsAudioSession => 5,
                 NodeType::WindowsMidi => 6,
                 NodeType::Unknown => 7,
+                NodeType::NativeMedia => 8,
             }
             .to_le_bytes(),
         );

@@ -206,19 +206,28 @@ fn process_recorder_buffer(stream: &pw::stream::StreamRef, data: &mut RecorderCa
         if offset >= end {
             continue;
         }
-        for chunk in bytes[offset..end]
-            .as_chunks::<{ std::mem::size_of::<f32>() }>()
-            .0
-        {
+        let codec = qpw_audio::pcm::PcmFormat::F32Le;
+        let width = codec.bytes_per_sample();
+        let mut bytes = &bytes[offset..end];
+        while bytes.len() >= width {
             if used == data.scratch.len() {
                 let _ = data.sink.write(&data.scratch[..used]);
                 used = 0;
             }
-            let mut raw = [0_u8; 4];
-            raw.copy_from_slice(chunk);
-            let value = f32::from_le_bytes(raw);
-            data.scratch[used] = if value.is_finite() { value } else { 0.0 };
-            used += 1;
+            let count = (bytes.len() / width).min(data.scratch.len() - used);
+            if count == 0 {
+                return;
+            }
+            let (packet, rest) = bytes.split_at(count * width);
+            if codec
+                .decode(packet, &mut data.scratch[used..used + count])
+                .is_err()
+            {
+                data.unsupported_format.store(true, Ordering::Release);
+                return;
+            }
+            used += count;
+            bytes = rest;
         }
     }
     if used != 0 {

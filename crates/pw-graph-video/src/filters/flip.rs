@@ -1,6 +1,7 @@
-use crate::format::{VideoError, VideoPixelFormat, VideoSpec};
-use crate::frame::{PlanarLayout, VideoFrame};
+use crate::format::{VideoError, VideoSpec};
+use crate::frame::VideoFrame;
 use crate::processor::VideoProcessor;
+use qpw_video::Transform;
 
 /// Mirror left-right.
 pub struct HorizontalFlip;
@@ -18,14 +19,14 @@ impl VideoProcessor for HorizontalFlip {
 
     fn process(&mut self, input: &VideoFrame, output: &mut VideoFrame) -> Result<(), VideoError> {
         check_specs(input, output)?;
-        match input.format() {
-            VideoPixelFormat::Rgbx | VideoPixelFormat::Bgrx | VideoPixelFormat::Rgba => {
-                flip_packed_horizontal(input, output);
-                Ok(())
-            }
-            VideoPixelFormat::I420 => flip_planar_horizontal(input, output, true),
-            VideoPixelFormat::Nv12 => flip_planar_horizontal(input, output, false),
-        }
+        super::apply_transform(
+            input,
+            output,
+            Transform {
+                flip_x: true,
+                ..Transform::default()
+            },
+        )
     }
 }
 
@@ -40,13 +41,14 @@ impl VideoProcessor for VerticalFlip {
 
     fn process(&mut self, input: &VideoFrame, output: &mut VideoFrame) -> Result<(), VideoError> {
         check_specs(input, output)?;
-        match input.format() {
-            VideoPixelFormat::Rgbx | VideoPixelFormat::Bgrx | VideoPixelFormat::Rgba => {
-                flip_packed_vertical(input, output);
-                Ok(())
-            }
-            VideoPixelFormat::I420 | VideoPixelFormat::Nv12 => flip_planar_vertical(input, output),
-        }
+        super::apply_transform(
+            input,
+            output,
+            Transform {
+                flip_y: true,
+                ..Transform::default()
+            },
+        )
     }
 }
 
@@ -60,107 +62,36 @@ fn check_specs(input: &VideoFrame, output: &VideoFrame) -> Result<(), VideoError
     Ok(())
 }
 
-fn flip_packed_horizontal(input: &VideoFrame, output: &mut VideoFrame) {
-    let width = input.width() as usize;
-    let stride = width * 4;
-    for y in 0..input.height() as usize {
-        let src_row = &input.bytes()[y * stride..(y + 1) * stride];
-        let dst_row = &mut output.bytes_mut()[y * stride..(y + 1) * stride];
-        for x in 0..width {
-            let src = &src_row[x * 4..(x + 1) * 4];
-            let dst = &mut dst_row[(width - 1 - x) * 4..(width - x) * 4];
-            dst.copy_from_slice(src);
-        }
-    }
-}
-
-fn flip_packed_vertical(input: &VideoFrame, output: &mut VideoFrame) {
-    let height = input.height() as usize;
-    let stride = input.width() as usize * 4;
-    for y in 0..height {
-        let src = &input.bytes()[y * stride..(y + 1) * stride];
-        // Copy through a temp row to keep borrows disjoint.
-        let mut row = vec![0u8; stride];
-        row.copy_from_slice(src);
-        let dst_y = height - 1 - y;
-        output.bytes_mut()[dst_y * stride..(dst_y + 1) * stride].copy_from_slice(&row);
-    }
-}
-
-/// Plane byte offset, plane width, plane height, plus the luma dimensions.
-type PlaneRanges = (Vec<(usize, usize, usize)>, usize, usize);
-
-fn plane_ranges(frame: &VideoFrame, separate_chroma: bool) -> Option<PlaneRanges> {
-    let (w, h) = (frame.width() as usize, frame.height() as usize);
-    if separate_chroma {
-        match frame.planar_layout()? {
-            PlanarLayout::I420 { y, u, v, .. } => Some((
-                vec![
-                    (y.start, w, h),
-                    (u.start, w / 2, h / 2),
-                    (v.start, w / 2, h / 2),
-                ],
-                w,
-                h,
-            )),
-            _ => None,
-        }
-    } else {
-        match frame.planar_layout()? {
-            PlanarLayout::Nv12 { y, uv, .. } => {
-                // NV12 chroma is interleaved pairs; each pair flips as a unit.
-                Some((vec![(y.start, w, h), (uv.start, w / 2, h / 2)], w, h))
-            }
-            _ => None,
-        }
-    }
-}
-
-fn flip_planar_horizontal(
-    input: &VideoFrame,
-    output: &mut VideoFrame,
-    separate_chroma: bool,
-) -> Result<(), VideoError> {
-    let Some((planes, _, _)) = plane_ranges(input, separate_chroma) else {
-        return Err(VideoError::ProcessorFailed("bad planar layout".into()));
-    };
-    // NV12 chroma plane: work in 2-byte pairs.
-    for (index, (base, pw, ph)) in planes.iter().enumerate() {
-        let pair = if !separate_chroma && index == 1 { 2 } else { 1 };
-        let row_len = pw * pair;
-        for y in 0..*ph {
-            for x in 0..*pw {
-                let src_off = base + y * row_len + x * pair;
-                let dst_off = base + y * row_len + (pw - 1 - x) * pair;
-                let tmp: Vec<u8> = input.bytes()[src_off..src_off + pair].to_vec();
-                output.bytes_mut()[dst_off..dst_off + pair].copy_from_slice(&tmp);
-            }
-        }
-    }
-    Ok(())
-}
-
-fn flip_planar_vertical(input: &VideoFrame, output: &mut VideoFrame) -> Result<(), VideoError> {
-    let separate = matches!(input.format(), VideoPixelFormat::I420);
-    let Some((planes, _, _)) = plane_ranges(input, separate) else {
-        return Err(VideoError::ProcessorFailed("bad planar layout".into()));
-    };
-    for (index, (base, pw, ph)) in planes.iter().enumerate() {
-        let pair = if !separate && index == 1 { 2 } else { 1 };
-        let row_len = pw * pair;
-        for y in 0..*ph {
-            let src_off = base + y * row_len;
-            let dst_off = base + (ph - 1 - y) * row_len;
-            let tmp = input.bytes()[src_off..src_off + row_len].to_vec();
-            output.bytes_mut()[dst_off..dst_off + row_len].copy_from_slice(&tmp);
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::format::VideoPixelFormat;
+
+    #[test]
+    fn planar_flips_move_chroma_with_its_luma_block() {
+        for (format, horizontal, vertical) in [
+            (
+                VideoPixelFormat::I420,
+                [17, 16, 19, 18, 21, 20, 23, 22],
+                [18, 19, 16, 17, 22, 23, 20, 21],
+            ),
+            (
+                VideoPixelFormat::Nv12,
+                [18, 19, 16, 17, 22, 23, 20, 21],
+                [20, 21, 22, 23, 16, 17, 18, 19],
+            ),
+        ] {
+            let spec = VideoSpec::new(4, 4, 30_000, 1_001, format).unwrap();
+            let input = VideoFrame::new(spec, (0..24).collect()).unwrap();
+            let mut output = VideoFrame::allocate(spec).unwrap();
+            HorizontalFlip.process(&input, &mut output).unwrap();
+            assert_eq!(&output.bytes()[..4], &[3, 2, 1, 0]);
+            assert_eq!(&output.bytes()[16..], &horizontal);
+            VerticalFlip.process(&input, &mut output).unwrap();
+            assert_eq!(&output.bytes()[..4], &[12, 13, 14, 15]);
+            assert_eq!(&output.bytes()[16..], &vertical);
+        }
+    }
 
     fn numbered_frame(width: u32, height: u32) -> VideoFrame {
         let spec = VideoSpec::new(width, height, 30, 1, VideoPixelFormat::Rgbx).unwrap();

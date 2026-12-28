@@ -14,7 +14,7 @@ use crate::format::{VideoError, VideoPixelFormat, VideoSpec};
 #[derive(Clone, Debug)]
 pub struct VideoFrame {
     spec: VideoSpec,
-    data: Vec<u8>,
+    data: qpw_video::FrameBuffer,
     sequence: u64,
     captured_at: Option<Instant>,
 }
@@ -22,57 +22,49 @@ pub struct VideoFrame {
 impl VideoFrame {
     /// Build a frame, validating the spec and exact payload length.
     pub fn new(spec: VideoSpec, data: Vec<u8>) -> Result<Self, VideoError> {
-        spec.validate()?;
-        let expected = spec.frame_bytes()?;
-        if data.len() != expected {
-            return Err(VideoError::LengthMismatch {
-                actual: data.len(),
-                expected,
-            });
-        }
-        Ok(Self {
-            spec,
-            data,
-            sequence: 0,
-            captured_at: None,
-        })
+        let pixels = qpw_video::FrameBuffer::new(spec.media_spec()?, data);
+        Self::from_pixels(spec, pixels, 0)
     }
 
     /// Allocate a zeroed frame for `spec`.
     pub fn allocate(spec: VideoSpec) -> Result<Self, VideoError> {
-        spec.validate()?;
-        let len = spec.frame_bytes()?;
+        let pixels = qpw_video::FrameBuffer::allocate(spec.media_spec()?);
+        Self::from_pixels(spec, pixels, 0)
+    }
+
+    /// Adopt a reused buffer, checking spec and length.
+    pub fn from_reused_buffer(
+        spec: VideoSpec,
+        buffer: Vec<u8>,
+        filled: usize,
+        sequence: u64,
+    ) -> Result<Self, VideoError> {
+        let pixels = qpw_video::FrameBuffer::from_prefix(spec.media_spec()?, buffer, filled);
+        Self::from_pixels(spec, pixels, sequence)
+    }
+
+    fn from_pixels(
+        spec: VideoSpec,
+        pixels: Result<qpw_video::FrameBuffer, qpw_video::VideoError>,
+        sequence: u64,
+    ) -> Result<Self, VideoError> {
+        let data = pixels.map_err(|err| match err {
+            qpw_video::VideoError::LengthMismatch { expected, actual } => {
+                VideoError::LengthMismatch { expected, actual }
+            }
+            _ => VideoError::ProcessorFailed(err.to_string()),
+        })?;
         Ok(Self {
             spec,
-            data: vec![0; len],
-            sequence: 0,
+            data,
+            sequence,
             captured_at: None,
         })
     }
 
-    /// Adopt a reused buffer, checking spec and length. Workers use this to
-    /// avoid per-frame allocation on the steady-state path.
-    pub fn from_reused_buffer(
-        spec: VideoSpec,
-        mut buffer: Vec<u8>,
-        filled: usize,
-        sequence: u64,
-    ) -> Result<Self, VideoError> {
-        spec.validate()?;
-        let expected = spec.frame_bytes()?;
-        if filled != expected || buffer.len() < filled {
-            return Err(VideoError::LengthMismatch {
-                actual: filled.min(buffer.len()),
-                expected,
-            });
-        }
-        buffer.truncate(filled);
-        Ok(Self {
-            spec,
-            data: buffer,
-            sequence,
-            captured_at: None,
-        })
+    /// Borrow the underlying pixel buffer without cloning its graph metadata.
+    pub fn media_frame(&self) -> qpw_video::Frame<'_> {
+        self.data.frame()
     }
 
     pub fn spec(&self) -> VideoSpec {
@@ -92,23 +84,23 @@ impl VideoFrame {
     }
 
     pub fn bytes(&self) -> &[u8] {
-        &self.data
+        self.data.bytes()
     }
 
     pub fn bytes_mut(&mut self) -> &mut [u8] {
-        &mut self.data
+        self.data.bytes_mut()
     }
 
     pub fn into_bytes(self) -> Vec<u8> {
-        self.data
+        self.data.into_bytes()
     }
 
     pub fn len(&self) -> usize {
-        self.data.len()
+        self.data.bytes().len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.data.is_empty()
+        self.data.bytes().is_empty()
     }
 
     pub fn sequence(&self) -> u64 {
@@ -132,7 +124,7 @@ impl VideoFrame {
         let bpp = self.format().packed_bpp()?;
         let stride = self.width() as usize * bpp;
         Some(PackedRows {
-            data: &self.data,
+            data: self.data.bytes(),
             stride,
             height: self.height() as usize,
         })
@@ -143,7 +135,7 @@ impl VideoFrame {
         let stride = self.width() as usize * bpp;
         let height = self.height() as usize;
         Some(PackedRowsMut {
-            data: &mut self.data,
+            data: self.data.bytes_mut(),
             stride,
             height,
         })
@@ -152,28 +144,22 @@ impl VideoFrame {
     /// Split planar frames into their planes (Y, U, V) or (Y, UV).
     /// Returns `None` for packed formats.
     pub fn planar_layout(&self) -> Option<PlanarLayout> {
-        let (w, h) = (self.width() as usize, self.height() as usize);
+        let spec = self.data.spec();
+        let (width, height) = (self.width() as usize, self.height() as usize);
         match self.format() {
-            VideoPixelFormat::I420 => {
-                let y_len = w * h;
-                let c_len = y_len / 4;
-                Some(PlanarLayout::I420 {
-                    y: 0..y_len,
-                    u: y_len..y_len + c_len,
-                    v: y_len + c_len..y_len + 2 * c_len,
-                    width: w,
-                    height: h,
-                })
-            }
-            VideoPixelFormat::Nv12 => {
-                let y_len = w * h;
-                Some(PlanarLayout::Nv12 {
-                    y: 0..y_len,
-                    uv: y_len..y_len + y_len / 2,
-                    width: w,
-                    height: h,
-                })
-            }
+            VideoPixelFormat::I420 => Some(PlanarLayout::I420 {
+                y: spec.plane_range(0)?,
+                u: spec.plane_range(1)?,
+                v: spec.plane_range(2)?,
+                width,
+                height,
+            }),
+            VideoPixelFormat::Nv12 => Some(PlanarLayout::Nv12 {
+                y: spec.plane_range(0)?,
+                uv: spec.plane_range(1)?,
+                width,
+                height,
+            }),
             _ => None,
         }
     }
@@ -258,6 +244,28 @@ pub enum VideoCodec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn borrowed_media_pixels_retain_reused_storage_and_graph_timing() {
+        let spec = VideoSpec::new(2, 2, 481, 2, VideoPixelFormat::Nv12).unwrap();
+        let bytes = vec![16; 32];
+        let addr = bytes.as_ptr();
+        let mut frame = VideoFrame::from_reused_buffer(spec, bytes, 6, 93).unwrap();
+        let at = Instant::now();
+        frame.set_captured_at(at);
+        assert_eq!(frame.spec(), spec);
+        assert_eq!(frame.media_frame().spec().fps().numerator(), 240);
+        assert_eq!(frame.media_frame().bytes().as_ptr(), addr);
+        assert_eq!((frame.sequence(), frame.captured_at()), (93, Some(at)));
+        assert_eq!(frame.into_bytes(), [16; 6]);
+        assert!(matches!(
+            VideoFrame::from_reused_buffer(spec, vec![0; 5], 6, 2),
+            Err(VideoError::LengthMismatch {
+                expected: 6,
+                actual: 5
+            })
+        ));
+    }
 
     #[test]
     fn frame_rejects_wrong_length() {

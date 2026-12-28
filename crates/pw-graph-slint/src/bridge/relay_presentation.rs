@@ -5,22 +5,6 @@
 
 use super::*;
 
-#[cfg(all(feature = "relay", test))]
-pub(crate) fn desktop_roles(direction: AudioDirection) -> pw_graph_backend::RelayRoles {
-    match direction {
-        AudioDirection::MobileToDesktop => pw_graph_backend::RelayRoles::receive_only(),
-        AudioDirection::DesktopToMobile => pw_graph_backend::RelayRoles::emit_only(),
-    }
-}
-
-#[cfg(feature = "relay")]
-pub(crate) fn backend_direction(direction: AudioDirection) -> RelayDirection {
-    match direction {
-        AudioDirection::MobileToDesktop => RelayDirection::MobileToDesktop,
-        AudioDirection::DesktopToMobile => RelayDirection::DesktopToMobile,
-    }
-}
-
 #[cfg(feature = "relay")]
 pub(crate) fn config_direction(direction: RelayDirection) -> AudioDirection {
     match direction {
@@ -45,7 +29,7 @@ pub(crate) fn relay_transport(value: &str) -> RelayTransportPreference {
 
 #[cfg(feature = "relay")]
 pub(crate) fn relay_qr_payload(application: &Application) -> Option<String> {
-    let status = application.source.relay_status();
+    let status = application.source.driver().relay_status();
     let port = status.host_port?;
     let addr = host_link_addr(application)?;
     Some(relay_build_qr_payload(
@@ -62,13 +46,13 @@ pub(crate) fn relay_qr_payload(application: &Application) -> Option<String> {
 /// an address nothing is listening on.
 #[cfg(feature = "relay")]
 pub(crate) fn host_link_addr(application: &Application) -> Option<std::net::Ipv4Addr> {
-    let status = application.source.relay_status();
+    let status = application.source.driver().relay_status();
     status.host_addr.or_else(|| {
         // A listener with no currently classified link intentionally binds
         // INADDR_ANY. It is still useful to publish a real, reachable address
         // when the display-side link enumerator has one, rather than showing
         // 0.0.0.0 in the endpoint and QR code.
-        let links = application.source.relay_local_links();
+        let links = application.source.driver().relay_local_links();
         let preference = relay_transport(&application.config.relay_transport);
         let selected = pw_graph_backend::relay_select_links(&links, preference);
         selected.first().map(|link| link.addr).or_else(|| {
@@ -88,7 +72,7 @@ pub(crate) fn relay_rows(application: &Application, i18n: &I18n) -> Vec<RelayRow
     let _ = application;
     #[cfg(feature = "relay")]
     {
-        let status = application.source.relay_status();
+        let status = application.source.driver().relay_status();
         let mut rows = Vec::new();
         let mut connected = BTreeSet::new();
         let trusted_ids = application
@@ -150,7 +134,7 @@ pub(crate) fn relay_rows(application: &Application, i18n: &I18n) -> Vec<RelayRow
             .relay_connecting
             .as_ref()
             .map(|attempt| attempt.target.as_str());
-        let mut peers = application.source.relay_peers();
+        let mut peers = application.source.driver().relay_peers();
         peers.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.addr.cmp(&b.addr)));
         for peer in peers {
             let address = peer.addr.to_string();

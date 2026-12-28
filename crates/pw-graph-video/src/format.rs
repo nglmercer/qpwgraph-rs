@@ -7,18 +7,11 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// Largest accepted frame width (8K UHD). Anything wider is rejected before
-/// allocation.
-pub const MAX_VIDEO_WIDTH: u32 = 7680;
-/// Largest accepted frame height (8K UHD).
-pub const MAX_VIDEO_HEIGHT: u32 = 4320;
-/// Largest accepted framerate in frames per second.
-pub const MAX_VIDEO_FPS: u32 = 240;
-/// Largest accepted single-frame payload in bytes (128 MiB, fits 8K RGBA).
-pub const MAX_FRAME_BYTES: usize = 128 * 1024 * 1024;
-/// Largest accepted bounded-queue depth. Queues drop old frames instead of
-/// growing past their capacity.
-pub const MAX_QUEUE_DEPTH: usize = 8;
+pub use qpw_video::{
+    normalize_queue_depth, MAX_FRAME_BYTES, MAX_QUEUE_DEPTH, MAX_VIDEO_FPS, MAX_VIDEO_HEIGHT,
+    MAX_VIDEO_WIDTH,
+};
+
 /// Default queue depth: low latency with room for one scheduling hiccup.
 pub const DEFAULT_QUEUE_DEPTH: usize = 3;
 
@@ -114,28 +107,27 @@ impl VideoPixelFormat {
         }
     }
 
+    pub const fn media_format(self) -> qpw_video::PixelFormat {
+        use qpw_video::PixelFormat;
+        match self {
+            Self::Rgbx => PixelFormat::Rgbx,
+            Self::Bgrx => PixelFormat::Bgrx,
+            Self::Rgba => PixelFormat::Rgba,
+            Self::I420 => PixelFormat::I420,
+            Self::Nv12 => PixelFormat::Nv12,
+        }
+    }
+
     /// Exact payload size for `width`x`height`, or an error on overflow,
     /// zero dimensions, or sizes above [`MAX_FRAME_BYTES`].
     pub fn frame_bytes(self, width: u32, height: u32) -> Result<usize, VideoError> {
         if width == 0 || height == 0 {
             return Err(VideoError::InvalidDimensions { width, height });
         }
-        let pixels = (width as usize)
-            .checked_mul(height as usize)
+        let bytes = self
+            .media_format()
+            .storage_bytes(width, height)
             .ok_or(VideoError::FrameSizeOverflow)?;
-        let bytes = match self {
-            Self::Rgbx | Self::Bgrx | Self::Rgba => {
-                pixels.checked_mul(4).ok_or(VideoError::FrameSizeOverflow)?
-            }
-            // Planar formats require even dimensions; odd sizes are rejected
-            // at spec validation, but integer division here stays exact for
-            // the validated even case.
-            Self::Nv12 | Self::I420 => {
-                let y = pixels;
-                let uv = pixels.checked_div(2).unwrap_or(0);
-                y.checked_add(uv).ok_or(VideoError::FrameSizeOverflow)?
-            }
-        };
         if bytes > MAX_FRAME_BYTES {
             return Err(VideoError::FrameTooLarge { bytes });
         }
@@ -181,39 +173,39 @@ impl VideoSpec {
     /// Validate every field, including checked frame-size computation.
     /// Untrusted PipeWire values must pass through here before use.
     pub fn validate(&self) -> Result<(), VideoError> {
-        if self.width == 0
-            || self.height == 0
-            || self.width > MAX_VIDEO_WIDTH
-            || self.height > MAX_VIDEO_HEIGHT
-        {
-            return Err(VideoError::InvalidDimensions {
-                width: self.width,
-                height: self.height,
-            });
-        }
-        if !matches!(
-            self.format,
-            VideoPixelFormat::Rgbx | VideoPixelFormat::Bgrx | VideoPixelFormat::Rgba
-        ) && (!self.width.is_multiple_of(2) || !self.height.is_multiple_of(2))
-        {
-            return Err(VideoError::InvalidDimensions {
-                width: self.width,
-                height: self.height,
-            });
-        }
-        if self.framerate_den == 0 || self.framerate_num == 0 {
-            return Err(VideoError::InvalidFramerate {
-                num: self.framerate_num,
-                den: self.framerate_den,
-            });
-        }
-        let fps = self.framerate_num / self.framerate_den.max(1);
-        if fps > MAX_VIDEO_FPS {
-            return Err(VideoError::FramerateTooHigh { fps });
-        }
-        // Checked size computation; rejects overflow and excessive payloads.
-        self.format.frame_bytes(self.width, self.height)?;
-        Ok(())
+        self.media_spec().map(|_| ())
+    }
+
+    /// Checked processing layout. Keep the original rational on the graph,
+    /// including fractional rates between 240 and 241 allowed by its wire format.
+    pub fn media_spec(self) -> Result<qpw_video::VideoSpec, VideoError> {
+        let pixel = self.format.media_format();
+        let dimensions = |_| VideoError::InvalidDimensions {
+            width: self.width,
+            height: self.height,
+        };
+        let rate = match qpw_video::FrameRate::new(self.framerate_num, self.framerate_den) {
+            Ok(rate) => rate,
+            Err(_) => {
+                // Preserve the graph's error ordering and integer FPS threshold.
+                pixel
+                    .validate_dimensions(self.width, self.height)
+                    .map_err(dimensions)?;
+                if self.framerate_num == 0 || self.framerate_den == 0 {
+                    return Err(VideoError::InvalidFramerate {
+                        num: self.framerate_num,
+                        den: self.framerate_den,
+                    });
+                }
+                let fps = self.framerate_num / self.framerate_den;
+                if fps > MAX_VIDEO_FPS {
+                    return Err(VideoError::FramerateTooHigh { fps });
+                }
+                qpw_video::FrameRate::new(fps, 1)
+                    .map_err(|_| VideoError::FramerateTooHigh { fps })?
+            }
+        };
+        qpw_video::VideoSpec::new(self.width, self.height, pixel, rate).map_err(dimensions)
     }
 
     /// Frames per second as a float for display. Validation guarantees
@@ -236,11 +228,6 @@ impl std::fmt::Display for VideoSpec {
             self.width, self.height, self.framerate_num, self.framerate_den, self.format
         )
     }
-}
-
-/// Clamp a requested queue depth into `1..=MAX_QUEUE_DEPTH`.
-pub fn normalize_queue_depth(requested: usize) -> usize {
-    requested.clamp(1, MAX_QUEUE_DEPTH)
 }
 
 #[cfg(test)]

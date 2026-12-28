@@ -4466,7 +4466,6 @@ version = "0.1.0"
 dependencies = [
  "i-slint-backend-testing",
  "ksni",
- "pw-graph-alsamidi",
  "pw-graph-app-core",
  "pw-graph-backend",
  "pw-graph-command",
@@ -4479,10 +4478,8 @@ dependencies = [
  "pw-graph-video",
  "regex",
  "rfd",
- "serde",
  "slint",
  "slint-build",
- "toml 0.8.23",
  "windows",
 ]
 
@@ -4510,8 +4507,11 @@ dependencies = [
  "pw-graph-core",
  "pw-graph-effects",
  "pw-graph-relay",
- "pw-graph-utils",
  "pw-graph-video",
+ "qpw-audio",
+ "qpw-devices",
+ "qpw-native",
+ "qpw-video",
  "serde_json",
  "sha2",
  "thiserror 1.0.69",
@@ -4661,8 +4661,8 @@ version = "0.1.0"
 name = "pw-graph-video"
 version = "0.1.0"
 dependencies = [
+ "qpw-video",
  "serde",
- "serde_json",
  "thiserror 1.0.69",
 ]
 
@@ -4680,6 +4680,31 @@ checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
 dependencies = [
  "bytemuck",
 ]
+
+[[package]]
+name = "qpw-audio"
+version = "0.1.0"
+source = "git+https://github.com/nglmercer/qpw-media.git?rev=69a6b4c7b542378cb60af4d45ffc1680ff7e9f11#69a6b4c7b542378cb60af4d45ffc1680ff7e9f11"
+
+[[package]]
+name = "qpw-devices"
+version = "0.1.0"
+source = "git+https://github.com/nglmercer/qpw-media.git?rev=69a6b4c7b542378cb60af4d45ffc1680ff7e9f11#69a6b4c7b542378cb60af4d45ffc1680ff7e9f11"
+
+[[package]]
+name = "qpw-native"
+version = "0.1.0"
+source = "git+https://github.com/nglmercer/qpw-media.git?rev=69a6b4c7b542378cb60af4d45ffc1680ff7e9f11#69a6b4c7b542378cb60af4d45ffc1680ff7e9f11"
+dependencies = [
+ "qpw-audio",
+ "qpw-devices",
+ "qpw-video",
+]
+
+[[package]]
+name = "qpw-video"
+version = "0.1.0"
+source = "git+https://github.com/nglmercer/qpw-media.git?rev=69a6b4c7b542378cb60af4d45ffc1680ff7e9f11#69a6b4c7b542378cb60af4d45ffc1680ff7e9f11"
 
 [[package]]
 name = "qpwgraph-xtask"

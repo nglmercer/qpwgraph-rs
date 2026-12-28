@@ -261,8 +261,10 @@ impl Patchbay {
                 }
             };
         }
-        let output =
-            resolve_selector_with_mergers(graph, connection.output_selector.as_ref(), || {
+        let output = resolve_selector_with_mergers(
+            graph,
+            connection.output_selector.as_ref(),
+            || {
                 legacy_selector(
                     connection.output_node.clone(),
                     connection.output_name.clone(),
@@ -270,9 +272,13 @@ impl Patchbay {
                     connection.port_type,
                     connection.effective_output_node_type(),
                 )
-            }, &self.merger_regexes);
-        let input =
-            resolve_selector_with_mergers(graph, connection.input_selector.as_ref(), || {
+            },
+            &self.merger_regexes,
+        );
+        let input = resolve_selector_with_mergers(
+            graph,
+            connection.input_selector.as_ref(),
+            || {
                 legacy_selector(
                     connection.input_node.clone(),
                     connection.input_name.clone(),
@@ -280,7 +286,9 @@ impl Patchbay {
                     connection.port_type,
                     connection.effective_input_node_type(),
                 )
-            }, &self.merger_regexes);
+            },
+            &self.merger_regexes,
+        );
         match (output, input) {
             (
                 EndpointResolution::Exact(output) | EndpointResolution::UniqueFallback(output),

@@ -183,7 +183,7 @@ pub(crate) fn save_profile(application: &mut Application) {
 pub(crate) fn activate_patchbay(application: &mut Application) {
     application.config.patchbay_activated = true;
     match application.patchbay.activate(
-        &mut application.source,
+        application.source.driver_mut(),
         application.config.patchbay_exclusive,
         application.config.patchbay_auto_disconnect,
     ) {
@@ -225,7 +225,7 @@ pub(crate) fn activate_patchbay(application: &mut Application) {
 
 pub(crate) fn open_patchbay_diagnostics(window: &super::MainWindow, application: &mut Application) {
     application.patchbay_debug_report = application.patchbay.debug_report(
-        application.source.graph(),
+        application.source.driver().graph(),
         application.patchbay_reconciler.last_report(),
     );
     window.set_patchbay_debug_report(application.patchbay_debug_report.clone().into());
@@ -254,7 +254,7 @@ pub(crate) fn restore_effect_connections(
     if effect_patchbay.connections.is_empty() {
         return;
     }
-    match effect_patchbay.activate(source, false, false) {
+    match effect_patchbay.activate(source.driver_mut(), false, false) {
         Ok(report) if report.failed.is_empty() => {}
         Ok(report) => status.push_str(&format!(
             " · {}",
@@ -274,9 +274,10 @@ pub(crate) fn restore_effect_connections(
 }
 
 pub(crate) fn snapshot_patchbay(application: &mut Application) {
-    application
-        .patchbay
-        .snapshot_driver(&application.source, application.config.patchbay_auto_pin);
+    application.patchbay.snapshot_driver(
+        application.source.driver(),
+        application.config.patchbay_auto_pin,
+    );
     application.autosave_patchbay();
     application.status = application.tf(
         "status.snapshot",
@@ -285,12 +286,14 @@ pub(crate) fn snapshot_patchbay(application: &mut Application) {
 }
 
 pub(crate) fn add_rule_from_selection(window: &MainWindow, application: &mut Application) {
+    let driver = application.source.driver();
+    let graph = driver.graph();
     let selected: Vec<_> = application
         .view
         .selected_links
         .iter()
-        .filter_map(|id| application.source.graph().link(*id).cloned())
-        .filter(|link| application.source.is_link_mutable(link.id))
+        .filter_map(|id| graph.link(*id))
+        .filter(|link| driver.is_link_mutable(link.id))
         .collect();
     if selected.is_empty() {
         if !application.view.selected_links.is_empty() {
@@ -305,7 +308,7 @@ pub(crate) fn add_rule_from_selection(window: &MainWindow, application: &mut App
     }
     for link in selected {
         application.patchbay.add_graph_connection(
-            application.source.graph(),
+            graph,
             link.output_port,
             link.input_port,
             application.config.patchbay_auto_pin,
@@ -347,7 +350,7 @@ pub(crate) fn save_rule(window: &MainWindow, application: &mut Application) {
         return;
     }
 
-    let graph = application.source.graph();
+    let graph = application.source.driver().graph();
     let output = match resolve_named_endpoint(graph, &output_node, &output_port, Direction::Source)
     {
         Ok(endpoint) => endpoint,

@@ -380,6 +380,7 @@ pub fn node_layout_key(node: &pw_graph_core::Node) -> String {
         NodeType::WindowsAudioEndpoint => "WindowsAudioEndpoint",
         NodeType::WindowsAudioSession => "WindowsAudioSession",
         NodeType::WindowsMidi => "WindowsMidi",
+        NodeType::NativeMedia => "NativeMedia",
         NodeType::Unknown => "Unknown",
     };
     if let Some(effect_instance_id) = identity.effect_instance_id {

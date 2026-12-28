@@ -288,13 +288,13 @@ impl UiBridge {
             application.sync_patchbay_connections();
             application.autosave_patchbay();
             save_config(&mut application, false);
-            application.source.reset_meters();
+            let _ = application.source.driver_mut().reset_audio_config();
             #[cfg(feature = "relay")]
             {
-                if application.source.relay_status().host_active {
-                    let _ = application.source.relay_stop_host();
+                if application.source.driver().relay_status().host_active {
+                    let _ = application.source.driver_mut().relay_stop_host();
                 }
-                application.source.relay_discovery_stop();
+                application.source.driver_mut().relay_discovery_stop();
             }
         }
         #[cfg(all(any(target_os = "linux", target_os = "windows"), feature = "tray"))]

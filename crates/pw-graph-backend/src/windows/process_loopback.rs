@@ -33,6 +33,7 @@ use crate::router::{
 };
 
 const WAVE_FORMAT_IEEE_FLOAT: u16 = 0x0003;
+const PCM: qpw_audio::pcm::PcmFormat = qpw_audio::pcm::PcmFormat::F32Le;
 const BUFFER_DURATION_HNS: i64 = 400_000;
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
 const START_TIMEOUT: Duration = Duration::from_secs(10);
@@ -203,7 +204,7 @@ impl ProcessLoopbackSource {
                 "process-loopback PID must be non-zero",
             ));
         }
-        if !format.is_valid() {
+        if qpw_audio::AudioFormat::new(format.sample_rate, format.channels).is_err() {
             return Err(BackendError::native(format!(
                 "{} Hz with {} channels is not a usable process-loopback format",
                 format.sample_rate, format.channels
@@ -504,15 +505,15 @@ fn activate_process_audio_client(
 }
 
 fn initialize_client(client: &Audio::IAudioClient, format: AudioFormat) -> BackendResult<()> {
-    let bits = 32u16;
-    let block_align = format.channels * bits / 8;
+    let width = PCM.bytes_per_sample() as u16;
+    let block_align = format.channels * width;
     let wave = Audio::WAVEFORMATEX {
         wFormatTag: WAVE_FORMAT_IEEE_FLOAT,
         nChannels: format.channels,
         nSamplesPerSec: format.sample_rate,
         nAvgBytesPerSec: format.sample_rate * u32::from(block_align),
         nBlockAlign: block_align,
-        wBitsPerSample: bits,
+        wBitsPerSample: width * 8,
         cbSize: 0,
     };
     let flags = Audio::AUDCLNT_STREAMFLAGS_LOOPBACK
@@ -557,6 +558,35 @@ impl Drop for ProcessLiveness {
     }
 }
 
+// The scratch buffer spans whole frames. Decode each block once, even if
+// the process feeds a graph route, a recorder and a meter simultaneously.
+fn publish_packet(
+    fanout: &mut RingSourceFanout,
+    mut payload: Option<&[u8]>,
+    mut samples: usize,
+    scratch: &mut [f32],
+) -> bool {
+    if scratch.is_empty() || payload.is_some_and(|b| b.len() != samples * PCM.bytes_per_sample()) {
+        return false;
+    }
+    while samples > 0 {
+        let count = samples.min(scratch.len());
+        let block = &mut scratch[..count];
+        if let Some(bytes) = payload {
+            let (chunk, rest) = bytes.split_at(count * PCM.bytes_per_sample());
+            if PCM.decode(chunk, block).is_err() {
+                return false;
+            }
+            payload = Some(rest);
+        } else {
+            block.fill(0.0);
+        }
+        fanout.push(block);
+        samples -= count;
+    }
+    true
+}
+
 fn capture_loop(
     capture: &Audio::IAudioCaptureClient,
     mut fanout: RingSourceFanout,
@@ -564,8 +594,7 @@ fn capture_loop(
     stop: &AtomicBool,
     process_liveness: &ProcessLiveness,
 ) {
-    let channels = usize::from(format.channels);
-    let silence = vec![0.0f32; format.samples(4096)];
+    let mut scratch = vec![0.0f32; format.samples(4096)];
     while !stop.load(Ordering::Acquire) {
         if process_liveness.has_exited() {
             fanout.mark_lost();
@@ -591,28 +620,20 @@ fn capture_loop(
                 fanout.mark_lost();
                 return;
             }
-            let samples = frames as usize * channels;
-            if frames > 0 && flags & Audio::AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
-                let mut remaining = samples;
-                while remaining > 0 {
-                    let block = &silence[..remaining.min(silence.len())];
-                    fanout.push(block);
-                    remaining -= block.len();
-                }
-            } else if frames > 0 && !data.is_null() {
-                // WASAPI owns this buffer through ReleaseBuffer and guarantees
-                // the frame geometry requested during Initialize.
-                let block = unsafe { std::slice::from_raw_parts(data.cast::<f32>(), samples) };
-                fanout.push(block);
-            } else if frames > 0 {
-                // A non-silent packet must carry a readable buffer. Treat a
-                // null pointer as endpoint loss rather than quietly turning
-                // that packet into zeros.
-                let _ = unsafe { capture.ReleaseBuffer(frames) };
-                fanout.mark_lost();
-                return;
-            }
-            if unsafe { capture.ReleaseBuffer(frames) }.is_err() {
+            let samples = format.samples(frames as usize);
+            let silent = flags & Audio::AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
+            let valid = if frames == 0 || silent {
+                publish_packet(&mut fanout, None, samples, &mut scratch)
+            } else if data.is_null() {
+                false
+            } else {
+                // Safety: WASAPI owns the non-silent bytes for these complete
+                // frames until ReleaseBuffer. No float alignment is required.
+                let bytes =
+                    unsafe { std::slice::from_raw_parts(data, samples * PCM.bytes_per_sample()) };
+                publish_packet(&mut fanout, Some(bytes), samples, &mut scratch)
+            };
+            if unsafe { capture.ReleaseBuffer(frames) }.is_err() || !valid {
                 fanout.mark_lost();
                 return;
             }
@@ -644,6 +665,30 @@ fn native(context: &str, error: windows::core::Error) -> BackendError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::router::AudioSource;
+
+    #[test]
+    fn process_packet_is_decoded_once_for_all_active_consumers() {
+        let format = AudioFormat::new(48_000, 2);
+        let (mut sources, mut fanout, control) = ring_source_fanout(format, 3, 2);
+        control.set_active(0, true);
+        control.set_active(1, true);
+        let bytes = [0.25, -1.25, f32::NAN, 0.75].map(f32::to_le_bytes).concat();
+        let mut scratch = [9.0; 2];
+        assert!(!publish_packet(
+            &mut fanout,
+            Some(&bytes[..15]),
+            4,
+            &mut scratch
+        ));
+        assert!(publish_packet(&mut fanout, Some(&bytes), 4, &mut scratch));
+        assert!(publish_packet(&mut fanout, None, 2, &mut scratch));
+        for source in &mut sources {
+            let mut samples = [9.0; 6];
+            assert_eq!(source.read(&mut samples).frames, 3);
+            assert_eq!(samples, [0.25, -1.25, 0.0, 0.75, 0.0, 0.0]);
+        }
+    }
 
     #[test]
     fn activation_blob_uses_the_expected_parameter_layout() {

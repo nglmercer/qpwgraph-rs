@@ -39,11 +39,11 @@ pub(crate) fn create_effect(window: &MainWindow, application: &mut Application) 
         video_dialog::create_video_effect(window, application);
         return;
     }
-    if !application.source.supports_effect_nodes() {
+    if !application.source.driver().supports_effect_nodes() {
         application.status = application.t("status.effect_processing_unavailable");
         return;
     }
-    let descriptors = available_descriptors(&application.source);
+    let descriptors = available_descriptors(application.source.driver());
     let Some(descriptor) = application
         .effect_selection_id
         .as_deref()
@@ -72,18 +72,17 @@ pub(crate) fn create_effect(window: &MainWindow, application: &mut Application) 
     let parameters = application.effect_draft_parameters.clone();
     let enabled = application.effect_draft_enabled;
     let position = preferred_effect_position(application);
+    let graph = application.source.driver().graph();
     let selected_link = application
         .view
         .selected_links
         .iter()
-        .find_map(|id| application.source.graph().link(*id).cloned());
+        .find_map(|id| graph.link(*id));
     let target = selected_link
         .and_then(|link| {
-            application
-                .source
-                .graph()
+            graph
                 .port_key(link.output_port)
-                .zip(application.source.graph().port_key(link.input_port))
+                .zip(graph.port_key(link.input_port))
                 .map(|(source, destination)| EffectTarget::Insert {
                     source,
                     destination,
@@ -91,15 +90,18 @@ pub(crate) fn create_effect(window: &MainWindow, application: &mut Application) 
                 })
         })
         .unwrap_or(EffectTarget::Standalone { position });
-    let result = application.source.begin_create_effect(EffectCreateRequest {
-        instance_id,
-        effect_id: descriptor.id.clone(),
-        module_path: None,
-        enabled,
-        parameters,
-        channel_policy: ChannelPolicy::Auto,
-        target,
-    });
+    let result = application
+        .source
+        .driver_mut()
+        .begin_create_effect(EffectCreateRequest {
+            instance_id,
+            effect_id: descriptor.id.clone(),
+            module_path: None,
+            enabled,
+            parameters,
+            channel_policy: ChannelPolicy::Auto,
+            target,
+        });
     match result {
         Ok(ticket) => {
             let name = descriptor.name.clone();
@@ -118,7 +120,10 @@ pub(crate) fn create_effect(window: &MainWindow, application: &mut Application) 
             application.status = format!("{name}: loading (ticket {})", ticket.0);
         }
         Err(error) => {
-            application.status = application.tf("status.effect_create_failed", &[("error", error)])
+            application.status = application.tf(
+                "status.effect_create_failed",
+                &[("error", error.to_string())],
+            )
         }
     }
 }
@@ -128,12 +133,15 @@ pub(crate) fn create_effect(window: &MainWindow, application: &mut Application) 
 /// as part of the graph; Failed preparation therefore leaves an inserted
 /// route untouched.
 pub(crate) fn poll_effect_events(application: &mut Application) -> bool {
-    let events = match application.source.poll_effect_events() {
+    let events = match application.source.driver_mut().poll_effect_events() {
         Ok(events) => events,
         Err(error) => {
             set_app_feedback(
                 application,
-                application.tf("status.effect_create_failed", &[("error", error)]),
+                application.tf(
+                    "status.effect_create_failed",
+                    &[("error", error.to_string())],
+                ),
                 true,
             );
             return true;
@@ -161,13 +169,14 @@ pub(crate) fn poll_effect_events(application: &mut Application) -> bool {
             EffectEvent::Ready { ticket, instance } => {
                 let name = application
                     .source
+                    .driver()
                     .graph()
                     .node(instance.node_id)
                     .map(|node| node.name.clone())
                     .unwrap_or_else(|| instance.config.effect_id.clone());
                 persist_effect(application, *instance);
-                match application.source.refresh() {
-                    Ok(()) => application.last_refresh = Instant::now(),
+                match application.source.driver_mut().refresh() {
+                    Ok(_) => application.last_refresh = Instant::now(),
                     Err(error) => {
                         set_app_feedback(
                             application,
@@ -214,6 +223,7 @@ pub(crate) fn toggle_effect(application: &mut Application, instance_id: &str) {
     }
     let Some(instance) = application
         .source
+        .driver()
         .effect_instances()
         .into_iter()
         .find(|instance| instance.config.instance_id == instance_id)
@@ -225,7 +235,11 @@ pub(crate) fn toggle_effect(application: &mut Application, instance_id: &str) {
         return;
     };
     let enabled = !instance.config.enabled;
-    match application.source.set_effect_enabled(instance_id, enabled) {
+    match application
+        .source
+        .driver_mut()
+        .set_effect_enabled(instance_id, enabled)
+    {
         Ok(()) => {
             if let Some(saved) = application
                 .config
@@ -251,7 +265,10 @@ pub(crate) fn toggle_effect(application: &mut Application, instance_id: &str) {
             );
         }
         Err(error) => {
-            application.status = application.tf("status.effect_state_failed", &[("error", error)])
+            application.status = application.tf(
+                "status.effect_state_failed",
+                &[("error", error.to_string())],
+            )
         }
     }
 }
@@ -268,6 +285,7 @@ pub(crate) fn set_effect_parameter_typed(
     }
     match application
         .source
+        .driver_mut()
         .set_effect_parameter(instance_id, parameter, value)
     {
         Ok(()) => {
@@ -292,8 +310,10 @@ pub(crate) fn set_effect_parameter_typed(
             );
         }
         Err(error) => {
-            application.status =
-                application.tf("status.effect_parameter_failed", &[("error", error)])
+            application.status = application.tf(
+                "status.effect_parameter_failed",
+                &[("error", error.to_string())],
+            )
         }
     }
 }
@@ -303,14 +323,13 @@ pub(crate) fn remove_effect(application: &mut Application, instance_id: &str) {
         video_dialog::remove_video_filter_by_id(application, instance_id);
         return;
     }
-    let effect_node_name = application
-        .source
+    let driver = application.source.driver();
+    let effect_node_name = driver
         .effect_instances()
         .into_iter()
         .find(|instance| instance.config.instance_id == instance_id)
         .and_then(|instance| {
-            application
-                .source
+            driver
                 .graph()
                 .node(instance.node_id)
                 .map(|node| node.name.clone())
@@ -321,15 +340,17 @@ pub(crate) fn remove_effect(application: &mut Application, instance_id: &str) {
         .iter()
         .find(|effect| effect.instance.instance_id == instance_id)
         .and_then(|effect| effect.source.clone().zip(effect.destination.clone()));
-    match application.source.remove_effect(instance_id) {
+    match application.source.driver_mut().remove_effect(instance_id) {
         Ok(()) => {
             application
                 .config
                 .effects
                 .retain(|effect| effect.instance.instance_id != instance_id);
-            if let Err(error) = application.source.refresh() {
-                application.status =
-                    application.tf("status.effect_removed_refresh_failed", &[("error", error)]);
+            if let Err(error) = application.source.driver_mut().refresh() {
+                application.status = application.tf(
+                    "status.effect_removed_refresh_failed",
+                    &[("error", error.to_string())],
+                );
             } else {
                 application.last_refresh = Instant::now();
                 application.sync_patchbay_connections();
@@ -349,7 +370,10 @@ pub(crate) fn remove_effect(application: &mut Application, instance_id: &str) {
             }
         }
         Err(error) => {
-            application.status = application.tf("status.effect_remove_failed", &[("error", error)])
+            application.status = application.tf(
+                "status.effect_remove_failed",
+                &[("error", error.to_string())],
+            )
         }
     }
 }
@@ -359,10 +383,10 @@ pub(crate) fn open_effect_diagnostics(
     application: &mut Application,
     instance_id: Option<&str>,
 ) {
+    let driver = application.source.driver();
     if on_video_tab(application) {
         let resolved = instance_id.map(str::to_owned).or_else(|| {
-            application
-                .source
+            driver
                 .video_filters()
                 .into_iter()
                 .map(|filter| filter.instance_id)
@@ -374,20 +398,15 @@ pub(crate) fn open_effect_diagnostics(
         }
         return;
     }
-    let instance = match instance_id {
-        Some(instance_id) => application
-            .source
-            .effect_instances()
-            .into_iter()
-            .find(|instance| instance.config.instance_id == instance_id),
-        None => application.source.effect_instances().into_iter().next(),
-    };
+    let instance = driver
+        .effect_instances()
+        .into_iter()
+        .find(|instance| instance_id.is_none_or(|id| instance.config.instance_id == id));
     let Some(instance) = instance else {
         application.status = application.t("status.no_effect_instance");
         return;
     };
-    let descriptor = application
-        .source
+    let descriptor = driver
         .effect_descriptors()
         .into_iter()
         .find(|descriptor| descriptor.id == instance.config.effect_id);
@@ -395,10 +414,7 @@ pub(crate) fn open_effect_diagnostics(
         .as_ref()
         .map(|descriptor| descriptor.name.as_str())
         .unwrap_or(instance.config.effect_id.as_str());
-    match application
-        .source
-        .effect_diagnostics(&instance.config.instance_id)
-    {
+    match driver.effect_diagnostics(&instance.config.instance_id) {
         Ok(Some(report)) => {
             application.effect_debug_name = name.to_owned();
             application.effect_debug_health = instance.health.label().to_owned();
@@ -409,17 +425,19 @@ pub(crate) fn open_effect_diagnostics(
             application.status = application.t("status.effect_details_unavailable");
         }
         Err(error) => {
-            application.status =
-                application.tf("status.effect_details_failed", &[("error", error)]);
+            application.status = application.tf(
+                "status.effect_details_failed",
+                &[("error", error.to_string())],
+            );
         }
     }
 }
 
 pub(crate) fn inspect_effect(application: &mut Application, instance_id: Option<&str>) {
+    let driver = application.source.driver();
     if on_video_tab(application) {
         let resolved = instance_id.map(str::to_owned).or_else(|| {
-            application
-                .source
+            driver
                 .video_filters()
                 .into_iter()
                 .map(|filter| filter.instance_id)
@@ -431,20 +449,15 @@ pub(crate) fn inspect_effect(application: &mut Application, instance_id: Option<
         }
         return;
     }
-    let instance = match instance_id {
-        Some(instance_id) => application
-            .source
-            .effect_instances()
-            .into_iter()
-            .find(|instance| instance.config.instance_id == instance_id),
-        None => application.source.effect_instances().into_iter().next(),
-    };
+    let instance = driver
+        .effect_instances()
+        .into_iter()
+        .find(|instance| instance_id.is_none_or(|id| instance.config.instance_id == id));
     let Some(instance) = instance else {
         application.status = application.t("status.no_effect_instance");
         return;
     };
-    let descriptor = application
-        .source
+    let descriptor = driver
         .effect_descriptors()
         .into_iter()
         .find(|descriptor| descriptor.id == instance.config.effect_id);
@@ -510,6 +523,7 @@ pub(crate) fn effect_operation_rows(application: &Application) -> Vec<EffectOper
 fn persist_effect(application: &mut Application, instance: EffectInstance) {
     let position = application
         .source
+        .driver()
         .graph()
         .node(instance.node_id)
         .map(|node| node.position)
@@ -529,6 +543,7 @@ fn persist_effect(application: &mut Application, instance: EffectInstance) {
 fn preferred_effect_position(application: &Application) -> [f32; 2] {
     let rightmost = application
         .source
+        .driver()
         .graph()
         .nodes
         .values()
@@ -544,6 +559,7 @@ fn unique_effect_id(application: &Application) -> String {
         let id = format!("slint-effect-{sequence}");
         if !application
             .source
+            .driver()
             .effect_instances()
             .iter()
             .any(|effect| effect.config.instance_id == id)
@@ -559,8 +575,8 @@ fn unique_effect_id(application: &Application) -> String {
 }
 
 pub(crate) fn effect_rows(source: &ApplicationDriver, i18n: &I18n) -> Vec<EffectRow> {
-    let descriptors = available_descriptors(source);
-    let mut instances = source.effect_instances();
+    let descriptors = available_descriptors(source.driver());
+    let mut instances = source.driver().effect_instances();
     instances.sort_by(|a, b| a.config.instance_id.cmp(&b.config.instance_id));
     instances
         .into_iter()
@@ -628,8 +644,8 @@ pub(crate) fn sync_effect_rows(
     source: &ApplicationDriver,
     i18n: &I18n,
 ) -> Option<ModelRc<EffectRow>> {
-    let descriptors = available_descriptors(source);
-    let mut instances = source.effect_instances();
+    let descriptors = available_descriptors(source.driver());
+    let mut instances = source.driver().effect_instances();
     instances.sort_by(|a, b| a.config.instance_id.cmp(&b.config.instance_id));
     let Some(model) = current.as_any().downcast_ref::<VecModel<EffectRow>>() else {
         return Some(ModelRc::from(Rc::new(VecModel::from(effect_rows(
@@ -738,7 +754,7 @@ pub(crate) fn sync_effect_rows(
 }
 
 pub(crate) fn effect_options(source: &ApplicationDriver) -> Vec<SharedString> {
-    available_descriptors(source)
+    available_descriptors(source.driver())
         .into_iter()
         .map(|descriptor| SharedString::from(descriptor.name))
         .collect()
@@ -765,7 +781,7 @@ pub(crate) fn effect_setup_rows(
     let Some(effect_id) = effect_id else {
         return Vec::new();
     };
-    available_descriptors(source)
+    available_descriptors(source.driver())
         .into_iter()
         .find(|descriptor| descriptor.id == effect_id)
         .map(|descriptor| {
@@ -823,7 +839,7 @@ pub(crate) fn prepare_effect_draft(window: &MainWindow, application: &mut Applic
         video_dialog::prepare_video_draft(window, application);
         return;
     }
-    let descriptors = available_descriptors(&application.source);
+    let descriptors = available_descriptors(application.source.driver());
     let descriptor = application
         .effect_selection_id
         .as_deref()
@@ -869,7 +885,7 @@ pub(crate) fn select_effect_media_tab(
     index: i32,
 ) {
     let mut tab = EffectMediaTab::from_index(index);
-    if tab == EffectMediaTab::Video && !application.source.video_supported() {
+    if tab == EffectMediaTab::Video && !application.source.driver().video_supported() {
         tab = EffectMediaTab::Audio;
     }
     if tab != application.effect_media_tab {
@@ -917,7 +933,7 @@ pub(crate) fn cancel_pending_effects(application: &mut Application) {
         if let Some(operation) = application.pending_effect_tickets.get_mut(&ticket) {
             operation.cancellable = false;
         }
-        if let Err(error) = application.source.cancel_effect(ticket) {
+        if let Err(error) = application.source.driver_mut().cancel_effect(ticket) {
             application.status =
                 format!("Effect ticket {} could not be cancelled: {error}", ticket.0);
         }
@@ -933,7 +949,7 @@ pub(crate) fn cancel_effect_ticket(application: &mut Application, ticket: u64) {
         return;
     }
     let effect_name = operation.effect_name.clone();
-    if let Err(error) = application.source.cancel_effect(ticket) {
+    if let Err(error) = application.source.driver_mut().cancel_effect(ticket) {
         application.status = format!("Effect ticket {} could not be cancelled: {error}", ticket.0);
     } else {
         if let Some(operation) = application.pending_effect_tickets.get_mut(&ticket) {
@@ -952,7 +968,7 @@ pub(crate) fn select_effect_draft(
         video_dialog::select_video_draft(window, application, index);
         return;
     }
-    let descriptors = available_descriptors(&application.source);
+    let descriptors = available_descriptors(application.source.driver());
     if let Some(descriptor) = descriptors.get(index) {
         application.effect_selection_id = Some(descriptor.id.clone());
     }
@@ -978,7 +994,7 @@ pub(crate) fn set_effect_draft_parameter_typed(
     let Some(effect_id) = application.effect_draft_id.as_deref() else {
         return;
     };
-    let Some(parameter) = available_descriptors(&application.source)
+    let Some(parameter) = available_descriptors(application.source.driver())
         .into_iter()
         .find(|descriptor| descriptor.id == effect_id)
         .and_then(|descriptor| {

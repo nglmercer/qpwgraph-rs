@@ -52,17 +52,6 @@ pub(crate) fn connection_selectors(
     (output, input)
 }
 
-pub(crate) fn resolve_selector<F>(
-    graph: &Graph,
-    selector: Option<&EndpointSelector>,
-    legacy: F,
-) -> EndpointResolution
-where
-    F: FnOnce() -> EndpointSelector,
-{
-    resolve_selector_with_mergers(graph, selector, legacy, &[])
-}
-
 /// Resolve with upstream's Merger semantics: when the precise resolution
 /// misses, a node whose name matches the same merger pattern as the saved
 /// selector's node name counts as the same node. Rules keep their exact
@@ -91,9 +80,9 @@ where
             .values()
             .filter(|node| node.name != *saved_name)
             .filter(|node| {
-                mergers.iter().any(|pattern| {
-                    pattern.is_match(saved_name) && pattern.is_match(&node.name)
-                })
+                mergers
+                    .iter()
+                    .any(|pattern| pattern.is_match(saved_name) && pattern.is_match(&node.name))
             })
             .collect();
         candidates.sort_by_key(|node| std::cmp::Reverse(node.id));
