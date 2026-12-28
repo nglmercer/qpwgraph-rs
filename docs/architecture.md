@@ -11,10 +11,9 @@ The code is split into focused crates:
   resolution outcomes, validation, and layout.
 - `pw-graph-effects`: realtime-safe effect processor API and built-in effects.
 - `pw-graph-backend`: driver abstraction, demo backend, native PipeWire graph,
-  Windows Core Audio endpoint/session graph, WinMM MIDI, audio controls,
+  Windows Core Audio endpoint/session graph, shared MIDI adapter, audio controls,
   metering, and the user-mode audio router (`router`, see
   [audio-router.md](audio-router.md)).
-- `pw-graph-alsamidi`: ALSA Sequencer enumeration and routing.
 - `pw-graph-command`: undoable graph commands and command history.
 - `pw-graph-patchbay`: qpwgraph-compatible persistence and activation.
 - `pw-graph-config`: TOML settings, compatibility preservation, and native
@@ -53,21 +52,23 @@ thread. Socket threads exchange owned messages with that thread.
 | Graph, metering, effects, recording or relay contracts | [Backend API](../crates/pw-graph-backend/src/api) |
 | Route a graph mutation or schedule a device scan | [Composite driver](../crates/pw-graph-app-core/src/composite) |
 | Open a direct device or a preview window | [Native workers](../crates/pw-graph-backend/src/native) |
+| Project MIDI ports and subscriptions into the graph | [MIDI adapter](../crates/pw-graph-backend/src/midi.rs) |
 | Validate the route table or process one audio block | [Audio engine](../crates/pw-graph-backend/src/router/engine) |
 | Drain a recorder or recover an unfinished WAV file | [Recorder](../crates/pw-graph-backend/src/router/recorder) |
 | Publish a session graph | [PipeWire](../crates/pw-graph-backend/src/pipewire) and [Windows](../crates/pw-graph-backend/src/windows/driver) |
 | Simulate devices, effects or a recorder | [Demo driver](../crates/pw-graph-backend/src/demo) |
 
-## Shared audio and video
+## Shared audio, video and MIDI
 
-The workspace pins the nine [qpw-media](https://github.com/nglmercer/qpw-media)
-crates to one Git revision. Update all nine entries together with Cargo.lock.
+The workspace pins the ten [qpw-media](https://github.com/nglmercer/qpw-media)
+crates to one Git revision. Update all entries together with Cargo.lock.
 A fresh checkout builds without a local copy of the library.
 
 | Shared code | Responsibility in qpwgraph-rs |
 | --- | --- |
 | `qpw_audio` handles sample cleanup, gain, channel mapping, mixing, variable-rate conversion, PCM, WAV, level measurement and the sample ring | The graph negotiates endpoint formats and keeps stream state between relay packets. |
 | `qpw_video` provides frame storage, RGBA composition, transforms and bounded channels | The graph carries sequence numbers and timestamps, selects the original sampling and rounding rules, and supplies thumbnail buffers to the two frontends. |
+| `qpw_midi` discovers ports, validates routes and manages ALSA Sequencer subscriptions or WinMM handles | `MidiDriver` maps each snapshot into the existing platform namespace, preserves node positions and exposes link permissions. |
 | `qpw_devices` discovers device paths and names | The direct driver maintains graph IDs through inventory changes and removes links to departed devices. |
 | `qpw_native` opens PCM streams, cameras and display windows | Device workers own the native handles and transfer audio through three-block rings. |
 | `qpw_router` preallocates the streaming matrix, mixes branches and corrects drift from sink fill levels | The graph validates route identities, effect compatibility and endpoint lifetimes. |
@@ -129,11 +130,14 @@ the resulting graph.
 ### Synthetic checks
 
 The following tests use generated PCM, pixels, device inventories and
-simulated transfers. The native driver tests exercise the real paced
+simulated transfers. The MIDI tests inject an in-memory backend so they
+can change endpoints and fail a route without opening the system sequencer
+or WinMM. The native media driver tests exercise the real paced
 router, open failures, fan-out, mixing, mute, meter policy, device removal
 and preview shutdown.
 
 ```sh
+cargo xtask test -p pw-graph-backend --features alsa --lib --locked -- midi::tests::
 cargo xtask test -p pw-graph-backend -p pw-graph-video --features native-media --lib --locked -- native:: router:: demo:: filters:: preview::
 cargo xtask test -p pw-graph-backend --test parity_contract --test effect_nodes --locked
 cargo xtask test -p pw-graph-app-core --no-default-features --lib --locked
@@ -141,8 +145,8 @@ cargo xtask test -p pw-graph-ui-service --locked -- --test-threads=1
 cargo xtask test -p pw-graph-app --bin qpwgraph-rs --locked -- source::tests:: bridge::tests:: --test-threads=1
 ```
 
-These checks do not establish physical latency, camera compatibility,
-permissions or stability across independent hardware clocks.
+These checks do not establish physical latency, camera or MIDI device
+compatibility, permissions or stability across independent hardware clocks.
 
 ## Effect lifecycle
 
@@ -171,11 +175,11 @@ reaper.
 ## Backend namespacing
 
 Graph IDs use explicit backend namespaces, so each native driver receives only
-resources it owns. Linux PipeWire/ALSA routing and Windows WinMM MIDI links are
-mutable; Windows Core Audio endpoint/session relationships are observed, so
-their connection, disconnection, and rerouting requests report unsupported.
-WinMM device indices are used only for the current native open; stable device
-interface identities keep graph IDs from following enumeration order changes.
+resources it owns. PipeWire and Windows WinMM MIDI support mutable routes.
+ALSA subscriptions are editable when both endpoints allow external patching.
+Windows Core Audio endpoint/session relationships are observed, so their
+connection, disconnection, and rerouting requests report unsupported.
+See [MIDI routing](platform-parity.md#midi-routing) for endpoint identities.
 Windows virtual endpoint names are classified into semantic roles, and
 persisted application routes use process selectors rather than transient PIDs.
 

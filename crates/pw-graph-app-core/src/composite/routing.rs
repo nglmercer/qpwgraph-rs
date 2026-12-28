@@ -44,9 +44,10 @@ impl CompositeDriver {
     }
 
     fn update_links(&mut self, kind: BackendKind) -> BackendResult<()> {
-        // Direct links already update their local graph. A server might
-        // assign different IDs during registration, so reconcile that child.
-        if kind != BackendKind::NativeMedia {
+        // MIDI and direct media commit their own graphs synchronously. A
+        // second scan could fail after a successful native edit. Only session
+        // backends need to reconcile server-assigned IDs here.
+        if matches!(kind, BackendKind::PipeWire | BackendKind::WindowsAudio) {
             self.require_child(kind)?.refresh()?;
         }
         self.rebuild_merged_graph()?;

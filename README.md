@@ -30,9 +30,20 @@ A saved patchbay can also create links. Use `--demo` for synthetic data only.
 
 The normal mode keeps PipeWire or Windows Core Audio for application
 sessions, effects, recorders and relay. Both modes use the
-[shared media libraries](docs/architecture.md#shared-audio-and-video).
+[shared media libraries](docs/architecture.md#shared-audio-video-and-midi).
 Direct mode requires access to the selected device and a supported format.
 Linux sound servers can hold a PCM device exclusively.
+
+### MIDI routing
+
+Both audio modes use `qpw-midi` for native MIDI links. Connect a MIDI input
+shown as a source to one or more output sinks. Linux uses the kernel ALSA
+Sequencer through `/dev/snd/seq` with the `alsa` feature. The desktop app
+enables it by default. Build the WebSocket service with `--features alsa`
+to include it on Linux. Windows uses WinMM in every build.
+Pass `--no-midi` to the desktop app or service to skip native MIDI discovery.
+See [MIDI routing](docs/platform-parity.md#midi-routing) for route lifetimes
+and device identity.
 
 ### Development CLI and linkers
 

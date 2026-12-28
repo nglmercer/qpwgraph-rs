@@ -39,7 +39,6 @@
             LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
 
             buildInputs = with pkgs; [
-              alsa-lib
               gtk3
               libxkbcommon
               opus
@@ -96,7 +95,6 @@
             LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
 
             buildInputs = with pkgs; [
-              alsa-lib
               gtk3
               libxkbcommon
               opus

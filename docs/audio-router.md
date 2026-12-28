@@ -189,7 +189,7 @@ cargo xtask test -p pw-graph-app-core --locked --lib -- video:: effects:: relay:
 ```
 
 To compare timing across machines, use the
-[synthetic benchmark](https://github.com/nglmercer/qpw-media/blob/fe4516846593ad53d5e0b92aa258605458213d41/crates/native/examples/stress.rs)
+[synthetic benchmark](https://github.com/nglmercer/qpw-media/blob/43e5a553c40304711a54569fac7d42a984830647/crates/native/examples/stress.rs)
 at the revision pinned in Cargo.lock. In that repository run
 `cargo run --release --frozen --example stress -- 2000` and record CPU,
 OS, load and the reported percentiles. No device or display is opened.

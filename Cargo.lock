@@ -4451,16 +4451,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d8f70e07b9c3962945a74e59ca1c511bba65b6419468acc217c457d93f3c740"
 
 [[package]]
-name = "pw-graph-alsamidi"
-version = "0.1.0"
-dependencies = [
- "cc",
- "pkg-config",
- "pw-graph-backend",
- "pw-graph-core",
-]
-
-[[package]]
 name = "pw-graph-app"
 version = "0.1.0"
 dependencies = [
@@ -4487,12 +4477,12 @@ dependencies = [
 name = "pw-graph-app-core"
 version = "0.1.0"
 dependencies = [
- "pw-graph-alsamidi",
  "pw-graph-backend",
  "pw-graph-config",
  "pw-graph-core",
  "pw-graph-effects",
  "pw-graph-video",
+ "qpw-midi",
 ]
 
 [[package]]
@@ -4512,6 +4502,7 @@ dependencies = [
  "qpw-audio",
  "qpw-devices",
  "qpw-effects",
+ "qpw-midi",
  "qpw-native",
  "qpw-recording",
  "qpw-router",
@@ -4692,17 +4683,17 @@ dependencies = [
 [[package]]
 name = "qpw-audio"
 version = "0.1.0"
-source = "git+https://github.com/nglmercer/qpw-media.git?rev=fe4516846593ad53d5e0b92aa258605458213d41#fe4516846593ad53d5e0b92aa258605458213d41"
+source = "git+https://github.com/nglmercer/qpw-media.git?rev=43e5a553c40304711a54569fac7d42a984830647#43e5a553c40304711a54569fac7d42a984830647"
 
 [[package]]
 name = "qpw-devices"
 version = "0.1.0"
-source = "git+https://github.com/nglmercer/qpw-media.git?rev=fe4516846593ad53d5e0b92aa258605458213d41#fe4516846593ad53d5e0b92aa258605458213d41"
+source = "git+https://github.com/nglmercer/qpw-media.git?rev=43e5a553c40304711a54569fac7d42a984830647#43e5a553c40304711a54569fac7d42a984830647"
 
 [[package]]
 name = "qpw-dsp"
 version = "0.1.0"
-source = "git+https://github.com/nglmercer/qpw-media.git?rev=fe4516846593ad53d5e0b92aa258605458213d41#fe4516846593ad53d5e0b92aa258605458213d41"
+source = "git+https://github.com/nglmercer/qpw-media.git?rev=43e5a553c40304711a54569fac7d42a984830647#43e5a553c40304711a54569fac7d42a984830647"
 dependencies = [
  "qpw-audio",
 ]
@@ -4710,12 +4701,17 @@ dependencies = [
 [[package]]
 name = "qpw-effects"
 version = "0.1.0"
-source = "git+https://github.com/nglmercer/qpw-media.git?rev=fe4516846593ad53d5e0b92aa258605458213d41#fe4516846593ad53d5e0b92aa258605458213d41"
+source = "git+https://github.com/nglmercer/qpw-media.git?rev=43e5a553c40304711a54569fac7d42a984830647#43e5a553c40304711a54569fac7d42a984830647"
+
+[[package]]
+name = "qpw-midi"
+version = "0.1.0"
+source = "git+https://github.com/nglmercer/qpw-media.git?rev=43e5a553c40304711a54569fac7d42a984830647#43e5a553c40304711a54569fac7d42a984830647"
 
 [[package]]
 name = "qpw-native"
 version = "0.1.0"
-source = "git+https://github.com/nglmercer/qpw-media.git?rev=fe4516846593ad53d5e0b92aa258605458213d41#fe4516846593ad53d5e0b92aa258605458213d41"
+source = "git+https://github.com/nglmercer/qpw-media.git?rev=43e5a553c40304711a54569fac7d42a984830647#43e5a553c40304711a54569fac7d42a984830647"
 dependencies = [
  "qpw-audio",
  "qpw-devices",
@@ -4725,7 +4721,7 @@ dependencies = [
 [[package]]
 name = "qpw-recording"
 version = "0.1.0"
-source = "git+https://github.com/nglmercer/qpw-media.git?rev=fe4516846593ad53d5e0b92aa258605458213d41#fe4516846593ad53d5e0b92aa258605458213d41"
+source = "git+https://github.com/nglmercer/qpw-media.git?rev=43e5a553c40304711a54569fac7d42a984830647#43e5a553c40304711a54569fac7d42a984830647"
 dependencies = [
  "qpw-audio",
 ]
@@ -4733,7 +4729,7 @@ dependencies = [
 [[package]]
 name = "qpw-router"
 version = "0.1.0"
-source = "git+https://github.com/nglmercer/qpw-media.git?rev=fe4516846593ad53d5e0b92aa258605458213d41#fe4516846593ad53d5e0b92aa258605458213d41"
+source = "git+https://github.com/nglmercer/qpw-media.git?rev=43e5a553c40304711a54569fac7d42a984830647#43e5a553c40304711a54569fac7d42a984830647"
 dependencies = [
  "qpw-audio",
 ]
@@ -4741,12 +4737,12 @@ dependencies = [
 [[package]]
 name = "qpw-runtime"
 version = "0.1.0"
-source = "git+https://github.com/nglmercer/qpw-media.git?rev=fe4516846593ad53d5e0b92aa258605458213d41#fe4516846593ad53d5e0b92aa258605458213d41"
+source = "git+https://github.com/nglmercer/qpw-media.git?rev=43e5a553c40304711a54569fac7d42a984830647#43e5a553c40304711a54569fac7d42a984830647"
 
 [[package]]
 name = "qpw-video"
 version = "0.1.0"
-source = "git+https://github.com/nglmercer/qpw-media.git?rev=fe4516846593ad53d5e0b92aa258605458213d41#fe4516846593ad53d5e0b92aa258605458213d41"
+source = "git+https://github.com/nglmercer/qpw-media.git?rev=43e5a553c40304711a54569fac7d42a984830647#43e5a553c40304711a54569fac7d42a984830647"
 
 [[package]]
 name = "qpwgraph-xtask"

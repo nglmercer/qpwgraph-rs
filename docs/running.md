@@ -10,8 +10,11 @@ cargo run -p pw-graph-app -- --demo
 cargo run -p pw-graph-app -- --lang es
 ```
 
-Without `--demo`, the application uses the available native backend. A missing
-live backend is reported in the status bar and leaves the graph empty.
+Without `--demo`, the application opens the available native drivers. A
+MIDI failure leaves the audio driver available. Both the desktop app and the
+WebSocket service accept `--no-midi` to skip ALSA Sequencer or WinMM discovery.
+This also works with `--native-media`. PipeWire MIDI ports still belong to
+PipeWire. For synthetic data only, pass `--demo`.
 
 ## CLI
 
@@ -21,6 +24,7 @@ live backend is reported in the status bar and leaves the graph empty.
 -n, --no-midi          disable the optional MIDI backend (`--no-alsa-midi` remains an alias)
     --lang <LANG>     set the UI language (`en`, `es`, or `fr`)
     --demo            use the deterministic demo backend
+    --native-media    select direct PCM and camera links
 ```
 
 ## Keyboard
