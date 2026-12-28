@@ -17,7 +17,7 @@ type PanDrag = { kind: "pan"; startX: number; startY: number; panX: number; panY
 type BoxDrag = { kind: "box"; startX: number; startY: number; x: number; y: number; active: boolean; additive: boolean }
 type Position = { x: number; y: number }
 type NodeDrag = { kind: "node"; startX: number; startY: number; offset: Position; origins: Map<string, Position> }
-type CanvasDrag = (PanDrag | BoxDrag | NodeDrag) & { pointerId: number; button: number }
+type CanvasDrag = (PanDrag | BoxDrag | NodeDrag | { kind: "connection" }) & { pointerId: number; button: number }
 const drag = reactive<{ current: CanvasDrag | null }>({ current: null })
 const reroute = reactive<{ current: { link: UiLink; end: "output" | "input" } | null }>({ current: null })
 const pendingNode = reactive<{ id: string | null }>({ id: null })
@@ -153,16 +153,20 @@ function updatePointer(event: PointerEvent) {
 
 function beginWindowDrag() {
   window.addEventListener("pointermove", onPointerMove)
-  // Node and port elements stop pointerup propagation for connection gestures. Capture the
-  // release at the window first so a plain node move still ends when it finishes over them.
-  window.addEventListener("pointerup", onDragPointerUp, true)
+  // Port and node targets consume connection drops. Other gestures must
+  // finish in capture phase even when released over one of these targets.
+  window.addEventListener("pointerup", onDragPointerUp, drag.current?.kind !== "connection")
   window.addEventListener("pointercancel", onDragPointerCancel, true)
   window.addEventListener("blur", clearWindowDrag)
 }
 
 function clearWindowDrag() {
   drag.current = null
+  store.pendingPortId = null
+  pendingNode.id = null
+  reroute.current = null
   window.removeEventListener("pointermove", onPointerMove)
+  window.removeEventListener("pointerup", onDragPointerUp, false)
   window.removeEventListener("pointerup", onDragPointerUp, true)
   window.removeEventListener("pointercancel", onDragPointerCancel, true)
   window.removeEventListener("blur", clearWindowDrag)
@@ -180,7 +184,7 @@ function onDragPointerCancel(event: PointerEvent) {
 }
 
 function startCanvasPointer(event: PointerEvent) {
-  if (event.button !== 0 && event.button !== 1) return
+  if (drag.current || (event.button !== 0 && event.button !== 1)) return
   updatePointer(event)
   if (event.button === 1) {
     drag.current = { kind: "pan", pointerId: event.pointerId, button: event.button, startX: event.clientX, startY: event.clientY, panX: store.panX, panY: store.panY }
@@ -191,9 +195,7 @@ function startCanvasPointer(event: PointerEvent) {
   const endpoint = hitRerouteEndpoint(point)
   if (endpoint) {
     reroute.current = endpoint
-    updatePointer(event)
-    window.addEventListener("pointermove", updatePointer)
-    window.addEventListener("pointerup", cancelConnection, { once: true })
+    beginConnection(event)
     return
   }
   const link = hitLink(point)
@@ -207,7 +209,7 @@ function startCanvasPointer(event: PointerEvent) {
 }
 
 function startNodeDrag(event: PointerEvent, node: UiNode) {
-  if (event.button !== 0) return
+  if (drag.current || event.button !== 0) return
   raisedNodeId.value = node.id
   if (!store.selectedNodeIds.has(node.id)) store.selectNode(node, event.shiftKey)
   const origins = new Map<string, Position>()
@@ -229,7 +231,7 @@ function startNodeDrag(event: PointerEvent, node: UiNode) {
 }
 
 function selectNode(event: PointerEvent, node: UiNode) {
-  if (drag.current?.kind === "node") return
+  if (drag.current) return
   raisedNodeId.value = node.id
   store.selectNode(node, event.shiftKey)
 }
@@ -269,7 +271,9 @@ function onPointerMove(event: PointerEvent) {
 
 function updateDragPosition(event: PointerEvent) {
   if (!drag.current) return
-  if (drag.current.kind === "pan") {
+  if (drag.current.kind === "connection") {
+    updatePointer(event)
+  } else if (drag.current.kind === "pan") {
     store.panX = drag.current.panX + event.clientX - drag.current.startX
     store.panY = drag.current.panY + event.clientY - drag.current.startY
   } else if (drag.current.kind === "box") {
@@ -311,6 +315,7 @@ function endDrag() {
 }
 
 function onWheel(event: WheelEvent) {
+  if (drag.current) return
   if (event.ctrlKey && Math.abs(event.deltaX) < 1) {
     const rect = viewport.value?.getBoundingClientRect()
     if (!rect) return
@@ -360,20 +365,35 @@ function setMutedWithHistory(node: UiNode, muted: boolean) {
   })
 }
 
-function startConnection(event: PointerEvent, port: UiPort) {
+function beginConnection(event: PointerEvent) {
+  drag.current = { kind: "connection", pointerId: event.pointerId, button: event.button }
   updatePointer(event)
-  store.pendingPortId = port.id
-  window.addEventListener("pointermove", updatePointer)
-  window.addEventListener("pointerup", cancelConnection, { once: true })
+  beginWindowDrag()
 }
 
-async function finishConnection(_event: PointerEvent, port: UiPort) {
-  if (reroute.current) {
-    const active = reroute.current
-    reroute.current = null
-    window.removeEventListener("pointermove", updatePointer)
-    if (active.end === "output" && port.direction !== "Sink") return
-    if (active.end === "input" && port.direction !== "Source") return
+function startConnection(event: PointerEvent, port: UiPort) {
+  if (drag.current || event.button !== 0) return
+  store.pendingPortId = port.id
+  beginConnection(event)
+}
+
+function isConnectionDrop(event: PointerEvent) {
+  const active = drag.current
+  return active?.kind === "connection" && active.pointerId === event.pointerId && active.button === event.button
+}
+
+async function finishConnection(event: PointerEvent, port: UiPort) {
+  if (!isConnectionDrop(event)) return
+  const active = reroute.current
+  const start = store.pendingPortId ? store.portById(store.pendingPortId) : undefined
+  clearWindowDrag()
+  if (active) {
+    const original = active.link
+    const stillPresent = () => store.links.some(link => link.mutable && link.id === original.id
+      && link.outputPort === original.outputPort && link.inputPort === original.inputPort)
+    if (!stillPresent()) return
+    if (active.end === "output" && (port.direction !== "Source" || port.id === original.outputPort)) return
+    if (active.end === "input" && (port.direction !== "Sink" || port.id === original.inputPort)) return
     const fixedPortId = active.end === "output" ? active.link.inputPort : active.link.outputPort
     const output = active.end === "output" ? port.id : fixedPortId
     const input = active.end === "output" ? fixedPortId : port.id
@@ -381,28 +401,23 @@ async function finishConnection(_event: PointerEvent, port: UiPort) {
     const outputType = store.portById(output)?.portType
     const inputType = store.portById(input)?.portType
     if (!outputType || outputType !== inputType) return
-    if (await store.connectPorts(output, input)) await store.disconnectLink(active.link.id)
+    if (await store.connectPorts(output, input) && stillPresent()) await store.disconnectLink(original.id)
     return
   }
-  const start = store.pendingPortId ? store.portById(store.pendingPortId) : undefined
   if (!start || start.id === port.id) return
   const output = start.direction === "Source" ? start : port.direction === "Source" ? port : undefined
   const input = start.direction === "Sink" ? start : port.direction === "Sink" ? port : undefined
   if (!output || !input || output.portType !== input.portType) return
   void store.connectPorts(output.id, input.id)
   pushConnectHistory(output.id, input.id)
-  store.pendingPortId = null
-  window.removeEventListener("pointermove", updatePointer)
 }
 
 function startNodeConnection(event: PointerEvent, node: UiNode) {
-  if (event.button !== 0) return
-  updatePointer(event)
+  if (drag.current || event.button !== 0) return
   pendingNode.id = node.id
   raisedNodeId.value = node.id
   store.selectNode(node, event.shiftKey)
-  window.addEventListener("pointermove", updatePointer)
-  window.addEventListener("pointerup", cancelConnection, { once: true })
+  beginConnection(event)
 }
 
 function compatiblePair(start: UiNode, end: UiNode) {
@@ -417,24 +432,16 @@ function compatiblePair(start: UiNode, end: UiNode) {
   return null
 }
 
-function finishNodeConnection(_event: PointerEvent, node: UiNode) {
-  if (!pendingNode.id || pendingNode.id === node.id) return
-  const start = store.nodeById(pendingNode.id)
-  pendingNode.id = null
-  window.removeEventListener("pointermove", updatePointer)
-  if (!start) return
+function finishNodeConnection(event: PointerEvent, node: UiNode) {
+  if (!isConnectionDrop(event)) return
+  const start = pendingNode.id ? store.nodeById(pendingNode.id) : undefined
+  clearWindowDrag()
+  if (!start || start.id === node.id) return
   const pair = compatiblePair(start, node)
   if (pair) {
     void store.connectPorts(pair.output.id, pair.input.id)
     pushConnectHistory(pair.output.id, pair.input.id)
   }
-}
-
-function cancelConnection() {
-  store.pendingPortId = null
-  reroute.current = null
-  pendingNode.id = null
-  window.removeEventListener("pointermove", updatePointer)
 }
 
 function openVideoPreview(node: UiNode) {
@@ -483,6 +490,7 @@ const minimap = computed(() => {
 })
 
 function minimapNavigate(event: PointerEvent) {
+  if (drag.current) return
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   const x = event.clientX - rect.left
   const y = event.clientY - rect.top
@@ -507,7 +515,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   clearWindowDrag()
-  window.removeEventListener("pointermove", updatePointer)
 })
 </script>
 
@@ -534,7 +541,7 @@ onBeforeUnmount(() => {
           stroke="transparent"
           :stroke-width="18 / store.zoom"
           style="pointer-events: stroke"
-          @pointerdown.stop="store.selectLink(link)"
+          @pointerdown.stop="!drag.current && store.selectLink(link)"
         />
         <path
           v-for="link in renderedLinks"
