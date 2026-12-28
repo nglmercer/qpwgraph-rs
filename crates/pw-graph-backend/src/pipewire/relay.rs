@@ -70,20 +70,8 @@ pub fn apply_gain(sample: f32, gain: f32) -> f32 {
 /// Compute RMS and peak for a slice.
 /// rms = sqrt(sum(sample^2)/N), peak = max(abs(sample))
 pub fn compute_levels(samples: &[f32]) -> (f32, f32) {
-    if samples.is_empty() {
-        return (0.0, 0.0);
-    }
-    let mut sum_sq = 0.0f64;
-    let mut peak = 0.0f32;
-    for &s in samples {
-        let a = s.abs();
-        if a > peak {
-            peak = a;
-        }
-        sum_sq += (s as f64) * (s as f64);
-    }
-    let rms = ((sum_sq / samples.len() as f64).sqrt() as f32).min(1.0);
-    (rms, peak.min(1.0))
+    let level = qpw_audio::Meter::measure(samples);
+    (level.rms.min(1.0), level.peak.min(1.0))
 }
 
 /// Convert linear level 0..1 to dBFS with floor.

@@ -22,8 +22,7 @@ impl VideoProcessor for Passthrough {
                 actual: input.spec().to_string(),
             });
         }
-        output.bytes_mut().copy_from_slice(input.bytes());
-        Ok(())
+        super::apply_transform(input, output, qpw_video::Transform::default())
     }
 }
 

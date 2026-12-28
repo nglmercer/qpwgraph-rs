@@ -15,6 +15,9 @@ use super::buffer::{ring, RingConsumer, RingProducer};
 use super::engine::{AudioSink, AudioSource, Backlog, SinkWrite, SourceRead, StreamHealth};
 use super::format::AudioFormat;
 
+#[cfg(any(target_os = "windows", test))]
+pub(super) const ENDPOINT_PCM: qpw_audio::pcm::PcmFormat = qpw_audio::pcm::PcmFormat::F32Le;
+
 /// A source fed by another thread through a bounded ring.
 pub struct RingSource {
     format: AudioFormat,
@@ -48,6 +51,22 @@ pub struct RingSourceFeed {
 }
 
 impl RingSourceFeed {
+    /// A silent WASAPI packet has no readable payload. Decode into the
+    /// endpoint's preallocated storage before publishing a single prefix.
+    #[cfg(any(target_os = "windows", test))]
+    pub(super) fn push_packet(
+        &mut self,
+        payload: Option<&[u8]>,
+        samples: &mut [f32],
+    ) -> Result<usize, qpw_audio::pcm::PcmError> {
+        if let Some(bytes) = payload {
+            ENDPOINT_PCM.decode(bytes, samples)?;
+        } else {
+            samples.fill(0.0);
+        }
+        Ok(self.push(samples))
+    }
+
     /// Hand captured audio to the router. Returns how many samples fit;
     /// anything short was dropped rather than allowed to grow the queue.
     pub fn push(&mut self, samples: &[f32]) -> usize {
@@ -214,6 +233,19 @@ pub struct RingSinkDrain {
 }
 
 impl RingSinkDrain {
+    /// Fill one device packet, replacing an underflow with silence.
+    #[cfg(any(target_os = "windows", test))]
+    pub(super) fn pull_packet(
+        &mut self,
+        samples: &mut [f32],
+        payload: &mut [u8],
+    ) -> Result<usize, qpw_audio::pcm::PcmError> {
+        let filled = self.pull(samples);
+        samples[filled..].fill(0.0);
+        ENDPOINT_PCM.encode(samples, payload)?;
+        Ok(filled)
+    }
+
     /// Take audio for the device. A short read is silence the device must
     /// fill in; the ring never repeats the previous buffer.
     pub fn pull(&mut self, samples: &mut [f32]) -> usize {
@@ -536,6 +568,35 @@ mod tests {
         let read = source.read(&mut block);
         assert_eq!(read.frames, 2);
         assert_eq!(block, [1.0, 2.0, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn float_packets_handle_unaligned_input_silence_overflow_and_starvation() {
+        let (mut source, mut feed) = ring_source(STEREO, 2);
+        let (mut sink, mut drain) = ring_sink(STEREO, 2);
+        let mut bytes = [0xff; 9];
+        bytes[1..5].copy_from_slice(&1.25f32.to_le_bytes());
+        bytes[5..9].copy_from_slice(&(-0.5f32).to_le_bytes());
+        let mut scratch = [9.0; 2];
+        assert!(feed.push_packet(Some(&bytes[..7]), &mut scratch).is_err());
+        assert_eq!(
+            feed.push_packet(Some(&bytes[1..]), &mut scratch).unwrap(),
+            2
+        );
+        assert_eq!(feed.push_packet(None, &mut scratch).unwrap(), 2);
+        assert_eq!(
+            feed.push_packet(Some(&bytes[1..]), &mut scratch).unwrap(),
+            0
+        );
+        let mut block = [9.0; 4];
+        assert_eq!(source.read(&mut block).frames, 2);
+        assert_eq!(block, [1.25, -0.5, 0.0, 0.0]);
+        assert_eq!(sink.write(&block[..2]).frames, 1);
+        block.fill(9.0);
+        let mut packet = [0xff; 16];
+        assert_eq!(drain.pull_packet(&mut block, &mut packet).unwrap(), 2);
+        assert_eq!(&packet[..8], &bytes[1..]);
+        assert_eq!(packet[8..], [0; 8]);
     }
 
     #[test]

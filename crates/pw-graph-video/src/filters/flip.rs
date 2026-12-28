@@ -19,7 +19,7 @@ impl VideoProcessor for HorizontalFlip {
 
     fn process(&mut self, input: &VideoFrame, output: &mut VideoFrame) -> Result<(), VideoError> {
         check_specs(input, output)?;
-        super::apply_geometry(
+        super::apply_transform(
             input,
             output,
             Transform {
@@ -41,7 +41,7 @@ impl VideoProcessor for VerticalFlip {
 
     fn process(&mut self, input: &VideoFrame, output: &mut VideoFrame) -> Result<(), VideoError> {
         check_specs(input, output)?;
-        super::apply_geometry(
+        super::apply_transform(
             input,
             output,
             Transform {

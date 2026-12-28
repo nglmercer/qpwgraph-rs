@@ -102,7 +102,7 @@ impl VideoProcessor for Crop {
                 actual: output.spec().to_string(),
             });
         }
-        super::apply_geometry(
+        super::apply_transform(
             input,
             output,
             Transform {

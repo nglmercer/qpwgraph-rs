@@ -48,6 +48,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use pw_graph_effects::{AudioSpec, EffectError, EffectProcessor};
+use qpw_audio::dsp;
 
 use super::diagnostics::{RouteDiagnostics, RouteFault, RouteMetrics};
 use super::format::{AudioFormat, ChannelMap};
@@ -1000,11 +1001,7 @@ impl RouterCore {
                 }
             }
             let samples = route.format.samples(frames);
-            for sample in &mut route.input[..samples] {
-                if !sample.is_finite() {
-                    *sample = 0.0;
-                }
-            }
+            dsp::sanitize(&mut route.input[..samples]);
             let input = &route.input[..samples];
             // The device's own level, before this route touched it. This is
             // the reading an endpoint node shows, and the one Core Audio can
@@ -1023,11 +1020,7 @@ impl RouterCore {
                 // effect inserted into one link out of a sibling fan-out.
                 let block = &mut branch.block[..samples];
                 block.copy_from_slice(input);
-                if route.gain != 1.0 {
-                    for sample in block.iter_mut() {
-                        *sample *= route.gain;
-                    }
-                }
+                dsp::apply_gain(block, route.gain);
 
                 let effects_started = Instant::now();
                 for id in &branch.processors {
@@ -1060,11 +1053,7 @@ impl RouterCore {
                 }
                 effect_us += effects_started.elapsed().as_micros() as u64;
 
-                if branch.gain != 1.0 {
-                    for sample in block.iter_mut() {
-                        *sample *= branch.gain;
-                    }
-                }
+                dsp::apply_gain(block, branch.gain);
 
                 // Post-effect, at the branch's output: what its destinations
                 // are about to receive.
@@ -1093,26 +1082,10 @@ impl RouterCore {
 
                     let available = destination.staged_frames * channels;
                     let out_limit = destination.max_out_frames * channels;
-                    let converted = if destination.resampler.is_passthrough() {
-                        // Matching rates with no drift correction in play: copy,
-                        // so a same-rate route is sample-exact and adds no
-                        // latency. Interpolating at a ratio of exactly 1.0 would
-                        // reproduce the input anyway, but only after holding a
-                        // frame back for the next block's right-hand side.
-                        let frames = destination.staged_frames.min(destination.max_out_frames);
-                        let samples = frames * channels;
-                        destination.converted[..samples]
-                            .copy_from_slice(&destination.staging[..samples]);
-                        super::resample::Converted {
-                            consumed: frames,
-                            produced: frames,
-                        }
-                    } else {
-                        destination.resampler.process(
-                            &destination.staging[..available],
-                            &mut destination.converted[..out_limit],
-                        )
-                    };
+                    let converted = destination.resampler.process_or_copy(
+                        &destination.staging[..available],
+                        &mut destination.converted[..out_limit],
+                    );
                     if converted.consumed > 0 {
                         destination
                             .staging
@@ -1127,19 +1100,12 @@ impl RouterCore {
                         continue;
                     }
                     let produced_samples = converted.produced * channels;
-                    if destination.gain != 1.0 {
-                        for sample in destination.converted[..produced_samples].iter_mut() {
-                            *sample *= destination.gain;
-                        }
-                    }
                     let mix = &mut mixes[destination.mix];
-                    let room = mix.buffer.len().min(produced_samples);
-                    for (accumulated, &sample) in mix.buffer[..room]
-                        .iter_mut()
-                        .zip(destination.converted[..room].iter())
-                    {
-                        *accumulated += sample;
-                    }
+                    let room = dsp::mix_into(
+                        &destination.converted[..produced_samples],
+                        &mut mix.buffer,
+                        destination.gain,
+                    );
                     // The accumulator is sized for the loudest demand of any
                     // contributor, so this is a sizing bug rather than a device
                     // problem -- but silently truncating audio is not acceptable

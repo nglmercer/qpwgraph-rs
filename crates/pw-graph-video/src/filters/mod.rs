@@ -16,40 +16,36 @@ pub use grayscale::Grayscale;
 pub use passthrough::Passthrough;
 pub use scale::{Scale, ScaleSize};
 
-use crate::format::{VideoError, VideoPixelFormat};
+use crate::format::VideoError;
 use crate::frame::VideoFrame;
 use crate::processor::VideoProcessor;
-use qpw_video::{Frame, FrameRate, PixelFormat, Transform};
+use qpw_video::{LumaRounding, Sampling, Transform, TransformOptions, YuvRange};
 use serde::{Deserialize, Serialize};
 
-/// Borrow the existing buffers after each filter checks the negotiated specs.
-/// The pipeline owns timing, sequence numbers and capture timestamps.
-fn apply_geometry(
+// Preserve the graph's established byte-level conventions for raw video.
+pub(crate) const GRAPH_PIXELS: TransformOptions = TransformOptions {
+    sampling: Sampling::TopLeft,
+    input_range: YuvRange::Full,
+    luma_rounding: LumaRounding::Floor,
+    preserve_x: true,
+};
+
+/// The caller checks its negotiated specs. Keep timing and sequence numbers
+/// on the original frames and borrow their pixel storage for processing.
+fn apply_transform(
     input: &VideoFrame,
     output: &mut VideoFrame,
     transform: Transform,
 ) -> Result<(), VideoError> {
-    let format = match input.format() {
-        VideoPixelFormat::Rgbx => PixelFormat::Rgbx,
-        VideoPixelFormat::Rgba => PixelFormat::Rgba,
-        VideoPixelFormat::Bgrx => PixelFormat::Bgrx,
-        VideoPixelFormat::Nv12 => PixelFormat::Nv12,
-        VideoPixelFormat::I420 => PixelFormat::I420,
-    };
-    let failed = |error: qpw_video::VideoError| VideoError::ProcessorFailed(error.to_string());
-    // The graph accepts fractional rates just above 240 by truncation.
-    // Limit only the temporary geometry views. Keep the graph timestamps intact.
-    let timing = input.spec();
-    let rate = FrameRate::new(timing.framerate_num, timing.framerate_den)
-        .or_else(|_| FrameRate::new(crate::format::MAX_VIDEO_FPS, 1))
-        .map_err(failed)?;
-    let spec = |frame: &VideoFrame| {
-        qpw_video::VideoSpec::new(frame.width(), frame.height(), format, rate).map_err(failed)
-    };
-    let source = Frame::new(spec(input)?, input.bytes()).map_err(failed)?;
+    let target = output.media_frame().spec();
     transform
-        .apply(source, spec(output)?, output.bytes_mut())
-        .map_err(failed)
+        .apply_with(
+            input.media_frame(),
+            target,
+            output.bytes_mut(),
+            GRAPH_PIXELS,
+        )
+        .map_err(|error| VideoError::ProcessorFailed(error.to_string()))
 }
 
 pub const FILTER_PASSTHROUGH: &str = "passthrough";
@@ -109,7 +105,7 @@ pub fn create_filter(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format::VideoSpec;
+    use crate::format::{VideoPixelFormat, VideoSpec};
 
     #[test]
     fn geometry_filters_keep_original_spec_checks_before_writing_pixels() {

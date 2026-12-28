@@ -13,140 +13,57 @@
 //! kernel can replace [`Resampler::process`] without changing its contract.
 
 use super::format::AudioFormat;
+pub use qpw_audio::resample::Converted;
+use qpw_audio::resample::VariableResampler;
 
-/// Largest drift correction applied to the nominal ratio, as a fraction.
-///
-/// 200 ppm is far beyond real crystal error but still small enough to be
-/// inaudible as pitch. Clamping matters: an unclamped correction driven by a
-/// buffer-fill error term turns a transient stall into a permanent pitch
-/// shift.
-const MAX_DRIFT: f64 = 200.0 / 1_000_000.0;
-
-/// What a single [`Resampler::process`] call moved.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Converted {
-    /// Input frames the resampler is finished with. The caller must drop
-    /// exactly these from the front of its staging buffer.
-    pub consumed: usize,
-    /// Output frames written.
-    pub produced: usize,
-}
-
-/// A stateful linear resampler for one interleaved stream.
-///
-/// The phase and the one-frame history carry across calls, so a stream split
-/// into blocks converts identically to the same stream converted whole. That
-/// is what makes the router's tests deterministic.
+/// Adapts the router's endpoint formats to the portable clock converter.
+/// The destination's staging buffer owns the unconsumed audio.
 #[derive(Debug)]
-pub struct Resampler {
-    channels: usize,
-    /// Input frames per output frame at the nominal rates.
-    nominal_ratio: f64,
-    /// `nominal_ratio` after the current drift correction.
-    ratio: f64,
-    drift: f64,
-    /// Fractional read position within the current input block.
-    ///
-    /// After every call whole frames are consumed until it falls back into
-    /// `0.0..1.0`, and the frame it lands on is deliberately *not* consumed:
-    /// that frame is the left-hand side of the next interpolation. Keeping it
-    /// is what lets a block-split stream convert identically to the same
-    /// stream converted whole, with no separate history frame to carry.
-    position: f64,
-}
+pub struct Resampler(VariableResampler);
 
 impl Resampler {
     pub fn new(source: AudioFormat, target: AudioFormat) -> Self {
-        let channels = source.channels.max(1) as usize;
-        let nominal_ratio = if target.sample_rate == 0 {
-            1.0
-        } else {
-            f64::from(source.sample_rate) / f64::from(target.sample_rate)
-        };
-        Self {
-            channels,
-            nominal_ratio,
-            ratio: nominal_ratio,
-            drift: 0.0,
-            position: 0.0,
-        }
+        Self(VariableResampler::new(
+            source.sample_rate,
+            target.sample_rate,
+            source.channels,
+        ))
     }
 
-    /// Whether the rates match exactly and no drift is being applied, in
-    /// which case the caller can copy instead of interpolating.
+    /// True for equal rates with no drift correction.
     pub fn is_passthrough(&self) -> bool {
-        self.nominal_ratio == 1.0 && self.drift == 0.0
+        self.0.is_passthrough()
     }
 
-    /// The ratio actually in use, in input frames per output frame.
+    /// Input frames per output frame after drift correction.
     pub fn ratio(&self) -> f64 {
-        self.ratio
+        self.0.ratio()
     }
 
-    /// Current drift correction in parts per million, for diagnostics.
+    /// Applied drift in parts per million for route diagnostics.
     pub fn drift_ppm(&self) -> f64 {
-        self.drift * 1_000_000.0
+        self.0.drift_ppm()
     }
 
-    /// Nudge the conversion ratio to absorb clock drift.
-    ///
-    /// Positive `drift` consumes input faster, which drains a buffer that is
-    /// filling up. The value is clamped, so a wild error term cannot turn
-    /// into an audible pitch shift.
+    /// Set a fractional correction. Positive values drain the input faster.
     pub fn set_drift(&mut self, drift: f64) {
-        self.drift = drift.clamp(-MAX_DRIFT, MAX_DRIFT);
-        self.ratio = self.nominal_ratio * (1.0 + self.drift);
+        self.0.set_drift(drift);
     }
 
-    /// Forget the phase and history.
-    ///
-    /// Called when a device restarts: interpolating across the gap would
-    /// smear the last frame from before the outage into the first frame
-    /// after it.
+    /// Discard the fractional position on a device discontinuity.
     pub fn reset(&mut self) {
-        self.position = 0.0;
+        self.0.reset();
     }
 
-    /// Convert from `input` into `output`, both interleaved at `channels`.
-    ///
-    /// Produces as many output frames as the available input allows, up to
-    /// what `output` holds. Nothing here allocates or blocks.
+    /// Interpolate from a caller-owned staging buffer. Keep the input from
+    /// the reported consumed frame count onward for the next call.
     pub fn process(&mut self, input: &[f32], output: &mut [f32]) -> Converted {
-        let channels = self.channels;
-        let in_frames = input.len() / channels;
-        let max_out = output.len() / channels;
-        if in_frames == 0 || max_out == 0 {
-            return Converted::default();
-        }
+        self.0.process(input, output)
+    }
 
-        let mut produced = 0;
-        while produced < max_out {
-            let left = self.position.floor();
-            let index = left as usize;
-            // The frame after `index` must be present to interpolate towards.
-            if index + 1 >= in_frames {
-                break;
-            }
-            let weight = (self.position - left) as f32;
-            let base = index * channels;
-            let next = base + channels;
-            let out_base = produced * channels;
-            for channel in 0..channels {
-                let before = input[base + channel];
-                let after = input[next + channel];
-                output[out_base + channel] = before + (after - before) * weight;
-            }
-            produced += 1;
-            self.position += self.ratio;
-        }
-
-        // Everything strictly before the read position is finished with. The
-        // frame the position sits on stays: it is the left-hand side of the
-        // next interpolation, and consuming it would drop one frame at every
-        // block boundary.
-        let consumed = self.position.floor().min(in_frames as f64) as usize;
-        self.position -= consumed as f64;
-        Converted { consumed, produced }
+    /// Use a zero-latency copy when this destination needs no conversion.
+    pub(super) fn process_or_copy(&mut self, input: &[f32], output: &mut [f32]) -> Converted {
+        self.0.process_or_copy(input, output)
     }
 }
 
@@ -231,7 +148,7 @@ mod tests {
     #[test]
     fn positive_drift_consumes_input_slightly_faster_than_nominal() {
         let mut resampler = Resampler::new(STEREO_48, STEREO_48);
-        resampler.set_drift(MAX_DRIFT);
+        resampler.set_drift(0.0002);
         assert!(resampler.ratio() > 1.0);
         assert!(!resampler.is_passthrough());
     }

@@ -160,7 +160,8 @@ pub fn process_video_output(stream: &pw::stream::StreamRef, data: &mut VideoOutp
         queue_empty(&mut buffer);
         return;
     };
-    let bytes = frame.bytes();
+    let view = frame.media_frame();
+    let bytes = view.bytes();
     let mut written = 0_usize;
     for block in buffer.datas_mut() {
         if written >= bytes.len() {
@@ -174,7 +175,7 @@ pub fn process_video_output(stream: &pw::stream::StreamRef, data: &mut VideoOutp
         let chunk = block.chunk_mut();
         *chunk.offset_mut() = 0;
         *chunk.size_mut() = take as u32;
-        *chunk.stride_mut() = frame_stride(&frame);
+        *chunk.stride_mut() = view.strides()[0] as i32;
         written += take;
         // Single-block fast path covers the MemFd case; multi-block buffers
         // receive contiguous plane slices in order.
@@ -199,16 +200,5 @@ fn queue_empty(buffer: &mut pw::buffer::Buffer<'_>) {
         let chunk = block.chunk_mut();
         *chunk.offset_mut() = 0;
         *chunk.size_mut() = 0;
-    }
-}
-
-fn frame_stride(frame: &pw_graph_video::VideoFrame) -> i32 {
-    match frame.format() {
-        pw_graph_video::VideoPixelFormat::Rgbx
-        | pw_graph_video::VideoPixelFormat::Bgrx
-        | pw_graph_video::VideoPixelFormat::Rgba => frame.width() as i32 * 4,
-        pw_graph_video::VideoPixelFormat::Nv12 | pw_graph_video::VideoPixelFormat::I420 => {
-            frame.width() as i32
-        }
     }
 }

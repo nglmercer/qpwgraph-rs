@@ -8,6 +8,7 @@
 use super::endpoints::{ring_sink, RingSink, RingSinkDrain};
 use super::engine::{AudioSink, Backlog, SinkWrite, StreamHealth};
 use super::format::AudioFormat;
+use qpw_audio::{pcm::PcmFormat, wav};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -19,9 +20,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
 pub const DEFAULT_RECORDER_CAPACITY_MS: u32 = 250;
-pub const MAX_RIFF_DATA_BYTES: u64 = u32::MAX as u64 - 36;
+pub const MAX_RIFF_DATA_BYTES: u64 = u32::MAX as u64 - (WAV_HEADER_BYTES - 8);
 
-const WAV_HEADER_BYTES: u64 = 44;
+const ENCODING: PcmFormat = PcmFormat::F32Le;
+const WAV_HEADER_BYTES: u64 = wav::COMPACT_HEADER_BYTES as u64;
 const WRITER_POLL: Duration = Duration::from_millis(5);
 const STATE_STARTING: u8 = 0;
 const STATE_RECORDING: u8 = 1;
@@ -49,18 +51,13 @@ pub enum RecorderError {
     Io(#[from] io::Error),
 }
 
-fn validate_format(format: AudioFormat) -> Result<(), RecorderError> {
-    if format.sample_rate == 0 || format.channels == 0 {
-        return Err(RecorderError::InvalidFormat(format!(
-            "{} Hz / {} channels",
-            format.sample_rate, format.channels
-        )));
-    }
-    Ok(())
+fn validate_format(format: AudioFormat) -> Result<qpw_audio::AudioFormat, RecorderError> {
+    qpw_audio::AudioFormat::new(format.sample_rate, format.channels)
+        .map_err(|error| RecorderError::InvalidFormat(error.to_string()))
 }
 
 fn frame_bytes(format: AudioFormat) -> u64 {
-    u64::from(format.channels) * 4
+    u64::from(format.channels) * ENCODING.bytes_per_sample() as u64
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -629,7 +626,7 @@ impl WavWriter {
     /// Open without overwriting an existing path and write a placeholder
     /// header. The parent directory is created on the writer thread.
     pub fn create(path: impl AsRef<Path>, format: AudioFormat) -> Result<Self, RecorderError> {
-        validate_format(format)?;
+        let header = recording_header(format, 0)?;
         let path = path.as_ref();
         let parent = path
             .parent()
@@ -642,7 +639,7 @@ impl WavWriter {
             .read(true)
             .create_new(true)
             .open(path)?;
-        write_wav_header(&mut file, format, 0)?;
+        file.write_all(&header)?;
         Ok(Self {
             file,
             format,
@@ -677,7 +674,7 @@ impl WavWriter {
             )));
         }
         let bytes = (samples.len() as u64)
-            .checked_mul(4)
+            .checked_mul(ENCODING.bytes_per_sample() as u64)
             .ok_or(RecorderError::TooLarge { bytes: u64::MAX })?;
         let next = self
             .data_bytes
@@ -687,13 +684,14 @@ impl WavWriter {
             return Err(RecorderError::TooLarge { bytes: next });
         }
         let byte_count = usize::try_from(bytes).map_err(|_| RecorderError::TooLarge { bytes })?;
-        self.scratch.clear();
-        self.scratch.try_reserve(byte_count).map_err(|error| {
+        let additional = byte_count.saturating_sub(self.scratch.len());
+        self.scratch.try_reserve(additional).map_err(|error| {
             RecorderError::Writer(format!("could not allocate WAV block: {error}"))
         })?;
-        for sample in samples {
-            self.scratch.extend_from_slice(&sample.to_le_bytes());
-        }
+        self.scratch.resize(byte_count, 0);
+        ENCODING
+            .encode(samples, &mut self.scratch)
+            .map_err(|error| RecorderError::Writer(error.to_string()))?;
         self.file.seek(SeekFrom::End(0))?;
         self.file.write_all(&self.scratch)?;
         self.file.flush()?;
@@ -702,7 +700,9 @@ impl WavWriter {
     }
 
     pub fn finalize(mut self) -> Result<WavHeader, RecorderError> {
-        write_wav_header(&mut self.file, self.format, self.data_bytes)?;
+        let header = recording_header(self.format, self.data_bytes)?;
+        self.file.rewind()?;
+        self.file.write_all(&header)?;
         self.file.flush()?;
         Ok(WavHeader {
             sample_rate: self.format.sample_rate,
@@ -714,135 +714,72 @@ impl WavWriter {
     }
 }
 
-fn write_wav_header(
-    file: &mut File,
+// Keep the original 44-byte float layout. Finalizing a take or repairing a
+// pending file must never move its audio payload.
+fn recording_header(
     format: AudioFormat,
     data_bytes: u64,
-) -> Result<(), RecorderError> {
-    validate_format(format)?;
+) -> Result<[u8; wav::COMPACT_HEADER_BYTES], RecorderError> {
+    let stream = validate_format(format)?;
     if data_bytes > MAX_RIFF_DATA_BYTES {
         return Err(RecorderError::TooLarge { bytes: data_bytes });
     }
-    let data_bytes = data_bytes as u32;
-    let riff_size = 36_u32
-        .checked_add(data_bytes)
-        .ok_or(RecorderError::TooLarge {
-            bytes: u64::from(data_bytes),
-        })?;
-    let block_align = format
-        .channels
-        .checked_mul(4)
-        .ok_or_else(|| RecorderError::InvalidFormat("channel block alignment overflow".into()))?;
-    let byte_rate = format
-        .sample_rate
-        .checked_mul(u32::from(block_align))
-        .ok_or_else(|| RecorderError::InvalidFormat("WAV byte rate overflow".into()))?;
-    file.seek(SeekFrom::Start(0))?;
-    file.write_all(b"RIFF")?;
-    file.write_all(&riff_size.to_le_bytes())?;
-    file.write_all(b"WAVEfmt ")?;
-    file.write_all(&16_u32.to_le_bytes())?;
-    file.write_all(&3_u16.to_le_bytes())?;
-    file.write_all(&format.channels.to_le_bytes())?;
-    file.write_all(&format.sample_rate.to_le_bytes())?;
-    file.write_all(&byte_rate.to_le_bytes())?;
-    file.write_all(&block_align.to_le_bytes())?;
-    file.write_all(&32_u16.to_le_bytes())?;
-    file.write_all(b"data")?;
-    file.write_all(&data_bytes.to_le_bytes())?;
-    Ok(())
+    let frames = (data_bytes / frame_bytes(format)) as u32;
+    Ok(wav::compact_header(stream, ENCODING, frames)?)
+}
+
+fn inspect_recording(file: &mut File, recover: bool) -> Result<WavHeader, RecorderError> {
+    let available = file
+        .metadata()?
+        .len()
+        .checked_sub(WAV_HEADER_BYTES)
+        .ok_or_else(|| RecorderError::InvalidWav("file is shorter than its header".into()))?;
+    let mut bytes = [0; wav::COMPACT_HEADER_BYTES];
+    file.read_exact(&mut bytes)?;
+    let (format, encoding, declared) = wav::inspect_compact_header(bytes)
+        .map_err(|error| RecorderError::InvalidWav(error.to_string()))?;
+    if encoding != ENCODING {
+        return Err(RecorderError::InvalidWav(
+            "expected 32-bit IEEE float samples".into(),
+        ));
+    }
+    let sample_rate = format.sample_rate();
+    let channels = format.channels();
+    let alignment = frame_bytes(AudioFormat::new(sample_rate, channels));
+    // Pending files may still declare zero frames even after hours of capture.
+    let payload = if recover {
+        available
+    } else {
+        available.min(u64::from(declared))
+    };
+    let frames = payload / alignment;
+    let data_bytes = frames * alignment;
+    Ok(WavHeader {
+        sample_rate,
+        channels,
+        frames,
+        data_bytes,
+        file_bytes: WAV_HEADER_BYTES + data_bytes,
+    })
 }
 
 /// Read and validate a finalized or placeholder float32 WAV header.
 pub fn read_wav_header(path: impl AsRef<Path>) -> Result<WavHeader, RecorderError> {
-    let path = path.as_ref();
-    let mut file = File::open(path)?;
-    let file_bytes = file.metadata()?.len();
-    if file_bytes < WAV_HEADER_BYTES {
-        return Err(RecorderError::InvalidWav(
-            "file is shorter than its header".into(),
-        ));
-    }
-    let mut header = [0_u8; 44];
-    file.read_exact(&mut header)?;
-    if &header[0..4] != b"RIFF"
-        || &header[8..12] != b"WAVE"
-        || &header[12..16] != b"fmt "
-        || &header[36..40] != b"data"
-    {
-        return Err(RecorderError::InvalidWav(
-            "missing RIFF/WAVE/fmt/data chunks".into(),
-        ));
-    }
-    let audio_format = u16::from_le_bytes([header[20], header[21]]);
-    let channels = u16::from_le_bytes([header[22], header[23]]);
-    let sample_rate = u32::from_le_bytes([header[24], header[25], header[26], header[27]]);
-    let block_align = u16::from_le_bytes([header[32], header[33]]);
-    let bits = u16::from_le_bytes([header[34], header[35]]);
-    if audio_format != 3 || bits != 32 || channels == 0 || block_align != channels.saturating_mul(4)
-    {
-        return Err(RecorderError::InvalidWav(
-            "expected interleaved 32-bit IEEE float samples".into(),
-        ));
-    }
-    let declared_data = u64::from(u32::from_le_bytes([
-        header[40], header[41], header[42], header[43],
-    ]));
-    let available_data = file_bytes.saturating_sub(WAV_HEADER_BYTES);
-    let data_bytes = declared_data.min(available_data);
-    let aligned = data_bytes - data_bytes % u64::from(block_align);
-    Ok(WavHeader {
-        sample_rate,
-        channels,
-        frames: aligned / u64::from(block_align),
-        data_bytes: aligned,
-        file_bytes: WAV_HEADER_BYTES + aligned,
-    })
+    inspect_recording(&mut File::open(path)?, false)
 }
 
-/// Repair a .wav.part after a crash. The payload is preserved, truncated to a
-/// complete frame, and the RIFF/data lengths are rewritten.
+/// Recover all whole frames from a pending file. Validate the replacement
+/// header before truncating the final incomplete frame.
 pub fn repair_wav_header(path: impl AsRef<Path>) -> Result<WavHeader, RecorderError> {
-    let path = path.as_ref();
     let mut file = OpenOptions::new().read(true).write(true).open(path)?;
-    let file_bytes = file.metadata()?.len();
-    if file_bytes < WAV_HEADER_BYTES {
-        return Err(RecorderError::InvalidWav(
-            "file is shorter than its header".into(),
-        ));
-    }
-    let mut header = [0_u8; 44];
-    file.read_exact(&mut header)?;
-    if &header[0..4] != b"RIFF"
-        || &header[8..12] != b"WAVE"
-        || &header[12..16] != b"fmt "
-        || &header[36..40] != b"data"
-    {
-        return Err(RecorderError::InvalidWav(
-            "missing RIFF/WAVE/fmt/data chunks".into(),
-        ));
-    }
-    let channels = u16::from_le_bytes([header[22], header[23]]);
-    let sample_rate = u32::from_le_bytes([header[24], header[25], header[26], header[27]]);
-    let audio_format = u16::from_le_bytes([header[20], header[21]]);
-    let bits = u16::from_le_bytes([header[34], header[35]]);
-    if audio_format != 3 || bits != 32 || channels == 0 {
-        return Err(RecorderError::InvalidWav("not a float32 WAV".into()));
-    }
-    let format = AudioFormat::new(sample_rate, channels);
-    let alignment = frame_bytes(format);
-    let data_bytes = file_bytes.saturating_sub(WAV_HEADER_BYTES);
-    let aligned = data_bytes - data_bytes % alignment;
-    file.set_len(WAV_HEADER_BYTES + aligned)?;
-    write_wav_header(&mut file, format, aligned)?;
+    let header = inspect_recording(&mut file, true)?;
+    let format = AudioFormat::new(header.sample_rate, header.channels);
+    let bytes = recording_header(format, header.data_bytes)?;
+    file.set_len(header.file_bytes)?;
+    file.rewind()?;
+    file.write_all(&bytes)?;
     file.flush()?;
-    Ok(WavHeader {
-        sample_rate,
-        channels,
-        frames: aligned / alignment,
-        data_bytes: aligned,
-        file_bytes: WAV_HEADER_BYTES + aligned,
-    })
+    Ok(header)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1282,6 +1219,39 @@ mod tests {
         let repaired = repair_wav_header(&path).unwrap();
         assert_eq!(repaired.frames, 2);
         assert_eq!(scan_pending_recordings(&directory).unwrap().len(), 1);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn recovery_keeps_legacy_float_payloads_and_refuses_other_encodings() {
+        let directory = test_directory("legacy");
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("take.wav.part");
+        // Original 48 kHz stereo placeholder, one frame and a partial write.
+        let mut bytes = b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\x03\0\x02\0\
+                          \x80\xbb\0\0\0\xdc\x05\0\x08\0\x20\0data\0\0\0\0"
+            .to_vec();
+        bytes.extend_from_slice(&1.25f32.to_le_bytes());
+        bytes.extend_from_slice(&(-0.75f32).to_le_bytes());
+        bytes.extend_from_slice(&[0xff; 3]);
+        fs::write(&path, &bytes).unwrap();
+        assert_eq!(read_wav_header(&path).unwrap().frames, 0);
+        let header = repair_wav_header(&path).unwrap();
+        assert_eq!((header.frames, header.file_bytes), (1, 52));
+        assert_eq!(fs::metadata(&path).unwrap().len(), 52);
+        let mut reader = wav::Reader::new(File::open(&path).unwrap()).unwrap();
+        let mut frame = [0.0; 2];
+        assert_eq!(reader.read_frames(&mut frame).unwrap(), 1);
+        assert_eq!(frame, [1.25, -0.75]);
+        drop(reader);
+
+        bytes[20] = 1; // Signed PCM32 is not a recoverable float recording.
+        fs::write(&path, &bytes).unwrap();
+        assert!(matches!(
+            repair_wav_header(&path),
+            Err(RecorderError::InvalidWav(_))
+        ));
+        assert_eq!(fs::read(&path).unwrap(), bytes);
         fs::remove_dir_all(directory).unwrap();
     }
 

@@ -60,4 +60,9 @@ confidence-threshold = 0.9
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = ["https://github.com/nglmercer/qpw-media.git"]
+required-git-spec = "rev"
+allow-git = [
+    "https://github.com/nglmercer/qpw-media.git",
+    # Existing pinned model implementation used by vendor/nnnoiseless.
+    "https://github.com/Rikorose/DeepFilterNet.git",
+]

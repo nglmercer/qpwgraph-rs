@@ -64,82 +64,8 @@ impl AudioFormat {
     }
 }
 
-/// How a block of `source` channels becomes a block of `target` channels.
-///
-/// Deliberately small: the router is a patchbay, not a surround mixer. The
-/// rules cover the cases Windows actually produces — mono microphones into
-/// stereo routes, stereo routes into mono capture endpoints, and matching
-/// pairs — and anything else copies positionally rather than inventing a
-/// downmix matrix nobody asked for.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ChannelMap {
-    /// Same count: a straight copy.
-    Identity,
-    /// One source channel replicated to every target channel.
-    Replicate,
-    /// Every source channel averaged into a single target channel.
-    Fold,
-    /// The first `min(source, target)` channels copied; extra target channels
-    /// are silenced and extra source channels are dropped.
-    Positional,
-}
-
-impl ChannelMap {
-    pub fn between(source: u16, target: u16) -> Self {
-        match (source, target) {
-            (s, t) if s == t => Self::Identity,
-            (1, _) => Self::Replicate,
-            (_, 1) => Self::Fold,
-            _ => Self::Positional,
-        }
-    }
-
-    /// Remap as many frames as both slices hold, from `src` into `dst`.
-    ///
-    /// The caller sizes both buffers on the control thread; nothing here
-    /// allocates. Returns the number of frames written.
-    pub fn apply(
-        self,
-        src: &[f32],
-        src_channels: u16,
-        dst: &mut [f32],
-        dst_channels: u16,
-    ) -> usize {
-        let (src_channels, dst_channels) = (src_channels as usize, dst_channels as usize);
-        if src_channels == 0 || dst_channels == 0 {
-            return 0;
-        }
-        let frames = (src.len() / src_channels).min(dst.len() / dst_channels);
-        match self {
-            Self::Identity => {
-                dst[..frames * dst_channels].copy_from_slice(&src[..frames * src_channels]);
-            }
-            Self::Replicate => {
-                for frame in 0..frames {
-                    let value = src[frame * src_channels];
-                    dst[frame * dst_channels..(frame + 1) * dst_channels].fill(value);
-                }
-            }
-            Self::Fold => {
-                let scale = 1.0 / src_channels as f32;
-                for frame in 0..frames {
-                    let block = &src[frame * src_channels..(frame + 1) * src_channels];
-                    dst[frame * dst_channels] = block.iter().sum::<f32>() * scale;
-                }
-            }
-            Self::Positional => {
-                let shared = src_channels.min(dst_channels);
-                for frame in 0..frames {
-                    let from = &src[frame * src_channels..];
-                    let into = &mut dst[frame * dst_channels..(frame + 1) * dst_channels];
-                    into[..shared].copy_from_slice(&from[..shared]);
-                    into[shared..].fill(0.0);
-                }
-            }
-        }
-        frames
-    }
-}
+/// The graph and portable mixer use the same interleaved channel layouts.
+pub use qpw_audio::dsp::ChannelMap;
 
 #[cfg(test)]
 mod tests {

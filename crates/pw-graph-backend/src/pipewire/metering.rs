@@ -73,44 +73,31 @@ pub(super) fn process_meter_buffer(stream: &pw::stream::StreamRef, data: &mut Me
         return;
     }
 
-    let mut peak = 0.0_f32;
-    let mut sum = 0.0_f64;
-    let mut samples = 0_u64;
-    for block in buffer.datas_mut() {
+    let samples = buffer.datas_mut().iter_mut().flat_map(|block| {
         let offset = block.chunk().offset() as usize;
         let size = block.chunk().size() as usize;
-        let Some(bytes) = block.data() else {
-            continue;
-        };
+        let bytes = block.data().unwrap_or_default();
         let end = offset.saturating_add(size).min(bytes.len());
-        if offset >= end {
-            continue;
-        }
-        for chunk in bytes[offset..end]
-            .as_chunks::<{ std::mem::size_of::<f32>() }>()
+        bytes
+            .get(offset..end)
+            .unwrap_or_default()
+            .as_chunks::<4>()
             .0
-        {
-            let mut raw = [0_u8; 4];
-            raw.copy_from_slice(chunk);
-            let value = if format == AudioFormat::F32BE {
-                f32::from_be_bytes(raw)
-            } else {
-                f32::from_le_bytes(raw)
-            };
-            if !value.is_finite() {
-                continue;
-            }
-            let absolute = value.abs();
-            peak = peak.max(absolute);
-            sum += f64::from(absolute) * f64::from(absolute);
-            samples += 1;
-        }
-    }
-
-    if samples > 0 {
+            .iter()
+            .map(|&word| {
+                if format == AudioFormat::F32BE {
+                    f32::from_be_bytes(word)
+                } else if format == AudioFormat::F32P {
+                    f32::from_ne_bytes(word)
+                } else {
+                    f32::from_le_bytes(word)
+                }
+            })
+    });
+    if let Some(level) = qpw_audio::Meter::measure_finite(samples) {
         data.shared.store_levels(
-            (sum / samples as f64).sqrt().min(1.0) as f32,
-            peak.min(1.0),
+            level.rms.min(1.0),
+            level.peak.min(1.0),
             elapsed_ms_since(data.epoch),
         );
     }

@@ -359,6 +359,75 @@ fn a_route_between_different_rates_delivers_proportionally_more_frames() {
 }
 
 #[test]
+fn mixed_rate_routes_keep_their_levels_and_share_only_the_destination() {
+    let mut core = core();
+    add_source(
+        &mut core,
+        1,
+        MONO_HALF_RATE,
+        vec![f32::NAN, 1.0, 2.0, f32::INFINITY],
+    );
+    add_source(&mut core, 2, STEREO, vec![0.25, -0.25]);
+    let capture = add_sink(&mut core, 1, STEREO);
+    let mut slow = RouteSpec::direct(RouteId(1), SourceId(1), SinkId(1));
+    slow.gain = 0.25;
+    slow.branches[0].gain = 2.0;
+    slow.branches[0].destinations[0].gain = 0.5;
+    core.set_routes(&[slow, RouteSpec::direct(RouteId(2), SourceId(2), SinkId(1))])
+        .unwrap();
+
+    core.process();
+    assert_eq!(core.source_meter(RouteId(1)).unwrap().peak, 2.0);
+    assert_eq!(core.meter(RouteId(1)).unwrap().peak, 1.0);
+    assert_eq!(core.metrics(RouteId(1)).unwrap().queue_depth, 1);
+    // Six doubled-rate frames, with the stereo signal added to only the first four.
+    assert_eq!(
+        recorded(&capture),
+        [0.25, -0.25, 0.375, -0.125, 0.5, 0.0, 0.625, 0.125, 0.5, 0.5, 0.25, 0.25,]
+    );
+
+    core.process();
+    // The held frame and the first frame of the next block are both silent.
+    assert_eq!(
+        &recorded(&capture)[12..],
+        &[
+            0.25, -0.25, 0.25, -0.25, 0.25, -0.25, 0.375, -0.125, 0.25, 0.25, 0.375, 0.375, 0.5,
+            0.5, 0.25, 0.25,
+        ]
+    );
+}
+
+#[test]
+fn device_backlog_adjusts_the_next_block_and_preserves_the_held_frame() {
+    let mut core = core();
+    add_source(&mut core, 1, MONO, vec![0.5; 4]);
+    let (sink, mut drain) = super::endpoints::ring_sink(MONO, 8);
+    core.add_sink(SinkId(1), Box::new(sink)).unwrap();
+    core.set_routes(&[RouteSpec::direct(RouteId(1), SourceId(1), SinkId(1))])
+        .unwrap();
+
+    // A full ring requests a positive correction on the next cycle.
+    core.process();
+    core.process();
+    assert_eq!(drain.pull(&mut [0.0; 8]), 8);
+    core.process();
+    let faster = core.metrics(RouteId(1)).unwrap();
+    assert!((faster.clock_drift_ppm - 20.0).abs() < 1e-9);
+    assert!(faster.resampler_ratio > 1.0);
+    assert_eq!(faster.queue_depth, 1);
+    assert_eq!(drain.available(), 3);
+
+    // Three of eight frames is below the midpoint, so the correction reverses.
+    core.process();
+    let slower = core.metrics(RouteId(1)).unwrap();
+    assert!((slower.clock_drift_ppm + 5.0).abs() < 1e-9);
+    assert!(slower.resampler_ratio < 1.0);
+    let mut output = [0.0; 7];
+    assert_eq!(drain.pull(&mut output), 7);
+    assert_eq!(output, [0.5; 7]);
+}
+
+#[test]
 fn the_conversion_ratio_is_reported_in_the_route_diagnostics() {
     let mut core = core();
     add_source(&mut core, 1, MONO_HALF_RATE, vec![0.1; 4]);

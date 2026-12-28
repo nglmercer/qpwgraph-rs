@@ -10,8 +10,8 @@ publish = false
 [features]
 default = ["in-memory"]
 in-memory = []
-# Exposes worker-side adapters only. Never changes the active driver.
-native-media = ["dep:qpw-native", "dep:qpw-video"]
+# Direct device access is selected explicitly by the application.
+native-media = ["dep:qpw-devices", "dep:qpw-native", "dep:qpw-video"]
 pipewire = ["dep:pipewire"]
 relay = ["dep:pw-graph-relay"]
 wasm = ["pw-graph-effects/wasm"]
@@ -71,5 +71,6 @@ windows-core.workspace = true
 sha2.workspace = true
 
 [target.'cfg(all(target_pointer_width = "64", any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "windows")))'.dependencies]
+qpw-devices = { workspace = true, optional = true }
 qpw-native = { workspace = true, optional = true }
 qpw-video = { workspace = true, optional = true }
