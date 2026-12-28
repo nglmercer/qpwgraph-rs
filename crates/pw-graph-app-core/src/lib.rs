@@ -15,12 +15,12 @@ use pw_graph_core::{
 };
 use std::collections::BTreeSet;
 
-#[cfg(all(target_os = "linux", feature = "alsa"))]
-use pw_graph_alsamidi::AlsaMidiDriver;
+#[cfg(any(windows, all(target_os = "linux", feature = "alsa")))]
+use pw_graph_backend::MidiDriver;
 #[cfg(all(target_os = "linux", feature = "pipewire"))]
 use pw_graph_backend::PipewireDriver;
 #[cfg(target_os = "windows")]
-use pw_graph_backend::{WindowsAudioDriver, WindowsMidiDriver};
+use pw_graph_backend::WindowsAudioDriver;
 
 mod composite;
 pub mod diagnostics;

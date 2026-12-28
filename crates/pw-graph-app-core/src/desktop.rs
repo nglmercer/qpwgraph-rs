@@ -1,6 +1,6 @@
 //! Shared backend selection for the GUI and the WebSocket service.
-//! Discovery is a separate refresh, so constructing the direct or demo
-//! backend never causes a device scan or starts a stream.
+//! Direct audio/video discovery waits for refresh. Live MIDI discovery is
+//! independent and runs on open unless disabled. Demo never opens devices.
 
 use super::{BackendAvailability, CompositeDriver};
 use pw_graph_backend::{video::VideoDriver, DemoDriver, GraphDriver, RecorderDriver};
@@ -115,6 +115,7 @@ mod tests {
         assert_eq!(backend.backend_name(), "live");
         assert!(backend.driver().graph().nodes.is_empty());
         assert!(!state.windows_audio && !state.pipewire);
+        assert!(!state.alsa && !state.windows_midi);
         if cfg!(all(
             target_pointer_width = "64",
             any(target_arch = "aarch64", target_arch = "x86_64"),

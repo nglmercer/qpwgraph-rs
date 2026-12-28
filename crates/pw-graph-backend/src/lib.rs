@@ -29,15 +29,18 @@ pub use demo::DemoDriver;
 #[cfg(all(target_os = "linux", feature = "pipewire"))]
 pub use pipewire::PipewireDriver;
 
+#[cfg(any(windows, all(target_os = "linux", feature = "alsa")))]
+mod midi;
 #[cfg(target_os = "windows")]
 mod windows;
-/// WinMM MIDI routing.
-#[cfg(target_os = "windows")]
-mod windows_midi;
 /// WASAPI endpoints that drive the relay engine on Windows.
 #[cfg(all(target_os = "windows", feature = "relay"))]
 mod windows_relay;
 
+#[cfg(any(windows, all(target_os = "linux", feature = "alsa")))]
+pub use midi::MidiDriver;
+#[cfg(windows)]
+pub use midi::MidiDriver as WindowsMidiDriver;
 #[cfg(target_os = "windows")]
 pub use windows::{
     classify_driver_owned_endpoint, classify_virtual_endpoint, AppRoutePolicy,
@@ -53,8 +56,6 @@ pub use windows::{
     AUDIO_POLICY_CONFIG_FACTORY_IID_WIN10, AUDIO_POLICY_CONFIG_FACTORY_IID_WIN11,
     VERIFIED_AUDIO_POLICY_ABIS,
 };
-#[cfg(target_os = "windows")]
-pub use windows_midi::WindowsMidiDriver;
 #[cfg(all(target_os = "windows", feature = "relay"))]
 pub use windows_relay::RelayEndpoints;
 

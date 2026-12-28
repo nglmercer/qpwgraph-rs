@@ -3,6 +3,8 @@
 use super::*;
 
 mod effects;
+#[cfg(all(test, any(windows, all(target_os = "linux", feature = "alsa"))))]
+mod midi_tests;
 #[cfg(target_os = "windows")]
 mod platform;
 mod recorder;
@@ -22,12 +24,10 @@ pub struct CompositeDriver {
     media: Option<Box<dyn pw_graph_backend::video::MediaGraphDriver>>,
     #[cfg(all(target_os = "linux", feature = "pipewire"))]
     pipewire: Option<PipewireDriver>,
-    #[cfg(all(target_os = "linux", feature = "alsa"))]
-    alsa: Option<AlsaMidiDriver>,
+    #[cfg(any(windows, all(target_os = "linux", feature = "alsa")))]
+    midi: Option<Box<dyn GraphDriver>>,
     #[cfg(target_os = "windows")]
     windows_audio: Option<WindowsAudioDriver>,
-    #[cfg(target_os = "windows")]
-    windows_midi: Option<WindowsMidiDriver>,
     graph: Graph,
     refresh_schedule: RefreshSchedule,
 }
@@ -60,17 +60,6 @@ impl CompositeDriver {
             }
         }
 
-        #[cfg(all(target_os = "linux", feature = "alsa"))]
-        if !no_midi {
-            match AlsaMidiDriver::new() {
-                Ok(driver) => {
-                    composite.alsa = Some(driver);
-                    availability.alsa = true;
-                }
-                Err(error) => availability.failures.push(error.to_string()),
-            }
-        }
-
         #[cfg(target_os = "windows")]
         if !direct {
             match WindowsAudioDriver::new() {
@@ -82,12 +71,13 @@ impl CompositeDriver {
             }
         }
 
-        #[cfg(target_os = "windows")]
+        #[cfg(any(windows, all(target_os = "linux", feature = "alsa")))]
         if !no_midi {
-            match WindowsMidiDriver::new() {
+            match MidiDriver::new() {
                 Ok(driver) => {
-                    composite.windows_midi = Some(driver);
-                    availability.windows_midi = true;
+                    availability.alsa = cfg!(target_os = "linux");
+                    availability.windows_midi = cfg!(windows);
+                    composite.midi = Some(Box::new(driver));
                 }
                 Err(error) => availability.failures.push(error.to_string()),
             }
@@ -130,11 +120,11 @@ impl CompositeDriver {
             #[cfg(all(target_os = "linux", feature = "pipewire"))]
             BackendKind::PipeWire => self.pipewire.as_ref().map(|d| d as _),
             #[cfg(all(target_os = "linux", feature = "alsa"))]
-            BackendKind::AlsaMidi => self.alsa.as_ref().map(|d| d as _),
+            BackendKind::AlsaMidi => self.midi.as_deref(),
             #[cfg(target_os = "windows")]
             BackendKind::WindowsAudio => self.windows_audio.as_ref().map(|d| d as _),
             #[cfg(target_os = "windows")]
-            BackendKind::WindowsMidi => self.windows_midi.as_ref().map(|d| d as _),
+            BackendKind::WindowsMidi => self.midi.as_deref(),
             _ => None,
         }
     }
@@ -145,11 +135,11 @@ impl CompositeDriver {
             #[cfg(all(target_os = "linux", feature = "pipewire"))]
             BackendKind::PipeWire => self.pipewire.as_mut().map(|d| d as _),
             #[cfg(all(target_os = "linux", feature = "alsa"))]
-            BackendKind::AlsaMidi => self.alsa.as_mut().map(|d| d as _),
+            BackendKind::AlsaMidi => self.midi.as_mut().map(|d| d.as_mut() as _),
             #[cfg(target_os = "windows")]
             BackendKind::WindowsAudio => self.windows_audio.as_mut().map(|d| d as _),
             #[cfg(target_os = "windows")]
-            BackendKind::WindowsMidi => self.windows_midi.as_mut().map(|d| d as _),
+            BackendKind::WindowsMidi => self.midi.as_mut().map(|d| d.as_mut() as _),
             _ => None,
         }
     }

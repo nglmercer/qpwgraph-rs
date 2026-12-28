@@ -90,27 +90,30 @@ The optional driver adds `QPWGraph Virtual Output`, `QPWGraph Virtual Monitor`,
 the portable application remains fully usable but third-party applications
 cannot select a qpwgraph-owned endpoint.
 
-Windows MIDI is a separate native graph. WinMM `midiConnect` and
-`midiDisconnect` provide real mutable input-to-output links, so MIDI pins and
-links remain draggable, reroutable, and disconnectable even when they share a
-canvas with immutable Core Audio relationships.
+### MIDI routing
 
-Fan-out and fan-in are both ordinary. A MIDI input is normally an exclusive
-open, so the handles are shared and counted rather than opened per link: a
-second connection out of one input reuses the handle WinMM already has and
-asks for another pairing, and a handle closes only when its last connection
-goes, so removing one branch does not silence the rest. This backend used to
-refuse a fanned-out input outright on the assumption that Windows routes one
-input to one output; it now lets the MIDI stack answer and reports its error
-if the answer is no.
+Both platforms use the [same graph adapter](../crates/pw-graph-backend/src/midi.rs)
+over `qpw-midi`. The OS forwards events between connected ports. A hardware
+input is a graph source and a hardware output is a graph sink. MIDI routes
+stay within their backend. The graph supports fan-out and fan-in when the
+driver permits each connection.
 
-MIDI device graph IDs use the device-interface identity when WinMM provides
-one and fall back to a direction/name/driver identity when it does not. The
-numeric WinMM index is used only when opening the current device.
+Linux reads ALSA Sequencer subscriptions directly through `/dev/snd/seq`.
+Duplex ports expose a source and a sink with distinct IDs for the same
+client and port. A subscription remains visible when an endpoint forbids
+external patching. Only editable subscriptions can be changed. Routes
+between other clients can survive the graph closing while both ports exist.
 
-Observed Windows Audio links are excluded from patchbay snapshots. Mutable
-WinMM MIDI links are included, and missing devices are simply skipped during
-later activation rather than being attached to a device that reused an index.
+Windows shows only the WinMM links created by the current session.
+`midiConnect` and `midiDisconnect` share device handles across branches.
+Removing a branch closes a handle only after the last route releases it.
+Closing the session releases all its routes. Saved patchbays can recreate
+them on activation.
+
+The Windows adapter resolves current WinMM indices before connecting.
+Graph IDs use the device interface when available. Otherwise they use
+direction, name and driver metadata. Identical devices without interface
+IDs can change places if Windows changes their enumeration order.
 
 ### Audio state and controls
 

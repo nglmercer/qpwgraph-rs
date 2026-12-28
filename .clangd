@@ -1,6 +1,0 @@
-# The PipeWire backend no longer has a handwritten C shim. This workspace still
-# contains the small optional ALSA Sequencer compatibility shim.
-CompileFlags:
-  Add:
-    - -std=c11
-    - -D_GNU_SOURCE

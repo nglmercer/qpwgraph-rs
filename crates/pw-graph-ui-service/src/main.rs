@@ -9,6 +9,7 @@ use std::net::TcpListener;
 fn main() {
     let mut listen = "127.0.0.1:48124".to_owned();
     let mut native_media = false;
+    let mut no_midi = false;
     let mut demo = false;
     let mut demo_nodes = 0usize;
     let mut args = std::env::args().skip(1);
@@ -16,6 +17,7 @@ fn main() {
         match arg.as_str() {
             "--demo" => demo = true,
             "--native-media" => native_media = true,
+            "--no-midi" => no_midi = true,
             "--listen" => {
                 let Some(value) = args.next() else {
                     eprintln!("--listen requires host:port");
@@ -34,7 +36,7 @@ fn main() {
                 });
             }
             "--help" | "-h" => {
-                println!("Usage: qpwgraph-ui-service [--demo | --native-media] [--demo-nodes 100] [--listen 127.0.0.1:48124]");
+                println!("Usage: qpwgraph-ui-service [--demo | --native-media] [--no-midi] [--demo-nodes 100] [--listen 127.0.0.1:48124]");
                 return;
             }
             other => {
@@ -54,7 +56,7 @@ fn main() {
     let (state, backend_name) = ServiceState::open(BackendOptions {
         demo,
         demo_nodes,
-        no_midi: false,
+        no_midi,
         native_media,
     });
     println!("qpwgraph-ui-service listening on ws://{listen} ({backend_name} backend)");

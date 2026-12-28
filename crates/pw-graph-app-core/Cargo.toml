@@ -11,7 +11,7 @@ publish = false
 [features]
 default = ["pipewire", "alsa", "relay"]
 pipewire = ["pw-graph-backend/pipewire"]
-alsa = ["dep:pw-graph-alsamidi", "pw-graph-alsamidi/alsa"]
+alsa = ["pw-graph-backend/alsa"]
 relay = ["pw-graph-backend/relay"]
 
 [dependencies]
@@ -19,8 +19,7 @@ pw-graph-video = { path = "../pw-graph-video" }
 pw-graph-backend = { path = "../pw-graph-backend", default-features = false, features = ["native-media"] }
 pw-graph-core = { path = "../pw-graph-core" }
 pw-graph-effects = { path = "../pw-graph-effects" }
-
 pw-graph-config = { path = "../pw-graph-config" }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-pw-graph-alsamidi = { path = "../pw-graph-alsamidi", default-features = false, optional = true }
+[dev-dependencies]
+qpw-midi.workspace = true

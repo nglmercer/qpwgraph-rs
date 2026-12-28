@@ -5,10 +5,14 @@ the checks that have to pass before a change lands.
 
 ## Feature defaults
 
-On Linux, the default build enables PipeWire, ALSA MIDI, relay, and tray
-support. On Windows, PipeWire and ALSA are not built or required; the native
-backends use Windows Core Audio/WASAPI through a dedicated COM worker thread
-and WinMM for MIDI.
+On Linux, the default desktop build enables PipeWire, ALSA MIDI, relay, tray,
+screencast and Wasm support. The `alsa` feature enables the `qpw-midi` driver
+for the kernel sequencer. It requires no ALSA development headers or C shim.
+The WebSocket service opts into this feature separately with
+`cargo build -p pw-graph-ui-service --features alsa`.
+
+Windows uses Core Audio/WASAPI through a dedicated COM worker thread and
+`qpw-midi` over the system WinMM API. Both are enabled in minimal builds.
 
 ```bash
 cargo build --release -p pw-graph-app
@@ -33,22 +37,21 @@ builds exactly these, and each one is a state a user can ship:
 
 | Platform | Combination | What it gives |
 | --- | --- | --- |
-| Linux | none | demo backend only |
+| Linux | none | demo and direct media modes |
 | Linux | `pipewire` | native audio graph |
 | Linux | `alsa` | native MIDI graph |
 | Linux | `pipewire,alsa` | both native graphs |
 | Linux | `pipewire,relay` | native audio plus the relay |
-| Linux | default (`pipewire,alsa,relay,tray`) | everything |
-| Windows | none | demo backend only |
+| Linux | default (`pipewire,alsa,relay,tray,screencast,wasm`) | everything |
+| Windows | none | Core Audio and WinMM MIDI, demo and direct media modes |
 | Windows | `relay` | relay over WASAPI endpoints |
 | Windows | `tray` | notification-area icon |
 | Windows | `relay,tray` | both |
 | Windows | default | everything; `pipewire` and `alsa` are inert here |
 
-Windows Core Audio, the user-mode router, and WinMM MIDI are not behind
-features: they are compiled whenever the target is Windows. Adding a feature
-for them would only create a state in which the application has no way to see
-the machine's audio.
+The `--no-midi` runtime flag skips native MIDI discovery on either system.
+See [MIDI routing](platform-parity.md#midi-routing) for the capabilities of
+each native driver.
 
 ## Development CLI (`cargo xtask`)
 
