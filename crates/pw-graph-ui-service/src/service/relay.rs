@@ -1,7 +1,9 @@
 //! Route preferences, enrollment and connection identity.
 
 use crate::service::ServiceState;
-use pw_graph_backend::{RelayHostRequest, RelayReceiveSink, RelaySendSource, RelaySessionId};
+use pw_graph_app_core::relay::{host_request, relay_transport, remember_mode};
+pub(super) use pw_graph_app_core::relay::{relay_receive_sink, relay_send_source};
+use pw_graph_backend::RelaySessionId;
 use pw_graph_config::{AppConfig, RelayMode as ConfigRelayMode};
 use pw_graph_utils::hex::{hex_decode, hex_encode};
 use std::net::{SocketAddr, ToSocketAddrs};
@@ -17,62 +19,6 @@ pub(super) fn require_relay(state: &ServiceState) -> Result<(), String> {
         Ok(())
     } else {
         Err("audio relay is not available for this backend".into())
-    }
-}
-
-fn relay_codec(value: &str) -> pw_graph_backend::RelayCodecKind {
-    if value.eq_ignore_ascii_case("pcm") {
-        pw_graph_backend::RelayCodecKind::Pcm
-    } else {
-        pw_graph_backend::RelayCodecKind::Opus
-    }
-}
-
-fn relay_transport(value: &str) -> pw_graph_backend::RelayTransportPreference {
-    use std::str::FromStr;
-    pw_graph_backend::RelayTransportPreference::from_str(value).unwrap_or_default()
-}
-
-fn backend_relay_mode(mode: pw_graph_config::RelayMode) -> pw_graph_backend::RelayMode {
-    match mode {
-        pw_graph_config::RelayMode::Emitter => pw_graph_backend::RelayMode::Emitter,
-        pw_graph_config::RelayMode::Receiver => pw_graph_backend::RelayMode::Receiver,
-    }
-}
-
-pub(super) fn relay_send_source(selector: &str) -> RelaySendSource {
-    match selector {
-        "default-input" | "" => RelaySendSource::DefaultInput,
-        "default-output-monitor" => RelaySendSource::DefaultOutputMonitor,
-        "manual" => RelaySendSource::ManualGraph,
-        selector => selector
-            .strip_prefix("input:")
-            .map(|id| RelaySendSource::InputDevice(id.to_owned()))
-            .or_else(|| {
-                selector
-                    .strip_prefix("monitor:")
-                    .map(|id| RelaySendSource::OutputMonitor(id.to_owned()))
-            })
-            .or_else(|| {
-                selector
-                    .strip_prefix("application:")
-                    .map(|id| RelaySendSource::Application(id.to_owned()))
-            })
-            .unwrap_or_else(|| RelaySendSource::InputDevice(selector.to_owned())),
-    }
-}
-
-pub(super) fn relay_receive_sink(selector: &str) -> RelayReceiveSink {
-    match selector {
-        "default-output" | "" => RelayReceiveSink::DefaultOutput,
-        "virtual-microphone" => RelayReceiveSink::VirtualMicrophone,
-        "manual" => RelayReceiveSink::ManualGraph,
-        selector => RelayReceiveSink::OutputDevice(
-            selector
-                .strip_prefix("output:")
-                .unwrap_or(selector)
-                .to_owned(),
-        ),
     }
 }
 
@@ -132,7 +78,7 @@ fn trusted_secret_for(config: &AppConfig, peer_id: &str) -> Option<[u8; 32]> {
         .and_then(|stored| hex_decode(stored.secret.trim()).ok()?.try_into().ok())
 }
 
-fn ensure_relay_identity(state: &mut ServiceState) -> Result<String, String> {
+fn ensure_relay_identity(state: &mut ServiceState) -> Result<(), String> {
     if state.config.relay_device_id.trim().is_empty() {
         state.config.relay_device_id = pw_graph_backend::relay_generate_device_id();
         state.save_config()?;
@@ -143,31 +89,13 @@ fn ensure_relay_identity(state: &mut ServiceState) -> Result<String, String> {
     state
         .backend
         .driver_mut()
-        .relay_configure_identity(device_id.clone(), peers, transport)
+        .relay_configure_identity(device_id, peers, transport)
         .map_err(|error| error.to_string())?;
-    Ok(device_id)
-}
-
-fn preferred_mode_for_peer(config: &AppConfig, peer_id: &str) -> ConfigRelayMode {
-    config
-        .relay_trusted_peers
-        .iter()
-        .find(|stored| stored.peer_id == peer_id)
-        .and_then(|stored| stored.preferred_mode)
-        .unwrap_or(config.relay_mode)
+    Ok(())
 }
 
 fn remember_preferred_mode(state: &mut ServiceState, peer_id: &str, mode: ConfigRelayMode) {
-    let Some(stored) = state
-        .config
-        .relay_trusted_peers
-        .iter_mut()
-        .find(|stored| stored.peer_id == peer_id)
-    else {
-        return;
-    };
-    if stored.preferred_mode != Some(mode) {
-        stored.preferred_mode = Some(mode);
+    if remember_mode(&mut state.config, peer_id, mode) {
         if let Err(error) = state.save_config() {
             eprintln!("{error}");
         }
@@ -175,20 +103,8 @@ fn remember_preferred_mode(state: &mut ServiceState, peer_id: &str, mode: Config
 }
 
 pub(super) fn start_relay_host_with_config(state: &mut ServiceState) -> Result<(), String> {
-    let device_id = ensure_relay_identity(state)?;
-    let request = RelayHostRequest {
-        device_id,
-        trusted_peers: configured_trusted_peers(&state.config),
-        trust_new_peers: true,
-        device_name: state.config.relay_device_name.clone(),
-        pin: state.config.relay_host_pin.clone(),
-        port: state.config.relay_host_port,
-        codec: relay_codec(&state.config.relay_codec),
-        frame_ms: state.config.relay_frame_ms,
-        transport: relay_transport(&state.config.relay_transport),
-        mode: backend_relay_mode(state.config.relay_mode),
-        mode_generation: state.config.relay_mode_generation,
-    };
+    ensure_relay_identity(state)?;
+    let request = host_request(&state.config, configured_trusted_peers(&state.config));
     state
         .backend
         .driver_mut()
@@ -348,11 +264,19 @@ pub(super) fn cancel_connect(state: &mut ServiceState) -> Result<(), String> {
             .driver_mut()
             .relay_disconnect(RelaySessionId(attempt.session));
         if let Some(peer_id) = attempt.peer_id {
-            connections::note_trusted_candidate_failure(state, &peer_id, &attempt.target);
+            state.relay.trusted_candidate_failures.failed(
+                &peer_id,
+                &attempt.target,
+                Instant::now(),
+            );
         }
     }
     if let Some(pending) = state.relay.reconnect_pending.take() {
-        connections::note_trusted_candidate_failure(state, &pending.peer_id, &pending.peer_addr);
+        state.relay.trusted_candidate_failures.failed(
+            &pending.peer_id,
+            &pending.peer_addr,
+            Instant::now(),
+        );
     }
     state.relay.trusted_auto_attempt_at = Some(Instant::now());
     Ok(())

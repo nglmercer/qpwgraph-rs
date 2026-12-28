@@ -20,6 +20,7 @@ struct State {
     attempts: Vec<String>,
     fail: Option<&'static str>,
     close_window: bool,
+    interrupt: Option<String>,
     heard: BTreeMap<String, [f32; 2]>,
 }
 
@@ -77,31 +78,48 @@ impl Devices for Fake {
                     let (sink, drain) = ring_sink(format, capacity);
                     (Stream::Playback(sink), Pump::Output(drain))
                 }
-                Kind::Video => (Stream::Preview, Pump::Window),
-            };
-            Ok((stream, move |meter: &MeterCell, epoch: Instant| {
-                thread::sleep(Duration::from_millis(1));
-                let count = match &mut pump {
-                    Pump::Input(feed) => feed.push(&block),
-                    Pump::Output(drain) => {
-                        let count = drain.pull(&mut block);
-                        // A silent routed frame is observable. An empty ring is not.
-                        if count >= 2 {
-                            fake.0
-                                .lock()
-                                .unwrap()
-                                .heard
-                                .insert(name.clone(), [block[0], block[1]]);
-                        }
-                        count
-                    }
-                    Pump::Window => return Ok(!fake.0.lock().unwrap().close_window),
-                };
-                if count > 0 {
-                    meter.observe(&block[..count], epoch.elapsed().as_millis() as u64);
+                Kind::Video => {
+                    use pw_graph_video::{VideoFrame, VideoPixelFormat, VideoSpec};
+                    let preview = VideoPreviewHandle::new();
+                    let spec = VideoSpec::new(1, 1, 30, 1, VideoPixelFormat::Rgba).unwrap();
+                    let frame = VideoFrame::new(spec, vec![30, 60, 90, 255]).unwrap();
+                    preview.publish_shared(Arc::new(frame));
+                    (Stream::Preview(preview), Pump::Window)
                 }
-                Ok(true)
-            }))
+            };
+            Ok((
+                stream,
+                move |meter: &MeterCell, epoch: Instant, _: &std::sync::atomic::AtomicU64| {
+                    {
+                        let mut state = fake.0.lock().unwrap();
+                        if state.interrupt.as_ref() == Some(&name) {
+                            state.interrupt = None;
+                            return Err(io::Error::other("synthetic stream loss"));
+                        }
+                    }
+                    thread::sleep(Duration::from_millis(1));
+                    let count = match &mut pump {
+                        Pump::Input(feed) => feed.push(&block),
+                        Pump::Output(drain) => {
+                            let count = drain.pull(&mut block);
+                            // A silent routed frame is observable. An empty ring is not.
+                            if count >= 2 {
+                                fake.0
+                                    .lock()
+                                    .unwrap()
+                                    .heard
+                                    .insert(name.clone(), [block[0], block[1]]);
+                            }
+                            count
+                        }
+                        Pump::Window => return Ok(!fake.0.lock().unwrap().close_window),
+                    };
+                    if count > 0 {
+                        meter.observe(&block[..count], epoch.elapsed().as_millis() as u64);
+                    }
+                    Ok(true)
+                },
+            ))
         })
     }
 }
@@ -289,6 +307,41 @@ fn failed_start_rolls_back_the_new_pair_and_allows_retry() {
 }
 
 #[test]
+fn camera_readers_follow_one_link_and_do_not_reopen_the_device() {
+    let (mut driver, fake) = setup();
+    let camera = port(&driver, "Lens");
+    let sink = port(&driver, PREVIEW);
+    let node = NodeId(camera.0);
+    assert!(driver.camera_preview(node).is_none());
+    assert!(fake.0.lock().unwrap().attempts.is_empty());
+    let link = driver.connect(camera, sink).unwrap();
+    let first = driver.camera_preview(node).unwrap();
+    let frame = first.latest().unwrap();
+    assert_eq!(frame.bytes(), [30, 60, 90, 255]);
+    assert!(driver.camera_preview(NodeId(sink.0)).is_none());
+    assert!(driver
+        .camera_preview(NodeId(port(&driver, "Mic").0))
+        .is_none());
+    assert_eq!(
+        driver.video_node_info(node).unwrap().state,
+        VideoNodeState::Live
+    );
+    driver.refresh().unwrap();
+    let other = driver.camera_preview(node).unwrap();
+    assert!(Arc::ptr_eq(&frame, &other.latest().unwrap()));
+    assert_eq!(fake.0.lock().unwrap().attempts, ["Lens"]);
+
+    driver.disconnect(link.id).unwrap();
+    assert!(driver.camera_preview(node).is_none());
+    assert_eq!(first.state(), PreviewState::Ended);
+    driver.connect(camera, sink).unwrap();
+    let reopened = driver.camera_preview(node).unwrap();
+    assert!(!Arc::ptr_eq(&frame, &reopened.latest().unwrap()));
+    assert_eq!(other.state(), PreviewState::Ended);
+    assert_eq!(fake.0.lock().unwrap().attempts, ["Lens", "Lens"]);
+}
+
+#[test]
 fn closing_a_preview_retires_the_camera_worker_and_preserves_audio() {
     let (mut driver, fake) = setup();
     let mic = port(&driver, "Mic");
@@ -310,4 +363,34 @@ fn closing_a_preview_retires_the_camera_worker_and_preserves_audio() {
     let reopened = driver.connect(camera, preview).unwrap();
     driver.disconnect(reopened.id).unwrap();
     assert_eq!(driver.workers.len(), 2);
+}
+
+#[test]
+fn a_transient_error_reopens_only_the_failed_endpoint_once() {
+    for device in ["Mic", "Monitor"] {
+        let (mut driver, fake) = setup();
+        let mic = port(&driver, "Mic");
+        let monitor = port(&driver, "Monitor");
+        let link = driver.connect(mic, monitor).unwrap();
+        fake.expect_audio("Monitor", [0.5, -0.5]);
+        let fault = |driver: &mut MediaDriver| {
+            fake.0.lock().unwrap().interrupt = Some(device.to_string());
+            eventually("lost worker", || driver.graph_dirty());
+            driver.refresh().unwrap();
+        };
+        fault(&mut driver);
+        assert_eq!(driver.graph().link(link.id), Some(&link));
+        fake.0.lock().unwrap().heard.clear();
+        fake.expect_audio("Monitor", [0.5, -0.5]);
+        let stats = driver.media_diagnostics().unwrap();
+        assert!(stats.timing.blocks > 0);
+        assert_eq!(stats.restarted, 1);
+        assert_eq!(stats.ports.len(), 2);
+        fault(&mut driver);
+        assert!(driver.graph().links.is_empty());
+        assert!(driver.workers.is_empty());
+        let attempts = &fake.0.lock().unwrap().attempts;
+        assert_eq!(attempts.len(), 3);
+        assert_eq!(attempts.last().unwrap(), device);
+    }
 }

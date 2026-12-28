@@ -15,9 +15,12 @@
 //! Anything the core hands back on removal is dropped by the *caller*, not
 //! here, so a device's teardown never happens between two blocks.
 
-use std::collections::BTreeSet;
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use qpw_runtime::{Cadence, Timing};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -37,14 +40,14 @@ enum Message {
 
 /// A [`RouterCore`] running on a paced thread.
 pub struct RouterThread {
-    commands: Sender<Message>,
+    commands: SyncSender<Message>,
     worker: Option<JoinHandle<()>>,
     config: RouterConfig,
     /// Routes whose source or destination reported a lost device. The paced
     /// worker cannot reopen a WASAPI endpoint itself: doing so would block the
     /// audio cycle. Control owners drain this set between blocks and perform a
     /// transactional restart on their own thread.
-    lost_routes: Arc<Mutex<BTreeSet<RouteId>>>,
+    lost_routes: Arc<AtomicBool>,
 }
 
 impl RouterThread {
@@ -54,46 +57,35 @@ impl RouterThread {
     /// dump, which is the only way to tell an audio stall from a UI stall
     /// after the fact.
     pub fn start(config: RouterConfig) -> std::io::Result<Self> {
-        let (commands, inbox) = mpsc::channel::<Message>();
-        let lost_routes = Arc::new(Mutex::new(BTreeSet::new()));
+        let (commands, inbox) = mpsc::sync_channel::<Message>(64);
+        let lost_routes = Arc::new(AtomicBool::new(false));
         let worker_lost_routes = Arc::clone(&lost_routes);
         let worker = thread::Builder::new()
             .name("qpwgraph-audio-router".into())
             .spawn(move || {
                 let mut core = RouterCore::new(config);
                 let period = block_period(config);
-                let mut deadline = Instant::now();
+                let mut clock = Cadence::new(Instant::now(), period);
                 loop {
-                    // Absolute deadlines rather than sleeping for a period:
-                    // sleeping accumulates every scheduling overshoot into a
-                    // permanent lag against the device clocks.
-                    deadline += period;
-                    let now = Instant::now();
-                    let wait = deadline.saturating_duration_since(now);
-                    if wait.is_zero() && now.saturating_duration_since(deadline) > period {
-                        // Badly overshot -- a suspend, or the machine was
-                        // simply busy. Re-anchor instead of spinning through
-                        // a burst of catch-up blocks.
-                        deadline = now;
-                    }
+                    let wait = clock.wait(Instant::now());
+                    // Let one job through on overload, but do not starve a
+                    // deadline just because more commands are waiting.
                     match inbox.recv_timeout(wait) {
                         Ok(Message::Run(job)) => {
                             job(&mut core);
-                            // A control operation is not a reason to skip a
-                            // block, so fall through to the next wait rather
-                            // than processing early.
-                            deadline -= period;
-                            continue;
+                            if !clock.wait(Instant::now()).is_zero() {
+                                continue;
+                            }
                         }
                         Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                         Err(RecvTimeoutError::Timeout) => {}
                     }
-                    let report = core.process();
-                    if !report.lost.is_empty() {
-                        if let Ok(mut lost_routes) = worker_lost_routes.lock() {
-                            lost_routes.extend(report.lost);
-                        }
+                    let start = Instant::now();
+                    if !core.process().lost.is_empty() {
+                        worker_lost_routes.store(true, Ordering::Release);
                     }
+                    clock.complete(start, start.elapsed());
+                    core.timing = clock.timing();
                 }
             })?;
         Ok(Self {
@@ -134,7 +126,19 @@ impl RouterThread {
     /// deterministically; the paced loop keeps running either way, so this is
     /// an extra block rather than the only one.
     pub fn step(&self) -> Result<ProcessReport, RouterStopped> {
-        self.with(|core| core.process())
+        let flag = self.lost_routes.clone();
+        self.with(move |core| {
+            let report = core.process().clone();
+            if !report.lost.is_empty() {
+                flag.store(true, Ordering::Release);
+            }
+            report
+        })
+    }
+
+    /// Snapshot wall-clock scheduling and processing times between blocks.
+    pub fn timing(&self) -> Result<Timing, RouterStopped> {
+        self.with(|core| core.timing)
     }
 
     /// Drain the route-loss notifications produced by the paced worker.
@@ -143,10 +147,10 @@ impl RouterThread {
     /// once until its owner has had a chance to recover it, even if several
     /// audio blocks observe the same dead endpoint in the meantime.
     pub fn take_lost_routes(&self) -> Vec<RouteId> {
-        self.lost_routes
-            .lock()
-            .map(|mut routes| std::mem::take(&mut *routes).into_iter().collect())
-            .unwrap_or_default()
+        if !self.lost_routes.swap(false, Ordering::AcqRel) {
+            return Vec::new();
+        }
+        self.with(RouterCore::take_losses).unwrap_or_default()
     }
 
     /// Put route-loss notifications back when a control-plane recovery
@@ -155,8 +159,9 @@ impl RouterThread {
     /// what lets the next graph refresh retry instead of leaving a permanent
     /// silent route.
     pub fn requeue_lost_routes(&self, routes: &[RouteId]) {
-        if let Ok(mut pending) = self.lost_routes.lock() {
-            pending.extend(routes.iter().copied());
+        let ids = routes.to_vec();
+        if self.with(move |core| core.retry_losses(ids)).is_ok() {
+            self.lost_routes.store(true, Ordering::Release);
         }
     }
 
@@ -186,12 +191,7 @@ impl std::fmt::Debug for RouterThread {
 
 /// How long one block of audio lasts.
 fn block_period(config: RouterConfig) -> Duration {
-    if config.clock_rate == 0 {
-        return Duration::from_millis(10);
-    }
-    Duration::from_nanos(
-        (config.block_frames as u64 * 1_000_000_000) / u64::from(config.clock_rate),
-    )
+    qpw_runtime::block_period(config.block_frames, config.clock_rate)
 }
 
 #[cfg(test)]

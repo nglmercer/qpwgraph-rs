@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 #[cfg(feature = "relay")]
-use pw_graph_backend::RelayPeerInfo;
+use pw_graph_app_core::relay::{DirectionSwitch, RetrySchedule};
 
 /// Which catalog the effects dialog shows. Audio and video share every
 /// dialog component and the same gallery workflow; the tab only switches
@@ -111,23 +111,6 @@ pub(crate) struct RelayAttempt {
     pub(crate) peer_id: Option<String>,
 }
 
-/// The desktop endpoint switch waits for every active authenticated session
-/// to agree on the new direction before replacing the local audio endpoint.
-/// Keeping this state in the bridge makes rapid tab changes coalesce without
-/// exposing a second, role-shaped state machine to the UI.
-#[cfg(feature = "relay")]
-#[derive(Clone, Debug)]
-pub(crate) struct RelayDirectionSwitch {
-    pub(crate) from: pw_graph_config::RelayMode,
-    pub(crate) target: pw_graph_config::RelayMode,
-    pub(crate) generation: u64,
-    pub(crate) sessions: BTreeSet<u64>,
-    pub(crate) resolved_sessions: BTreeSet<u64>,
-    pub(crate) resolved: bool,
-    pub(crate) peer: Option<RelayPeerInfo>,
-    pub(crate) started_at: Instant,
-}
-
 pub(crate) struct Application {
     pub(crate) source: ApplicationDriver,
     pub(crate) commands: CommandStack,
@@ -153,6 +136,7 @@ pub(crate) struct Application {
     pub(crate) pending_connection_pin: Option<i32>,
     /// Transient effect-gallery configuration. It is deliberately kept out
     /// of `AppConfig` until the user confirms creation.
+    pub(crate) effect_sequence: pw_graph_app_core::effects::InstanceIds,
     pub(crate) effect_draft_id: Option<String>,
     /// Stable descriptor identity projected into the ComboBox as an index.
     /// The index is never persisted or used as the effect identity. Holds
@@ -231,7 +215,7 @@ pub(crate) struct Application {
     /// `(peer_id,address)`-scoped backoff for discovered candidates. A
     /// spoofed stable ID must not make every other address for the same
     /// trusted peer unusable, nor couple unrelated peers sharing an address.
-    pub(crate) relay_trusted_candidate_failures: BTreeMap<(String, String), (u8, Instant)>,
+    pub(crate) relay_trusted_candidate_failures: RetrySchedule,
     #[cfg(feature = "relay")]
     /// Trusted-peer addresses that answered a dial with an active refusal or
     /// unreachable verdict. A stored address here is no longer re-injected as
@@ -244,7 +228,7 @@ pub(crate) struct Application {
     #[cfg(feature = "relay")]
     pub(crate) relay_reconnect_pending: Option<ReconnectPending>,
     #[cfg(feature = "relay")]
-    pub(crate) relay_direction_switch: Option<RelayDirectionSwitch>,
+    pub(crate) relay_direction_switch: Option<DirectionSwitch>,
     #[cfg(feature = "relay")]
     /// A conflict winner can differ from the tab that initiated a switch.
     /// The next window-state read consumes this one-shot UI correction before

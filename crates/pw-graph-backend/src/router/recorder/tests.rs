@@ -1,16 +1,17 @@
-use super::wave::WAV_HEADER_BYTES;
 use super::*;
 use crate::router::endpoints::BufferSource;
 use crate::router::engine::{
     BranchSpec, DestinationSpec, ProcessorId, RouteId, RouteSpec, RouterConfig, RouterCore, SinkId,
     SourceId,
 };
-use crate::router::ring_sink;
 use pw_graph_effects::{AudioSpec, EffectDescriptor, EffectError, EffectProcessor};
 use qpw_audio::wav;
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const WAV_HEADER_BYTES: u64 = wav::COMPACT_HEADER_BYTES as u64;
 
 fn test_directory(label: &str) -> PathBuf {
     let stamp = SystemTime::now()
@@ -194,7 +195,7 @@ fn writer_failures_are_reported_without_replacing_the_existing_file() {
     let path = directory.join("already-exists.wav.part");
     fs::write(&path, b"keep this file").unwrap();
     let format = AudioFormat::new(48_000, 2);
-    let (_sink, mut writer) = RecorderWriter::start(format, &path, 128).unwrap();
+    let (mut sink, mut writer) = RecorderWriter::start(format, &path, 128).unwrap();
 
     let error = writer.finish().unwrap_err();
     assert!(matches!(
@@ -202,6 +203,8 @@ fn writer_failures_are_reported_without_replacing_the_existing_file() {
         RecorderError::Io(error) if error.kind() == io::ErrorKind::AlreadyExists
     ));
     assert_eq!(writer.status().writer_state, RecorderWriterState::Error);
+    assert_eq!(sink.write(&[1.0, 1.0]).health, StreamHealth::Starved);
+    assert_eq!(sink.dropped_frames(), 1);
     assert_eq!(fs::read(&path).unwrap(), b"keep this file");
     fs::remove_dir_all(directory).unwrap();
 }
@@ -322,15 +325,20 @@ fn dropping_an_unstarted_pending_writer_removes_its_empty_placeholder() {
 #[test]
 fn recorder_queue_overflow_is_bounded_and_counted() {
     let format = AudioFormat::new(48_000, 2);
-    let (inner, _drain) = ring_sink(format, 2);
-    let shared = Arc::new(WriterShared::new(2, true));
-    let mut sink = RecorderSink { inner, shared };
+    let directory = test_directory("overrun");
+    let (mut sink, mut writer) = RecorderWriter::start_pending(&directory, format, 2).unwrap();
+    assert_eq!(sink.format(), format);
+    assert_eq!(sink.backlog().unwrap().capacity, 2);
     let samples = vec![0.0_f32; format.samples(128)];
     let result = sink.write(&samples);
 
-    assert!(result.frames < 128);
-    assert_eq!(sink.dropped_frames(), 128 - result.frames as u64);
+    assert_eq!(result.frames, 2);
+    assert_eq!(result.health, StreamHealth::Starved);
+    assert_eq!(sink.dropped_frames(), 126);
     assert!(sink.queue_depth() <= 2);
+    let take = writer.finish().unwrap();
+    assert_eq!((take.frames_written, take.dropped_frames), (2, 126));
+    fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]

@@ -55,6 +55,10 @@ impl CompositeDriver {
 }
 
 impl GraphDriver for CompositeDriver {
+    fn media_diagnostics(&self) -> Option<pw_graph_backend::MediaDiagnostics> {
+        self.media.as_ref()?.media_diagnostics()
+    }
+
     fn capabilities(&self) -> BackendCapabilities {
         self.children()
             .fold(BackendCapabilities::default(), |all, child| {

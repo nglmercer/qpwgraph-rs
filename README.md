@@ -23,7 +23,9 @@ release mode.
 The desktop app and the WebSocket service accept `--native-media` on
 x86-64 and ARM64 Linux and Windows. In this mode, connect a capture port to
 one or more playback ports or a camera to **qpw-media Preview**. Each camera
-link gets its own window. Removing the last link to a device releases it.
+link gets its own window. The desktop preview and WebSocket readers of that
+graph reuse its frames. Open node diagnostics for the audio thread CPU time,
+scheduling delay and missing frame counts. Removing the last link to a device releases it.
 A saved patchbay can also create links. Use `--demo` for synthetic data only.
 
 The normal mode keeps PipeWire or Windows Core Audio for application

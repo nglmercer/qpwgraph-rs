@@ -2,7 +2,9 @@
 //!
 //! WASM modules are compiled for `wasm32-unknown-unknown`. The realtime call
 //! has no WASI imports: module discovery, metadata, instantiation, and memory
-//! growth happen before the PipeWire callback starts.
+//! growth happen before the PipeWire callback starts. Fuel limits guest
+//! work per call. Interpreter traps can still allocate internally and the
+//! instruction budget cannot guarantee a wall-clock deadline.
 
 use super::{EffectDescriptor, EffectError, EffectIoCapabilities};
 use serde::{Deserialize, Serialize};
@@ -91,6 +93,34 @@ use crate::{
     EffectProcessor, EffectProvider, PreparedEffect, ResourceId, ResourceSource,
 };
 
+/// Compact callback diagnostics. Formatting belongs on the control thread.
+#[cfg(feature = "wasm")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum WasmFault {
+    #[error("WASM processing exhausted its instruction budget")]
+    Budget,
+    #[error("WASM process trapped")]
+    Trap,
+    #[error("WASM process returned error code {0}")]
+    Status(i32),
+    #[error("WASM process returned a non-finite sample")]
+    NonFinite,
+}
+
+// Startup, metadata and init share one budget. Control messages and audio
+// blocks receive independent allowances. Unspent fuel never accumulates.
+#[cfg(feature = "wasm")]
+const SETUP_FUEL: u64 = 16_777_216;
+#[cfg(feature = "wasm")]
+const CONTROL_FUEL: u64 = 262_144;
+
+#[cfg(feature = "wasm")]
+fn process_fuel(samples: usize) -> u64 {
+    // Fixed overhead plus work proportional to the active block, capped for
+    // hosts that negotiate unusually large frame counts.
+    256 + 128 * (samples.min(16_384) as u64)
+}
+
 /// Provider for the deliberately constrained qpwgraph WASM ABI.
 ///
 /// A module is identified by its path for discovery, while its compiled
@@ -156,7 +186,12 @@ impl WasmEffectProvider {
         let source = ResourceSource::file(&self.path, None::<String>);
         let loaded = global_effect_resources()
             .load(id, source, cancellation, |bytes| {
-                let engine = wasmi::Engine::default();
+                // Translate every function before entering the audio thread.
+                let mut config = wasmi::Config::default();
+                config
+                    .consume_fuel(true)
+                    .compilation_mode(wasmi::CompilationMode::Eager);
+                let engine = wasmi::Engine::new(&config);
                 let module = wasmi::Module::new(&engine, bytes)
                     .map_err(|error| format!("WASM validation/compilation failed: {error}"))?;
                 validate_module_exports(&module)?;
@@ -274,15 +309,14 @@ fn validate_module_exports(module: &wasmi::Module) -> Result<(), String> {
 
 #[cfg(feature = "wasm")]
 struct WasmRuntime {
-    store: wasmi::Store<()>,
+    store: wasmi::Store<wasmi::StoreLimits>,
     memory: wasmi::Memory,
     process: wasmi::TypedFunc<(i32, i32, i32), i32>,
     set_parameter: wasmi::TypedFunc<(i32, i32, f32), i32>,
     reset: wasmi::TypedFunc<(), ()>,
     audio_offset: usize,
     parameter_offset: usize,
-    audio_bytes: Vec<u8>,
-    parameter_bytes: Vec<u8>,
+    parameter_capacity: usize,
 }
 
 #[cfg(feature = "wasm")]
@@ -304,11 +338,12 @@ impl WasmProcessor {
 
     fn instantiate(component: &WasmModuleComponent, spec: AudioSpec) -> Result<Self, EffectError> {
         spec.validate()?;
-        let names = component.module.exports().map(|export| export.name());
-        validate_exports(names)
-            .map_err(|error| EffectError::InvalidWasmModule(error.to_string()))?;
         let linker = wasmi::Linker::new(&component.engine);
-        let mut store = wasmi::Store::new(&component.engine, ());
+        let mut store = wasmi::Store::new(&component.engine, wasmi::StoreLimits::default());
+        store.limiter(|limits| limits);
+        store.set_fuel(SETUP_FUEL).map_err(|error| {
+            EffectError::InvalidWasmModule(format!("cannot configure instruction budget: {error}"))
+        })?;
         let instance = linker
             .instantiate_and_start(&mut store, &component.module)
             .map_err(|error| {
@@ -330,13 +365,14 @@ impl WasmProcessor {
                 "metadata returned a negative pointer or length".into(),
             ));
         }
-        let mut metadata_bytes = vec![0_u8; metadata_len as usize];
-        memory
-            .read(&store, metadata_ptr as usize, &mut metadata_bytes)
-            .map_err(|error| {
-                EffectError::InvalidWasmManifest(format!("metadata read failed: {error}"))
-            })?;
-        let manifest = WasmManifest::from_json(&metadata_bytes)?;
+        let start = metadata_ptr as usize;
+        let end = start
+            .checked_add(metadata_len as usize)
+            .ok_or(EffectError::InternalBufferOverflow)?;
+        let metadata_bytes = memory.data(&store).get(start..end).ok_or_else(|| {
+            EffectError::InvalidWasmManifest("metadata lies outside guest memory".into())
+        })?;
+        let manifest = WasmManifest::from_json(metadata_bytes)?;
         if spec.channels < manifest.io.min_channels || spec.channels > manifest.io.max_channels {
             return Err(EffectError::UnsupportedChannelCount {
                 channels: spec.channels,
@@ -401,6 +437,11 @@ impl WasmProcessor {
                 "effect_init returned error code {initialized}"
             )));
         }
+        // The limiter applies to future growth, preserving initialized data.
+        *store.data_mut() = wasmi::StoreLimitsBuilder::new()
+            .memory_size(0)
+            .table_elements(0)
+            .build();
         Ok(Self {
             descriptor: manifest.descriptor,
             spec: Some(spec),
@@ -412,8 +453,7 @@ impl WasmProcessor {
                 reset,
                 audio_offset,
                 parameter_offset,
-                audio_bytes: vec![0; audio_bytes],
-                parameter_bytes: vec![0; parameter_capacity],
+                parameter_capacity,
             }),
         })
     }
@@ -457,62 +497,54 @@ impl EffectProcessor for WasmProcessor {
         let bytes = samples
             .checked_mul(std::mem::size_of::<f32>())
             .ok_or(EffectError::InternalBufferOverflow)?;
-        for (sample, encoded) in buffer
-            .iter()
-            .zip(runtime.audio_bytes[..bytes].chunks_exact_mut(4))
-        {
+        // Reborrow guest memory after the call and validate the full result
+        // before publishing. Neither path needs a host staging allocation.
+        let end = runtime
+            .audio_offset
+            .checked_add(bytes)
+            .ok_or(EffectError::InternalBufferOverflow)?;
+        let range = runtime.audio_offset..end;
+        let input = runtime
+            .memory
+            .data_mut(&mut runtime.store)
+            .get_mut(range.clone())
+            .ok_or(EffectError::InternalBufferOverflow)?;
+        for (sample, encoded) in buffer.iter().zip(input.chunks_exact_mut(4)) {
             encoded.copy_from_slice(&sample.to_le_bytes());
         }
         runtime
-            .memory
-            .write(
-                &mut runtime.store,
-                runtime.audio_offset,
-                &runtime.audio_bytes[..bytes],
-            )
-            .map_err(|error| {
-                EffectError::InvalidWasmModule(format!("audio input write failed: {error}"))
-            })?;
-        let status = runtime
+            .store
+            .set_fuel(process_fuel(samples))
+            .map_err(|_| EffectError::WasmProcess(WasmFault::Budget))?;
+        let arguments = (
+            runtime.audio_offset as i32,
+            frames as i32,
+            i32::from(spec.channels),
+        );
+        // Resumable execution reports exhaustion without boxing an error.
+        // Drop the suspended invocation to return its stack to the engine.
+        use wasmi::TypedResumableCall::{Finished, HostTrap, OutOfFuel};
+        match runtime
             .process
-            .call(
-                &mut runtime.store,
-                (
-                    runtime.audio_offset as i32,
-                    frames as i32,
-                    spec.channels as i32,
-                ),
-            )
-            .map_err(|error| {
-                EffectError::InvalidWasmModule(format!("effect_process trapped: {error}"))
-            })?;
-        if status != 0 {
-            return Err(EffectError::InvalidWasmModule(format!(
-                "effect_process returned error code {status}"
-            )));
-        }
-        runtime
-            .memory
-            .read(
-                &runtime.store,
-                runtime.audio_offset,
-                &mut runtime.audio_bytes[..bytes],
-            )
-            .map_err(|error| {
-                EffectError::InvalidWasmModule(format!("audio output read failed: {error}"))
-            })?;
-        for (sample, encoded) in buffer
-            .iter_mut()
-            .zip(runtime.audio_bytes[..bytes].chunks_exact(4))
+            .call_resumable(&mut runtime.store, arguments)
         {
-            let value = f32::from_bits(u32::from_le_bytes([
-                encoded[0], encoded[1], encoded[2], encoded[3],
-            ]));
-            if !value.is_finite() {
-                return Err(EffectError::InvalidWasmModule(
-                    "effect_process returned a non-finite sample".into(),
-                ));
-            }
+            Ok(Finished(0)) => {}
+            Ok(Finished(code)) => return Err(EffectError::WasmProcess(WasmFault::Status(code))),
+            Ok(OutOfFuel(_)) => return Err(EffectError::WasmProcess(WasmFault::Budget)),
+            Ok(HostTrap(_)) | Err(_) => return Err(EffectError::WasmProcess(WasmFault::Trap)),
+        }
+        let output = runtime
+            .memory
+            .data(&runtime.store)
+            .get(range)
+            .ok_or(EffectError::InternalBufferOverflow)?;
+        let decoded = output
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        if !decoded.clone().all(f32::is_finite) {
+            return Err(EffectError::WasmProcess(WasmFault::NonFinite));
+        }
+        for (sample, value) in buffer.iter_mut().zip(decoded) {
             *sample = value;
         }
         Ok(())
@@ -532,19 +564,18 @@ impl EffectProcessor for WasmProcessor {
             });
         }
         let runtime = self.runtime.as_mut().ok_or(EffectError::NotPrepared)?;
-        if id.len() > runtime.parameter_bytes.len() {
+        if id.len() > runtime.parameter_capacity {
             return Err(EffectError::InvalidWasmModule(
                 "parameter identifier exceeds the prepared guest buffer".into(),
             ));
         }
-        runtime.parameter_bytes[..id.len()].copy_from_slice(id.as_bytes());
+        runtime
+            .store
+            .set_fuel(CONTROL_FUEL)
+            .map_err(|_| EffectError::WasmProcess(WasmFault::Budget))?;
         runtime
             .memory
-            .write(
-                &mut runtime.store,
-                runtime.parameter_offset,
-                &runtime.parameter_bytes[..id.len()],
-            )
+            .write(&mut runtime.store, runtime.parameter_offset, id.as_bytes())
             .map_err(|error| {
                 EffectError::InvalidWasmModule(format!("parameter write failed: {error}"))
             })?;
@@ -568,7 +599,9 @@ impl EffectProcessor for WasmProcessor {
 
     fn reset(&mut self) {
         if let Some(runtime) = &mut self.runtime {
-            let _ = runtime.reset.call(&mut runtime.store, ());
+            if runtime.store.set_fuel(CONTROL_FUEL).is_ok() {
+                let _ = runtime.reset.call_resumable(&mut runtime.store, ());
+            }
         }
     }
 }
@@ -618,6 +651,10 @@ mod runtime_tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     fn test_module() -> Vec<u8> {
+        module_with_prefix("")
+    }
+
+    fn module_with_prefix(instructions: &str) -> Vec<u8> {
         let metadata = serde_json::json!({
             "abi_version": ABI_VERSION,
             "descriptor": {
@@ -649,6 +686,7 @@ mod runtime_tests {
                 )
                 (func (export "effect_process") (param $ptr i32) (param $frames i32) (param $channels i32) (result i32)
                     (local $end i32)
+                    {instructions}
                     local.get $ptr
                     local.get $frames
                     local.get $channels
@@ -698,10 +736,9 @@ mod runtime_tests {
         ))
     }
 
-    #[test]
-    fn provider_compiles_prepares_and_processes_a_module() {
+    fn prepared_processor(prefix: &str) -> Box<dyn EffectProcessor> {
         let path = unique_module_path();
-        fs::write(&path, test_module()).unwrap();
+        fs::write(&path, module_with_prefix(prefix)).unwrap();
         let provider = WasmEffectProvider::new(&path, "test.wasm");
         let prepared = provider
             .prepare_instance(EffectPrepareRequest {
@@ -716,12 +753,87 @@ mod runtime_tests {
                 cancellation: EffectCancellation::default(),
             })
             .unwrap();
-        let mut processor = prepared.processor;
+        fs::remove_file(path).unwrap();
+        prepared.processor
+    }
+
+    #[test]
+    fn prepared_gain_handles_the_smallest_and_largest_blocks() {
+        let mut processor = prepared_processor("");
+        for frames in [0, 1, 32, 1] {
+            let mut data = [1.0; 32];
+            let block = &mut data[..frames];
+            crate::allocations::assert_none(|| processor.process(block, frames as u32)).unwrap();
+            assert!(block.iter().all(|&sample| sample == 0.5));
+            assert!(data[frames..].iter().all(|&sample| sample == 1.0));
+        }
+    }
+
+    #[test]
+    fn fuel_is_bounded_and_replenished_for_each_block() {
+        // A finite loop far above the normal cost of a four-frame block.
+        let mut processor = prepared_processor(
+            r#"(if (i32.eq (local.get $frames) (i32.const 4)) (then
+                (local.set $end (i32.const 100000))
+                (loop $work
+                    (br_if $work (local.tee $end (i32.sub (local.get $end) (i32.const 1))))
+                )
+            ))"#,
+        );
+        let mut block = [0.5; 4];
+        for _ in 0..2 {
+            assert_eq!(
+                crate::allocations::assert_none(|| processor.process(&mut block, 4)),
+                Err(EffectError::WasmProcess(WasmFault::Budget))
+            );
+            assert_eq!(block, [0.5; 4]);
+        }
+        processor.process(&mut block[..2], 2).unwrap();
+        assert_eq!(block, [0.25, 0.25, 0.5, 0.5]);
+    }
+
+    #[test]
+    fn callback_failures_leave_the_complete_input_untouched() {
+        for (prefix, expected) in [
+            ("unreachable", WasmFault::Trap),
+            ("i32.const 17 return", WasmFault::Status(17)),
+            (
+                "local.get $ptr f32.const nan f32.store offset=4",
+                WasmFault::NonFinite,
+            ),
+        ] {
+            let mut processor = prepared_processor(prefix);
+            let mut block = [1.0, -0.25];
+            let mut process = || processor.process(&mut block, 2);
+            // Wasmi internally boxes interpreter traps. Guest status codes
+            // and invalid output are handled entirely by the host.
+            let result = if expected == WasmFault::Trap {
+                process()
+            } else {
+                crate::allocations::assert_none(process)
+            };
+            assert_eq!(result, Err(EffectError::WasmProcess(expected)));
+            assert_eq!(block, [1.0, -0.25]);
+        }
+    }
+
+    #[test]
+    fn guest_memory_cannot_grow_during_processing() {
+        let mut processor = prepared_processor(
+            "(if (i32.ne (memory.grow (i32.const 1)) (i32.const -1)) (then (return (i32.const 7))))",
+        );
+        let mut block = [0.5; 4];
+        processor.process(&mut block, 4).unwrap();
+        assert_eq!(block, [0.25; 4]);
+    }
+
+    #[test]
+    fn provider_compiles_prepares_and_processes_a_module() {
+        let mut processor = prepared_processor("");
         let mut audio = vec![1.0, -0.5, 0.25, 0.0];
         processor.process(&mut audio, 4).unwrap();
         assert_eq!(audio, vec![0.5, -0.25, 0.125, 0.0]);
         processor.reset();
-        fs::remove_file(path).unwrap();
     }
 
     #[test]

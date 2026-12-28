@@ -401,8 +401,10 @@ function cancelConnection() {
 
 function openVideoPreview(node: UiNode) {
   const filter = store.videoFilterForNode(node.id)
-  app.videoPreviewTarget = filter ? filter.instanceId : "capture"
-  app.videoPreviewTitle = filter ? app.t("video.preview_filter_title", { name: filter.instanceId }) : app.t("video.preview_capture_title")
+  app.videoPreviewTarget = node.videoPreviewTarget ?? filter?.instanceId ?? "capture"
+  app.videoPreviewTitle = node.nodeType === "NativeMedia"
+    ? node.customName || node.name
+    : filter ? app.t("video.preview_filter_title", { name: filter.instanceId }) : app.t("video.preview_capture_title")
   app.videoPreviewStatus = filter?.summary ?? (store.snapshot.screenCast.nodeId === node.id ? `${store.snapshot.screenCast.state} · ${store.snapshot.screenCast.source ?? "capture"}` : app.t("video.stream_inactive"))
   app.open("videoPreview")
 }

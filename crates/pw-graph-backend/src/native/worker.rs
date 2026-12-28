@@ -1,71 +1,61 @@
-//! The native handles never leave their owning thread. Only ring endpoints,
-//! atomic meter snapshots and the startup result cross the thread boundary.
+//! Native handles stay on their owning thread. Audio rings, meter snapshots
+//! and a shared preview slot connect the worker to the graph.
 
 use super::{
     audio::{NativeInput, NativeOutput},
     video::{CameraSource, DisplaySink},
 };
 use crate::router::{meter::MeterCell, AudioFormat, RingSink, RingSource, RouterConfig};
+use pw_graph_video::preview::VideoPreview;
 use qpw_devices::{Device, Kind};
 use std::{
     io,
     sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc, Arc,
+        atomic::{AtomicU64, Ordering},
+        Arc,
     },
-    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
 pub(super) enum Stream {
     Capture(RingSource),
     Playback(RingSink),
-    Preview,
+    Preview(VideoPreview),
 }
 
 pub(super) struct Worker {
-    stop: Arc<AtomicBool>,
-    handle: Option<JoinHandle<io::Result<()>>>,
+    pub(super) preview: Option<VideoPreview>,
+    task: Option<qpw_runtime::Worker>,
     meter: Arc<MeterCell>,
     epoch: Instant,
+    missing: Arc<AtomicU64>,
 }
 
 impl Worker {
     pub fn start<F, P>(open: F) -> io::Result<(Self, Stream)>
     where
         F: FnOnce() -> io::Result<(Stream, P)> + Send + 'static,
-        P: FnMut(&MeterCell, Instant) -> io::Result<bool> + 'static,
+        P: FnMut(&MeterCell, Instant, &AtomicU64) -> io::Result<bool> + 'static,
     {
-        let stop = Arc::new(AtomicBool::new(false));
-        let cancelled = stop.clone();
         let epoch = Instant::now();
         let meter = Arc::new(MeterCell::new());
         let levels = meter.clone();
-        let (tx, rx) = mpsc::sync_channel(0);
-        let handle = thread::Builder::new()
-            .name("qpw-media-device".into())
-            .spawn(move || {
-                let (stream, mut pump) = match open() {
-                    Ok(value) => value,
-                    Err(error) => {
-                        let _ = tx.send(Err(error));
-                        return Ok(());
-                    }
-                };
-                if tx.send(Ok(stream)).is_ok() {
-                    while !cancelled.load(Ordering::Acquire) && pump(&levels, epoch)? {}
-                }
-                Ok(())
+        let missing = Arc::new(AtomicU64::new(0));
+        let counter = missing.clone();
+        let (task, stream) =
+            qpw_runtime::Worker::start("qpw-media-device", Duration::from_secs(5), move || {
+                let (stream, mut pump) = open()?;
+                Ok((stream, move || pump(&levels, epoch, &counter)))
             })?;
-        // If initialization times out, the dropped receiver prevents the
-        // pending open from ever entering the capture loop.
-        let stream = rx
-            .recv_timeout(Duration::from_secs(5))
-            .map_err(io::Error::other)??;
+        let preview = match &stream {
+            Stream::Preview(preview) => Some(preview.clone()),
+            _ => None,
+        };
         Ok((
             Self {
-                stop,
-                handle: Some(handle),
+                preview,
+                task: Some(task),
+                missing,
                 meter,
                 epoch,
             },
@@ -73,16 +63,24 @@ impl Worker {
         ))
     }
 
+    pub fn missing(&self) -> u64 {
+        self.missing.load(Ordering::Relaxed)
+    }
+
     pub fn finished(&self) -> bool {
-        self.handle.as_ref().is_none_or(JoinHandle::is_finished)
+        self.task.as_ref().is_none_or(qpw_runtime::Worker::finished)
     }
 
     pub fn close(&mut self) -> io::Result<()> {
-        self.stop.store(true, Ordering::Release);
-        if let Some(handle) = self.handle.take() {
-            handle
-                .join()
-                .map_err(|_| io::Error::other("device thread panicked"))??;
+        if let Some(mut task) = self.task.take() {
+            let result = task.close();
+            if let Some(preview) = &self.preview {
+                match &result {
+                    Ok(()) => preview.mark_ended(),
+                    Err(error) => preview.mark_error(error.to_string()),
+                }
+            }
+            return result;
         }
         Ok(())
     }
@@ -124,8 +122,11 @@ impl Devices for System {
                     })?;
                 Ok((
                     Stream::Capture(source),
-                    move |meter: &MeterCell, epoch: Instant| {
-                        input.pump()?;
+                    move |meter: &MeterCell, epoch: Instant, missing: &AtomicU64| {
+                        let count = input.pump()?;
+                        if count < frames {
+                            missing.fetch_add((frames - count) as u64, Ordering::Relaxed);
+                        }
                         meter.observe(input.samples(), epoch.elapsed().as_millis() as u64);
                         Ok(true)
                     },
@@ -135,8 +136,11 @@ impl Devices for System {
                 let (sink, mut output) = NativeOutput::open(Some(&device.path), format, frames)?;
                 Ok((
                     Stream::Playback(sink),
-                    move |meter: &MeterCell, epoch: Instant| {
-                        output.pump()?;
+                    move |meter: &MeterCell, epoch: Instant, missing: &AtomicU64| {
+                        let count = output.pump()?;
+                        if count < frames {
+                            missing.fetch_add((frames - count) as u64, Ordering::Relaxed);
+                        }
                         meter.observe(output.samples(), epoch.elapsed().as_millis() as u64);
                         Ok(true)
                     },
@@ -145,9 +149,13 @@ impl Devices for System {
             Kind::Video => Worker::start(move || {
                 let mut camera = CameraSource::open(Some(&device.path))?;
                 let mut window = DisplaySink::open(camera.spec())?;
-                Ok((Stream::Preview, move |_: &MeterCell, _: Instant| {
-                    window.show(camera.read()?)
-                }))
+                let preview = VideoPreview::new();
+                Ok((
+                    Stream::Preview(preview.clone()),
+                    move |_: &MeterCell, _: Instant, _: &AtomicU64| {
+                        camera.present(&mut window, &preview)
+                    },
+                ))
             }),
         }
     }

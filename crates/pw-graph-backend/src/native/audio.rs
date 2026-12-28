@@ -12,7 +12,7 @@ use qpw_native::audio::{Capture, Playback};
 const RING_BLOCKS: usize = 3;
 
 fn native_format(format: AudioFormat) -> io::Result<qpw_audio::AudioFormat> {
-    qpw_audio::AudioFormat::new(format.sample_rate, format.channels)
+    qpw_audio::AudioFormat::try_from(format)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
 }
 

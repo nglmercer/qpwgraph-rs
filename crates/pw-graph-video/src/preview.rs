@@ -59,11 +59,24 @@ impl VideoPreview {
     /// dropped in favor of staying realtime-safe.
     pub fn publish(&self, frame: &VideoFrame) {
         if self.slot.try_publish(frame.clone()) {
-            self.set_state(PreviewState::Live);
-            if let Ok(mut spec) = self.spec.lock() {
-                *spec = Some(frame.spec());
-            }
+            self.record_spec(frame.spec());
         }
+    }
+
+    /// Publish the window's exact frame without copying its pixels. The
+    /// producer may recycle the previous frame once no reader holds it.
+    pub fn publish_shared(&self, frame: Arc<VideoFrame>) -> Option<Arc<VideoFrame>> {
+        let spec = frame.spec();
+        let previous = self.slot.publish_shared(frame);
+        self.record_spec(spec);
+        previous
+    }
+
+    fn record_spec(&self, spec: VideoSpec) {
+        if let Ok(mut current) = self.spec.lock() {
+            *current = Some(spec);
+        }
+        self.set_state(PreviewState::Live);
     }
 
     /// Poll the newest frame. Returns `None` when no frame is available yet.

@@ -27,6 +27,10 @@ wasm = ["pw-graph-effects/wasm"]
 screencast = ["dep:ashpd", "dep:pollster", "dep:async-io", "dep:futures-util"]
 
 [dependencies]
+qpw-recording.workspace = true
+qpw-router.workspace = true
+qpw-runtime.workspace = true
+qpw-effects.workspace = true
 qpw-audio.workspace = true
 pw-graph-core = { path = "../pw-graph-core" }
 pw-graph-effects = { path = "../pw-graph-effects" }

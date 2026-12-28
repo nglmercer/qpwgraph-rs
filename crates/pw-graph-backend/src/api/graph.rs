@@ -22,8 +22,24 @@ fn unsupported_node_op(operation: &str) -> BackendError {
     BackendError::unsupported(format!("node {operation} is not supported by this backend"))
 }
 
+/// On-demand snapshot of connected direct audio ports and their shared clock.
+#[derive(Clone, Debug)]
+pub struct MediaDiagnostics {
+    pub timing: qpw_runtime::Timing,
+    pub thread_cpu: Option<std::time::Duration>,
+    pub block_period: std::time::Duration,
+    pub restarted: usize,
+    /// Frames discarded on capture or padded with silence during playback.
+    pub ports: std::collections::BTreeMap<PortId, u64>,
+}
+
 /// Common operations needed by commands, patchbay activation, and the UI.
 pub trait GraphDriver: EffectDriver {
+    /// Read counters without opening devices or starting the router.
+    fn media_diagnostics(&self) -> Option<MediaDiagnostics> {
+        None
+    }
+
     /// Capabilities shared by the resources of this driver.
     fn capabilities(&self) -> BackendCapabilities {
         BackendCapabilities::default()

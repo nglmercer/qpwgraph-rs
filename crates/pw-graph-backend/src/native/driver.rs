@@ -1,5 +1,6 @@
 //! Direct I/O control plane. Each device has one interleaved port.
 use super::worker::{Devices, Stream, System, Worker};
+use crate::video::{VideoDriver, VideoNodeInfo, VideoNodeState, VideoPreviewHandle};
 use crate::{
     nodes_to_meter,
     router::{
@@ -13,6 +14,7 @@ use pw_graph_core::{
     encode_backend_id, BackendNamespace, Direction, Graph, GraphError, Link, LinkId, Node, NodeId,
     NodeType, Port, PortId, PortType,
 };
+use pw_graph_video::preview::PreviewState;
 use qpw_devices::{Device, Kind};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -46,6 +48,7 @@ pub struct MediaDriver {
     controls: BTreeMap<NodeId, Control>,
     router: Option<RouterThread>,
     workers: BTreeMap<PortId, Worker>,
+    retried: BTreeSet<PortId>,
     next_id: u64,
     policy: MeterPolicy,
     requested: BTreeSet<NodeId>,
@@ -66,6 +69,7 @@ impl MediaDriver {
             controls: BTreeMap::new(),
             router: None,
             workers: BTreeMap::new(),
+            retried: BTreeSet::new(),
             next_id: 1,
             policy: MeterPolicy::default(),
             requested: BTreeSet::new(),
@@ -217,6 +221,7 @@ impl MediaDriver {
         }
         self.workers.retain(|port, _| wanted.contains(port));
         self.workers.append(&mut pending);
+        self.retried.retain(|p| wanted.contains(p));
         Ok(())
     }
 
@@ -245,19 +250,56 @@ impl MediaDriver {
         Ok(())
     }
 
+    fn reopen_audio(&mut self, port: PortId) -> BackendResult<()> {
+        let (kind, device) = &self.inventory[&port];
+        let (worker, stream) = self
+            .devices
+            .start(*kind, device.clone())
+            .map_err(BackendError::native)?;
+        let router = self
+            .router
+            .as_ref()
+            .ok_or_else(|| BackendError::native("audio router stopped"))?;
+        router
+            .with(move |core| match stream {
+                Stream::Capture(source) => core.replace_source(SourceId(port.0), Box::new(source)),
+                Stream::Playback(sink) => core.replace_sink(SinkId(port.0), Box::new(sink)),
+                Stream::Preview(_) => Err(RouterError::ChangedFormat),
+            })
+            .map_err(BackendError::native)?
+            .map_err(BackendError::native)?;
+        self.workers.insert(port, worker);
+        Ok(())
+    }
+
     fn reap(&mut self) -> BackendResult<()> {
         if !self.graph_dirty() {
             return Ok(());
         }
         let mut graph = self.graph.clone();
+        let stopped: Vec<_> = self
+            .workers
+            .iter()
+            .filter(|(_, worker)| worker.finished())
+            .map(|(&id, _)| id)
+            .collect();
         let mut finished = BTreeSet::new();
-        for (&port, worker) in &mut self.workers {
-            if worker.finished() {
-                finished.insert(port);
-                if let Err(error) = worker.close() {
-                    eprintln!("qpw-media stream {}: {error}", port.0);
+        for port in stopped {
+            if let Err(error) = self.workers.get_mut(&port).unwrap().close() {
+                // Retry a transient audio failure once per connection. A missing
+                // path, window close or user disconnect must never reopen a device.
+                if self.inventory[&port].0 != Kind::Video && self.retried.insert(port) {
+                    match self.reopen_audio(port) {
+                        Ok(()) => continue,
+                        Err(retry) => eprintln!("qpw-media retry {}: {retry}", port.0),
+                    }
                 }
+                eprintln!("qpw-media stream {}: {error}", port.0);
             }
+            finished.insert(port);
+        }
+        if finished.is_empty() {
+            return Ok(());
         }
         graph
             .links
@@ -288,7 +330,7 @@ fn install(
                     core.add_sink(SinkId(port.0), Box::new(sink))?;
                     added.push((port, Kind::AudioOutput));
                 }
-                Stream::Preview => {}
+                Stream::Preview(_) => {}
             }
         }
         core.set_routes(routes)
@@ -310,7 +352,52 @@ fn install(
 }
 
 impl EffectDriver for MediaDriver {}
+impl VideoDriver for MediaDriver {
+    fn camera_preview(&self, node: NodeId) -> Option<VideoPreviewHandle> {
+        let port = self.graph.node(node)?.ports.first()?;
+        self.workers.get(port)?.preview.clone()
+    }
+
+    fn video_node_info(&self, node: NodeId) -> Option<VideoNodeInfo> {
+        let preview = self.camera_preview(node)?;
+        let preview_state = preview.state();
+        Some(VideoNodeInfo {
+            node_id: node,
+            instance_id: None,
+            spec: preview.spec(),
+            state: match preview_state {
+                PreviewState::Idle | PreviewState::Ended => VideoNodeState::Idle,
+                PreviewState::Live => VideoNodeState::Live,
+                PreviewState::Error(_) => VideoNodeState::Failed,
+            },
+            counters: None,
+            preview_state,
+        })
+    }
+}
+
 impl GraphDriver for MediaDriver {
+    fn media_diagnostics(&self) -> Option<crate::MediaDiagnostics> {
+        let router = self.router.as_ref()?;
+        let config = router.config();
+        let (timing, thread_cpu) = router
+            .with(|core| (core.timing_snapshot(), qpw_native::clock::thread_cpu_time()))
+            .ok()?;
+        let ports = self
+            .workers
+            .iter()
+            .filter(|(_, worker)| worker.preview.is_none())
+            .map(|(&id, worker)| (id, worker.missing()))
+            .collect();
+        Some(crate::MediaDiagnostics {
+            timing,
+            thread_cpu,
+            block_period: qpw_runtime::block_period(config.block_frames, config.clock_rate),
+            ports,
+            restarted: self.retried.len(),
+        })
+    }
+
     fn capabilities(&self) -> BackendCapabilities {
         BackendCapabilities {
             topology: true,
@@ -328,8 +415,8 @@ impl GraphDriver for MediaDriver {
     }
 
     fn refresh(&mut self) -> BackendResult<Vec<Node>> {
-        self.reap()?;
         self.scan()?;
+        self.reap()?;
         Ok(self.graph.nodes.values().cloned().collect())
     }
 

@@ -1,4 +1,4 @@
-//! Linux video is hosted by the PipeWire child backend only.
+//! Direct cameras expose previews independently of session video features.
 
 use super::*;
 
@@ -35,8 +35,15 @@ impl pw_graph_backend::video::VideoDriver for CompositeDriver {
     }
 
     fn video_node_info(&self, node: NodeId) -> Option<pw_graph_backend::video::VideoNodeInfo> {
+        if let Some(media) = &self.media {
+            return media.video_node_info(node);
+        }
         self.session()
             .and_then(|driver| driver.video_node_info(node))
+    }
+
+    fn camera_preview(&self, node: NodeId) -> Option<pw_graph_backend::video::VideoPreviewHandle> {
+        self.media.as_ref()?.camera_preview(node)
     }
 
     fn video_preview(
@@ -84,5 +91,70 @@ impl pw_graph_backend::video::VideoDriver for CompositeDriver {
         self.session()
             .map(|driver| driver.virtual_display_status())
             .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::video::{preview_targets, PreviewTarget};
+    use pw_graph_backend::{
+        video::{VideoDriver, VideoPreviewHandle},
+        EffectDriver,
+    };
+    use pw_graph_video::{VideoFrame, VideoPixelFormat, VideoSpec};
+    use std::sync::Arc;
+
+    struct Camera(Graph, NodeId, VideoPreviewHandle);
+
+    impl EffectDriver for Camera {}
+    impl VideoDriver for Camera {
+        fn camera_preview(&self, node: NodeId) -> Option<VideoPreviewHandle> {
+            (node == self.1).then(|| self.2.clone())
+        }
+    }
+    impl GraphDriver for Camera {
+        fn graph(&self) -> &Graph {
+            &self.0
+        }
+        fn refresh(&mut self) -> BackendResult<Vec<Node>> {
+            Ok(self.0.nodes.values().cloned().collect())
+        }
+        fn connect(&mut self, _: PortId, _: PortId) -> BackendResult<Link> {
+            unreachable!("observing a camera never connects a device")
+        }
+        fn disconnect(&mut self, _: LinkId) -> BackendResult<Link> {
+            unreachable!("observing a camera never disconnects a device")
+        }
+    }
+
+    #[test]
+    fn camera_preview_reaches_both_frontends_without_a_session_backend() {
+        let node = NodeId(pw_graph_core::encode_backend_id(
+            pw_graph_core::BackendNamespace::NativeMedia,
+            2,
+        ));
+        let mut graph = Graph::default();
+        graph
+            .add_node(Node::new(node, "Lens", NodeType::NativeMedia))
+            .unwrap();
+        let preview = VideoPreviewHandle::new();
+        let mut driver = CompositeDriver {
+            media: Some(Box::new(Camera(graph, node, preview.clone()))),
+            ..Default::default()
+        };
+        driver.refresh().unwrap();
+        assert!(!driver.video_supported());
+        let targets = preview_targets(&driver);
+        let button = &targets[&node];
+        assert_eq!(button, &PreviewTarget::Camera(node));
+        let websocket = PreviewTarget::from_key(&button.key()).unwrap();
+        let spec = VideoSpec::new(2, 1, 30, 1, VideoPixelFormat::Rgba).unwrap();
+        let frame = Arc::new(VideoFrame::allocate(spec).unwrap());
+        preview.publish_shared(frame.clone());
+        for target in [button, &websocket] {
+            let snapshot = target.preview(&driver).unwrap().latest().unwrap();
+            assert!(Arc::ptr_eq(&frame, &snapshot));
+        }
     }
 }

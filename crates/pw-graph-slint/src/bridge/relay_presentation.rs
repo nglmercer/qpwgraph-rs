@@ -6,28 +6,6 @@
 use super::*;
 
 #[cfg(feature = "relay")]
-pub(crate) fn config_direction(direction: RelayDirection) -> AudioDirection {
-    match direction {
-        RelayDirection::MobileToDesktop => AudioDirection::MobileToDesktop,
-        RelayDirection::DesktopToMobile => AudioDirection::DesktopToMobile,
-    }
-}
-
-#[cfg(feature = "relay")]
-pub(crate) fn relay_codec(value: &str) -> RelayCodecKind {
-    if value.eq_ignore_ascii_case("pcm") {
-        RelayCodecKind::Pcm
-    } else {
-        RelayCodecKind::Opus
-    }
-}
-
-#[cfg(feature = "relay")]
-pub(crate) fn relay_transport(value: &str) -> RelayTransportPreference {
-    RelayTransportPreference::from_str(value).unwrap_or_default()
-}
-
-#[cfg(feature = "relay")]
 pub(crate) fn relay_qr_payload(application: &Application) -> Option<String> {
     let status = application.source.driver().relay_status();
     let port = status.host_port?;
@@ -47,20 +25,14 @@ pub(crate) fn relay_qr_payload(application: &Application) -> Option<String> {
 #[cfg(feature = "relay")]
 pub(crate) fn host_link_addr(application: &Application) -> Option<std::net::Ipv4Addr> {
     let status = application.source.driver().relay_status();
-    status.host_addr.or_else(|| {
-        // A listener with no currently classified link intentionally binds
-        // INADDR_ANY. It is still useful to publish a real, reachable address
-        // when the display-side link enumerator has one, rather than showing
-        // 0.0.0.0 in the endpoint and QR code.
-        let links = application.source.driver().relay_local_links();
-        let preference = relay_transport(&application.config.relay_transport);
-        let selected = pw_graph_backend::relay_select_links(&links, preference);
-        selected.first().map(|link| link.addr).or_else(|| {
-            let fallback =
-                pw_graph_backend::relay_select_links(&links, RelayTransportPreference::Auto);
-            fallback.first().map(|link| link.addr)
-        })
-    })
+    if status.host_addr.is_some() {
+        return status.host_addr;
+    }
+    pw_graph_app_core::relay::host_link_addr(
+        &status,
+        &application.source.driver().relay_local_links(),
+        relay_transport(&application.config.relay_transport),
+    )
 }
 
 #[cfg(not(feature = "relay"))]
@@ -249,23 +221,6 @@ pub(crate) fn relay_rows(application: &Application, i18n: &I18n) -> Vec<RelayRow
     }
 }
 
-#[cfg(test)]
-pub(crate) fn relay_direction_tab(direction: AudioDirection) -> i32 {
-    match direction {
-        AudioDirection::MobileToDesktop => 0,
-        AudioDirection::DesktopToMobile => 1,
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn relay_direction_from_tab(index: i32, fallback: AudioDirection) -> AudioDirection {
-    match index {
-        0 => AudioDirection::MobileToDesktop,
-        1 => AudioDirection::DesktopToMobile,
-        _ => fallback,
-    }
-}
-
 /// Generic tab mapping used by the public panel. Index zero is always
 /// Emitter, index one Receiver, and the third tab remains Advanced.
 pub(crate) fn relay_mode_tab(mode: pw_graph_config::RelayMode) -> i32 {
@@ -283,22 +238,6 @@ pub(crate) fn relay_mode_from_tab(
         0 => pw_graph_config::RelayMode::Emitter,
         1 => pw_graph_config::RelayMode::Receiver,
         _ => fallback,
-    }
-}
-
-#[cfg(feature = "relay")]
-pub(crate) fn backend_mode(mode: pw_graph_config::RelayMode) -> pw_graph_backend::RelayMode {
-    match mode {
-        pw_graph_config::RelayMode::Emitter => pw_graph_backend::RelayMode::Emitter,
-        pw_graph_config::RelayMode::Receiver => pw_graph_backend::RelayMode::Receiver,
-    }
-}
-
-#[cfg(feature = "relay")]
-pub(crate) fn config_mode(mode: pw_graph_backend::RelayMode) -> pw_graph_config::RelayMode {
-    match mode {
-        pw_graph_backend::RelayMode::Emitter => pw_graph_config::RelayMode::Emitter,
-        pw_graph_backend::RelayMode::Receiver => pw_graph_config::RelayMode::Receiver,
     }
 }
 

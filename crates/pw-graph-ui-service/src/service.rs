@@ -1,8 +1,9 @@
 //! The thread that opens the backend also owns it throughout the service lifetime.
 
+use pw_graph_app_core::relay::{DirectionSwitch, RetrySchedule};
 use pw_graph_app_core::{BackendOptions, DesktopBackend};
 use pw_graph_backend::RecorderId;
-use pw_graph_config::{config_path, AppConfig, RelayMode as ConfigRelayMode};
+use pw_graph_config::{config_path, AppConfig};
 use pw_graph_core::NodeId;
 use pw_graph_patchbay::{Patchbay, PatchbayReconciler};
 use pw_graph_ui_protocol::UiRelayEnrollment;
@@ -45,20 +46,6 @@ struct RelayReconnectPendingState {
     next_retry: Instant,
 }
 
-#[derive(Clone, Debug)]
-struct RelayDirectionSwitchState {
-    from: ConfigRelayMode,
-    target: ConfigRelayMode,
-    generation: u64,
-    sessions: BTreeSet<u64>,
-    resolved_sessions: BTreeSet<u64>,
-    resolved: bool,
-    peer_id: Option<String>,
-    peer_name: Option<String>,
-    peer_addr: Option<String>,
-    started_at: Instant,
-}
-
 #[derive(Default)]
 struct RelayState {
     discovery_active: bool,
@@ -67,9 +54,9 @@ struct RelayState {
     session_peers: BTreeMap<u64, RelaySessionPeerState>,
     connecting: Option<RelayConnectionAttemptState>,
     reconnect_pending: Option<RelayReconnectPendingState>,
-    direction_switch: Option<RelayDirectionSwitchState>,
+    direction_switch: Option<DirectionSwitch>,
     manual_disconnects: BTreeSet<u64>,
-    trusted_candidate_failures: BTreeMap<(String, String), (u32, Instant)>,
+    trusted_candidate_failures: RetrySchedule,
     trusted_refused: BTreeSet<(String, String)>,
     trusted_auto_attempt_at: Option<Instant>,
     usb_last_poll: Option<Instant>,
@@ -87,7 +74,8 @@ pub(crate) struct ServiceState {
     graph_generation: u64,
     last_snapshot_fingerprint: Option<u64>,
     recorder_ids: BTreeSet<RecorderId>,
-    effect_sequence: u64,
+    effect_sequence: pw_graph_app_core::effects::InstanceIds,
+    video_filters: pw_graph_app_core::video::VideoFilters,
     config: AppConfig,
     config_path: Option<std::path::PathBuf>,
     meter_cache: BTreeMap<NodeId, pw_graph_backend::AudioMeter>,
@@ -123,7 +111,8 @@ impl ServiceState {
             graph_generation: 0,
             last_snapshot_fingerprint: None,
             recorder_ids: BTreeSet::new(),
-            effect_sequence: 0,
+            effect_sequence: Default::default(),
+            video_filters: Default::default(),
             config,
             config_path: config_file,
             meter_cache: BTreeMap::new(),

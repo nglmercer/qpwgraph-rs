@@ -1,12 +1,10 @@
-use crate::service::relay::{
-    backend_relay_mode, ensure_relay_identity, preferred_mode_for_peer, remember_preferred_mode,
-    trusted_secret_for,
-};
+use crate::service::relay::{ensure_relay_identity, remember_preferred_mode, trusted_secret_for};
 use crate::service::{RelayConnectionAttemptState, RelayReconnectPendingState, ServiceState};
-use std::net::{IpAddr, SocketAddr};
-use std::time::{Duration, Instant};
-
-const RELAY_RECONNECT_RETRY_INTERVAL: Duration = Duration::from_secs(5);
+use pw_graph_app_core::relay::{
+    backend_mode, candidate_rank, connection_refused, preferred_mode_for_peer, RETRY_INTERVAL,
+};
+use std::net::SocketAddr;
+use std::time::Instant;
 
 pub(in crate::service) fn connect_relay_endpoint(
     state: &mut ServiceState,
@@ -24,7 +22,7 @@ pub(in crate::service) fn connect_relay_endpoint(
         .and_then(|peer| {
             trusted_secret_for(&state.config, &peer.id).map(|secret| (peer.id, secret))
         });
-    let mode = backend_relay_mode(state.config.relay_mode);
+    let mode = backend_mode(state.config.relay_mode);
     let generation = state.config.relay_mode_generation;
     let result = if let Some((peer_id, secret)) = trusted {
         state
@@ -86,15 +84,10 @@ fn trusted_candidate_allowed(
     if state.relay.trusted_refused.contains(&key) {
         return false;
     }
-    let Some((_, retry_at)) = state.relay.trusted_candidate_failures.get(&key) else {
-        return true;
-    };
-    if *retry_at <= Instant::now() {
-        state.relay.trusted_candidate_failures.remove(&key);
-        true
-    } else {
-        false
-    }
+    state
+        .relay
+        .trusted_candidate_failures
+        .ready(&key, Instant::now())
 }
 
 pub(in crate::service) fn note_trusted_candidate_refused(
@@ -120,93 +113,6 @@ pub(in crate::service) fn clear_trusted_candidate_refused(
         .relay
         .trusted_refused
         .remove(&(peer_id.to_owned(), address.to_owned()));
-}
-
-pub(in crate::service) fn note_trusted_candidate_failure(
-    state: &mut ServiceState,
-    peer_id: &str,
-    address: &str,
-) {
-    const MAX_FAILURES: usize = 256;
-    let now = Instant::now();
-    let key = (peer_id.to_owned(), address.to_owned());
-    if !state.relay.trusted_candidate_failures.contains_key(&key)
-        && state.relay.trusted_candidate_failures.len() >= MAX_FAILURES
-    {
-        state
-            .relay
-            .trusted_candidate_failures
-            .retain(|_, (_, retry_at)| *retry_at > now);
-        if state.relay.trusted_candidate_failures.len() >= MAX_FAILURES {
-            if let Some(oldest) = state
-                .relay
-                .trusted_candidate_failures
-                .iter()
-                .min_by_key(|(_, (_, retry_at))| *retry_at)
-                .map(|(key, _)| key.clone())
-            {
-                state.relay.trusted_candidate_failures.remove(&oldest);
-            }
-        }
-    }
-    let count = state
-        .relay
-        .trusted_candidate_failures
-        .get(&key)
-        .map(|(count, _)| count.saturating_add(1))
-        .unwrap_or(1)
-        .min(7);
-    let delay = Duration::from_millis(500u64.saturating_mul(1u64 << (count - 1)));
-    state
-        .relay
-        .trusted_candidate_failures
-        .insert(key, (count, now + delay.min(Duration::from_secs(30))));
-}
-
-fn trusted_candidate_rank(
-    state: &ServiceState,
-    peer: &pw_graph_backend::RelayPeerInfo,
-) -> (u8, SocketAddr) {
-    if state
-        .config
-        .relay_trusted_peers
-        .iter()
-        .find(|stored| stored.peer_id == peer.id)
-        .and_then(|stored| stored.address.parse::<SocketAddr>().ok())
-        == Some(peer.addr)
-    {
-        return (0, peer.addr);
-    }
-    if let IpAddr::V4(address) = peer.addr.ip() {
-        let octets = address.octets();
-        if (octets[0] == 192 && octets[1] == 168 && octets[2] == 42)
-            || (octets[0] == 10 && octets[1] == 42)
-        {
-            return (1, peer.addr);
-        }
-        if state
-            .backend
-            .driver()
-            .relay_local_links()
-            .iter()
-            .any(|link| link.contains(address))
-        {
-            return (2, peer.addr);
-        }
-    }
-    (3, peer.addr)
-}
-
-pub(in crate::service) fn connection_refused(error: &str) -> bool {
-    error.contains("refused")
-        || error.contains("Connection refused")
-        || error.contains("os error 111")
-        || error.contains("unreachable")
-        || error.contains("No route to host")
-        || error.contains("os error 113")
-        || error.contains("os error 101")
-        || error.contains("os error 10061")
-        || error.contains("os error 10051")
 }
 
 pub(in crate::service) fn connect_trusted_peer(
@@ -235,7 +141,7 @@ pub(in crate::service) fn connect_trusted_peer(
         peer.addr,
         &peer.id,
         secret,
-        backend_relay_mode(mode),
+        backend_mode(mode),
         generation,
     ) {
         Ok(session) => {
@@ -250,7 +156,11 @@ pub(in crate::service) fn connect_trusted_peer(
         Err(error) => {
             let error = error.to_string();
             if automatic {
-                note_trusted_candidate_failure(state, &peer.id, &peer.addr.to_string());
+                state.relay.trusted_candidate_failures.failed(
+                    &peer.id,
+                    &peer.addr.to_string(),
+                    Instant::now(),
+                );
                 if connection_refused(&error) {
                     note_trusted_candidate_refused(state, &peer.id, &peer.addr.to_string());
                 }
@@ -315,12 +225,12 @@ pub(in crate::service) fn retry_pending_relay_reconnect(state: &mut ServiceState
             return;
         }
         peers.retain(|peer| trusted_candidate_allowed(state, peer));
-        peers.sort_by_key(|peer| trusted_candidate_rank(state, peer));
+        peers.sort_by_key(|peer| candidate_rank(&state.config, state.backend.driver(), peer));
         if let Some(peer) = peers.into_iter().next() {
             state.relay.reconnect_pending = None;
             let _ = connect_trusted_peer(state, &peer, true);
         } else if let Some(pending) = state.relay.reconnect_pending.as_mut() {
-            pending.next_retry = Instant::now() + RELAY_RECONNECT_RETRY_INTERVAL;
+            pending.next_retry = Instant::now() + RETRY_INTERVAL;
         }
         return;
     }
@@ -343,7 +253,7 @@ pub(in crate::service) fn retry_pending_relay_reconnect(state: &mut ServiceState
         || state
             .relay
             .trusted_auto_attempt_at
-            .is_some_and(|last| last.elapsed() < RELAY_RECONNECT_RETRY_INTERVAL)
+            .is_some_and(|last| last.elapsed() < RETRY_INTERVAL)
     {
         return;
     }
@@ -353,7 +263,7 @@ pub(in crate::service) fn retry_pending_relay_reconnect(state: &mut ServiceState
         trusted_secret_for(&state.config, &peer.id).is_some()
             && trusted_candidate_allowed(state, peer)
     });
-    peers.sort_by_key(|peer| trusted_candidate_rank(state, peer));
+    peers.sort_by_key(|peer| candidate_rank(&state.config, state.backend.driver(), peer));
     if let Some(peer) = peers.into_iter().next() {
         let _ = connect_trusted_peer(state, &peer, true);
     }
@@ -375,6 +285,6 @@ pub(in crate::service) fn schedule_relay_reconnect(
         peer_id,
         peer_name,
         peer_addr,
-        next_retry: Instant::now() + RELAY_RECONNECT_RETRY_INTERVAL,
+        next_retry: Instant::now() + RETRY_INTERVAL,
     });
 }

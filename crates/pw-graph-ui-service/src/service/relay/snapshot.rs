@@ -1,5 +1,5 @@
-use crate::service::relay::relay_transport;
 use crate::service::ServiceState;
+use pw_graph_app_core::relay::{host_link_addr, relay_transport};
 use pw_graph_ui_protocol::{
     UiRelayConnectionAttempt, UiRelayDirectionSwitch, UiRelayEndpoint, UiRelayLocalLink,
     UiRelayPeer, UiRelayPlaybackStatus, UiRelayReconnectPending, UiRelaySession, UiRelayStatus,
@@ -7,23 +7,6 @@ use pw_graph_ui_protocol::{
 };
 use std::collections::BTreeSet;
 use std::time::Instant;
-
-fn relay_host_link_addr(
-    status: &pw_graph_backend::RelayEngineStatus,
-    links: &[pw_graph_backend::RelayLocalLink],
-    preference: pw_graph_backend::RelayTransportPreference,
-) -> Option<std::net::Ipv4Addr> {
-    status.host_addr.or_else(|| {
-        let selected = pw_graph_backend::relay_select_links(links, preference);
-        selected.first().map(|link| link.addr).or_else(|| {
-            let fallback = pw_graph_backend::relay_select_links(
-                links,
-                pw_graph_backend::RelayTransportPreference::Auto,
-            );
-            fallback.first().map(|link| link.addr)
-        })
-    })
-}
 
 fn relay_qr_image_data_url(payload: &str) -> Option<String> {
     let scale = pw_graph_backend::relay_qr::module_scale_for(payload, 236)?;
@@ -125,7 +108,7 @@ pub(in crate::service) fn ui_relay_status(state: &ServiceState) -> UiRelayStatus
     );
     let transport_preference = relay_transport(&config.relay_transport);
     let qr_payload = status.host_port.and_then(|port| {
-        relay_host_link_addr(&status, &links, transport_preference).map(|addr| {
+        host_link_addr(&status, &links, transport_preference).map(|addr| {
             pw_graph_backend::relay_build_qr_payload(addr, port, config.relay_host_pin.trim())
         })
     });
@@ -151,7 +134,7 @@ pub(in crate::service) fn ui_relay_status(state: &ServiceState) -> UiRelayStatus
         discovery_active,
         host_active: status.host_active,
         host_port: status.host_port,
-        host_address: relay_host_link_addr(&status, &links, transport_preference)
+        host_address: host_link_addr(&status, &links, transport_preference)
             .map(|addr| addr.to_string()),
         device_name: config.relay_device_name.clone(),
         auto_connect_trusted: config.relay_auto_connect_trusted,
@@ -240,13 +223,11 @@ pub(in crate::service) fn ui_relay_status(state: &ServiceState) -> UiRelayStatus
             target: switch.target.as_str().to_owned(),
             generation: switch.generation,
             pending_sessions: switch
-                .sessions
-                .iter()
+                .sessions()
                 .map(|session| session.to_string())
                 .collect(),
             resolved_sessions: switch
-                .resolved_sessions
-                .iter()
+                .resolved_sessions()
                 .map(|session| session.to_string())
                 .collect(),
         }),

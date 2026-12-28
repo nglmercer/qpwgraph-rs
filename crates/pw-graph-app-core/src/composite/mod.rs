@@ -19,7 +19,7 @@ use refresh::RefreshSchedule;
 /// A session or direct media graph alongside the platform MIDI graph.
 #[derive(Default)]
 pub struct CompositeDriver {
-    media: Option<Box<dyn GraphDriver>>,
+    media: Option<Box<dyn pw_graph_backend::video::MediaGraphDriver>>,
     #[cfg(all(target_os = "linux", feature = "pipewire"))]
     pipewire: Option<PipewireDriver>,
     #[cfg(all(target_os = "linux", feature = "alsa"))]
@@ -126,7 +126,7 @@ impl CompositeDriver {
 
     fn child(&self, kind: BackendKind) -> Option<&dyn GraphDriver> {
         match kind {
-            BackendKind::NativeMedia => self.media.as_deref(),
+            BackendKind::NativeMedia => self.media.as_deref().map(|d| d as _),
             #[cfg(all(target_os = "linux", feature = "pipewire"))]
             BackendKind::PipeWire => self.pipewire.as_ref().map(|d| d as _),
             #[cfg(all(target_os = "linux", feature = "alsa"))]

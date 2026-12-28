@@ -1,8 +1,13 @@
 #[cfg(feature = "relay")]
+use pw_graph_app_core::relay::{
+    advance_switch, backend_mode, candidate_rank, config_mode, connection_refused, direction_mode,
+    host_request, preferred_mode_for_peer, relay_transport, remember_mode, resolve_mode,
+    DirectionSwitch, Resolution, RETRY_INTERVAL, USB_POLL_INTERVAL,
+};
+#[cfg(feature = "relay")]
 use pw_graph_backend::{
-    relay_build_qr_payload, relay_parse_qr_payload, relay_qr, RelayCodecKind, RelayDirection,
-    RelayEvent, RelayHostRequest, RelayPeerInfo, RelaySessionId, RelayTransportPreference,
-    RelayTrustedPeer,
+    relay_build_qr_payload, relay_parse_qr_payload, relay_qr, RelayEvent, RelayPeerInfo,
+    RelaySessionId, RelayTrustedPeer,
 };
 use slint::SharedString;
 #[cfg(feature = "relay")]
@@ -10,11 +15,9 @@ use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 #[cfg(feature = "relay")]
 use std::collections::BTreeSet;
 #[cfg(feature = "relay")]
-use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::net::{SocketAddr, ToSocketAddrs};
 #[cfg(feature = "relay")]
-use std::str::FromStr;
-#[cfg(feature = "relay")]
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 #[cfg(feature = "relay")]
 use pw_graph_utils::hex::{hex_decode, hex_encode};
@@ -23,19 +26,17 @@ use pw_graph_i18n::I18n;
 
 use super::app::Application;
 #[cfg(feature = "relay")]
-use super::app::{RelayAttempt, RelayDirectionSwitch};
+use super::app::RelayAttempt;
 #[cfg(feature = "relay")]
 use super::config::save_config;
 use super::RelayRow;
 
 #[path = "relay_presentation.rs"]
 mod relay_presentation;
-#[cfg(any(feature = "relay", test))]
-use pw_graph_config::AudioDirection;
 pub(crate) use relay_presentation::*;
 
 #[cfg(feature = "relay")]
-fn relay_device_id(application: &mut Application) -> String {
+fn ensure_device_id(application: &mut Application) {
     if application.config.relay_device_id.trim().is_empty() {
         application.config.relay_device_id = pw_graph_backend::relay_generate_device_id();
         // The ID is installation state, not a per-session discovery value.
@@ -45,7 +46,6 @@ fn relay_device_id(application: &mut Application) -> String {
             .config_dirty_since
             .get_or_insert_with(Instant::now);
     }
-    application.config.relay_device_id.clone()
 }
 
 #[cfg(feature = "relay")]
@@ -79,32 +79,12 @@ fn trusted_secret_for(application: &Application, peer_id: &str) -> Option<[u8; 3
 }
 
 #[cfg(feature = "relay")]
-fn preferred_mode_for_peer(application: &Application, peer_id: &str) -> pw_graph_config::RelayMode {
-    application
-        .config
-        .relay_trusted_peers
-        .iter()
-        .find(|stored| stored.peer_id == peer_id)
-        .and_then(|stored| stored.preferred_mode)
-        .unwrap_or(application.config.relay_mode)
-}
-
-#[cfg(feature = "relay")]
 fn remember_preferred_mode(
     application: &mut Application,
     peer_id: &str,
     mode: pw_graph_config::RelayMode,
 ) {
-    let Some(stored) = application
-        .config
-        .relay_trusted_peers
-        .iter_mut()
-        .find(|stored| stored.peer_id == peer_id)
-    else {
-        return;
-    };
-    if stored.preferred_mode != Some(mode) {
-        stored.preferred_mode = Some(mode);
+    if remember_mode(&mut application.config, peer_id, mode) {
         application
             .config_dirty_since
             .get_or_insert_with(Instant::now);
@@ -188,7 +168,8 @@ fn refresh_trusted_peer_address(application: &mut Application, peer: &RelayPeerI
 
 #[cfg(feature = "relay")]
 fn configure_relay_identity(application: &mut Application) -> pw_graph_backend::BackendResult<()> {
-    let device_id = relay_device_id(application);
+    ensure_device_id(application);
+    let device_id = application.config.relay_device_id.clone();
     let trusted_peers = configured_trusted_peers(application);
     let transport = relay_transport(&application.config.relay_transport);
     application
@@ -234,7 +215,7 @@ fn connect_trusted_peer(
         application.status = application.tf("relay.error", &[("error", error.to_string())]);
         return true;
     }
-    let mode = preferred_mode_for_peer(application, &peer.id);
+    let mode = preferred_mode_for_peer(&application.config, &peer.id);
     let generation = application.config.relay_mode_generation;
     match application.source.driver_mut().relay_connect_trusted_mode(
         peer.addr,
@@ -255,19 +236,16 @@ fn connect_trusted_peer(
         Err(error) => {
             let error = error.to_string();
             if automatic {
-                note_trusted_candidate_failure(application, &peer.id, &peer.addr.to_string());
+                application.relay_trusted_candidate_failures.failed(
+                    &peer.id,
+                    &peer.addr.to_string(),
+                    Instant::now(),
+                );
                 // A refused dial means nothing is listening at this address
                 // right now. Stop re-injecting it as a candidate so the
                 // reconnect loop ends instead of chasing a stale address;
                 // discovery re-announcing the peer is what revives it.
-                let refused = error.contains("refused")
-                    || error.contains("os error 111")
-                    || error.contains("unreachable")
-                    || error.contains("No route to host")
-                    || error.contains("os error 113")
-                    || error.contains("os error 10061")
-                    || error.contains("os error 10051");
-                if refused {
+                if connection_refused(&error) {
                     note_trusted_candidate_refused(application, &peer.id, &peer.addr.to_string());
                 }
             }
@@ -289,15 +267,9 @@ pub(crate) fn trusted_candidate_allowed(
     if application.relay_trusted_refused.contains(&key) {
         return false;
     }
-    let Some((_, retry_at)) = application.relay_trusted_candidate_failures.get(&key) else {
-        return true;
-    };
-    if *retry_at <= Instant::now() {
-        application.relay_trusted_candidate_failures.remove(&key);
-        true
-    } else {
-        false
-    }
+    application
+        .relay_trusted_candidate_failures
+        .ready(&key, Instant::now())
 }
 
 /// Record that a trusted candidate at this address is actively unreachable
@@ -331,81 +303,12 @@ pub(crate) fn clear_trusted_candidate_refused(
         .remove(&(peer_id.to_owned(), address.to_owned()));
 }
 
-#[cfg(feature = "relay")]
-fn note_trusted_candidate_failure(application: &mut Application, peer_id: &str, address: &str) {
-    const MAX_FAILURES: usize = 256;
-    let now = Instant::now();
-    let key = (peer_id.to_owned(), address.to_owned());
-    if !application
-        .relay_trusted_candidate_failures
-        .contains_key(&key)
-        && application.relay_trusted_candidate_failures.len() >= MAX_FAILURES
-    {
-        application
-            .relay_trusted_candidate_failures
-            .retain(|_, (_, retry_at)| *retry_at > now);
-        if application.relay_trusted_candidate_failures.len() >= MAX_FAILURES {
-            if let Some(oldest) = application
-                .relay_trusted_candidate_failures
-                .iter()
-                .min_by_key(|(_, (_, retry_at))| *retry_at)
-                .map(|(key, _)| key.clone())
-            {
-                application.relay_trusted_candidate_failures.remove(&oldest);
-            }
-        }
-    }
-    let count = application
-        .relay_trusted_candidate_failures
-        .get(&key)
-        .map(|(count, _)| count.saturating_add(1))
-        .unwrap_or(1)
-        .min(7);
-    let delay = Duration::from_millis(500u64.saturating_mul(1u64 << (count - 1)));
-    application
-        .relay_trusted_candidate_failures
-        .insert(key, (count, now + delay.min(Duration::from_secs(30))));
-}
-
-#[cfg(feature = "relay")]
-fn trusted_candidate_rank(application: &Application, peer: &RelayPeerInfo) -> (u8, SocketAddr) {
-    if application
-        .config
-        .relay_trusted_peers
-        .iter()
-        .find(|stored| stored.peer_id == peer.id)
-        .and_then(|stored| stored.address.parse::<SocketAddr>().ok())
-        == Some(peer.addr)
-    {
-        return (0, peer.addr);
-    }
-    if let IpAddr::V4(address) = peer.addr.ip() {
-        let octets = address.octets();
-        if (octets[0] == 192 && octets[1] == 168 && octets[2] == 42)
-            || (octets[0] == 10 && octets[1] == 42)
-        {
-            return (1, peer.addr);
-        }
-        if application
-            .source
-            .driver()
-            .relay_local_links()
-            .iter()
-            .any(|link| link.contains(address))
-        {
-            return (2, peer.addr);
-        }
-    }
-    (3, peer.addr)
-}
-
 /// Retry a trusted peer whose discovery record is still present. Discovery
 /// reports address changes, but a failed TCP attempt does not necessarily
 /// produce a second discovery event; bounded retries are what make a cable
 /// insertion work through a short host-start or route-setup race.
 #[cfg(feature = "relay")]
 fn retry_trusted_auto_connect(application: &mut Application) {
-    const RETRY_INTERVAL: Duration = Duration::from_secs(5);
     // If a visible reconnect is pending, respect its next_retry so Cancel
     // stays on screen for the full interval instead of flashing 0.1ms.
     if let Some(pending) = &application.relay_reconnect_pending {
@@ -451,7 +354,9 @@ fn retry_trusted_auto_connect(application: &mut Application) {
             return;
         }
         peers.retain(|p| trusted_candidate_allowed(application, p));
-        peers.sort_by_key(|peer| trusted_candidate_rank(application, peer));
+        peers.sort_by_key(|peer| {
+            candidate_rank(&application.config, application.source.driver(), peer)
+        });
         if let Some(peer) = peers.into_iter().next() {
             application.relay_reconnect_pending = None;
             let _ = connect_trusted_peer(application, &peer, true);
@@ -509,7 +414,8 @@ fn retry_trusted_auto_connect(application: &mut Application) {
         trusted_secret_for(application, &peer.id).is_some()
             && trusted_candidate_allowed(application, peer)
     });
-    peers.sort_by_key(|peer| trusted_candidate_rank(application, peer));
+    peers
+        .sort_by_key(|peer| candidate_rank(&application.config, application.source.driver(), peer));
     let peer = peers.into_iter().next();
     if let Some(peer) = peer {
         let _ = connect_trusted_peer(application, &peer, true);
@@ -547,10 +453,9 @@ pub(crate) fn stop_relay_discovery(application: &mut Application) {
 /// with the same stable peer identity and stored its credential.
 #[cfg(feature = "relay")]
 pub(crate) fn poll_relay_usb_hotplug(application: &mut Application) {
-    const POLL_INTERVAL: Duration = Duration::from_secs(1);
     if application
         .relay_usb_last_poll
-        .is_some_and(|last| last.elapsed() < POLL_INTERVAL)
+        .is_some_and(|last| last.elapsed() < USB_POLL_INTERVAL)
     {
         return;
     }
@@ -647,9 +552,6 @@ pub(crate) fn host_pin_on_stop(_pin: &mut String) {
     // Intentionally keep the PIN – user can refresh via the new button.
 }
 
-#[cfg(feature = "relay")]
-const DIRECTION_SWITCH_TIMEOUT: Duration = Duration::from_secs(5);
-
 /// Begin a desktop endpoint switch. Active sessions stay on their old
 /// one-way roles until the authenticated direction offer resolves; only then
 /// are the old sessions retired and the opposite endpoint started.
@@ -664,23 +566,23 @@ pub(crate) fn handle_relay_direction_change(
             return;
         }
         let status = application.source.driver().relay_status();
-        let trusted_peer_ids = status
-            .sessions
-            .iter()
-            .map(|session| session.peer.id.clone())
-            .filter(|peer_id| !peer_id.is_empty())
-            .collect::<Vec<_>>();
-        for peer_id in trusted_peer_ids {
-            remember_preferred_mode(application, &peer_id, next);
+        for session in &status.sessions {
+            if !session.peer.id.is_empty() {
+                remember_preferred_mode(application, &session.peer.id, next);
+            }
         }
-        let live_sessions = status
-            .sessions
-            .iter()
-            .map(|session| session.id.0)
-            .collect::<BTreeSet<_>>();
-        let live_peer = status.sessions.first().map(|session| session.peer.clone());
-
-        if live_sessions.is_empty() {
+        // Coalesced gestures keep the original endpoint until the latest
+        // generation has been acknowledged.
+        let from = application
+            .relay_direction_switch
+            .as_ref()
+            .map_or(old, |s| s.from);
+        let Some(mut switch) = DirectionSwitch::new(
+            &status,
+            from,
+            next,
+            application.config.relay_mode_generation,
+        ) else {
             // There is no authenticated peer to negotiate with. A connecting
             // attempt is cancelled, and an idle listener is simply replaced
             // locally; the next connection will carry the persisted offer.
@@ -702,60 +604,14 @@ pub(crate) fn handle_relay_direction_change(
                 &[("mode", mode_label(application, next))],
             );
             return;
-        }
-
-        let generation = application.config.relay_mode_generation;
-        let (session_ids, peer) = if let Some(switch) = application.relay_direction_switch.as_mut()
-        {
-            // A rapid A → B → A gesture updates one pending transaction and
-            // keeps the original live endpoint in place until the newest
-            // offer resolves.
-            switch.target = next;
-            switch.generation = generation;
-            switch.sessions = live_sessions.clone();
-            switch.resolved_sessions.clear();
-            switch.resolved = false;
-            switch.peer = live_peer.clone().or_else(|| switch.peer.clone());
-            switch.started_at = Instant::now();
-            (switch.sessions.clone(), switch.peer.clone())
-        } else {
-            let switch = RelayDirectionSwitch {
-                from: old,
-                target: next,
-                generation,
-                sessions: live_sessions.clone(),
-                resolved_sessions: BTreeSet::new(),
-                resolved: false,
-                peer: live_peer,
-                started_at: Instant::now(),
-            };
-            let session_ids = switch.sessions.clone();
-            let peer = switch.peer.clone();
-            application.relay_direction_switch = Some(switch);
-            (session_ids, peer)
         };
 
-        let mut offered = false;
-        for session in session_ids {
-            match application.source.driver_mut().relay_offer_mode(
-                RelaySessionId(session),
-                backend_mode(next),
-                generation,
-            ) {
-                Ok(()) => offered = true,
-                Err(error) => {
-                    application.status =
-                        application.tf("relay.error", &[("error", error.to_string())]);
-                }
-            }
-        }
-        if !offered {
-            if let Some(switch) = application.relay_direction_switch.as_mut() {
-                switch.resolved = true;
-            }
+        let result = switch.offer(application.source.driver_mut());
+        application.relay_direction_switch = Some(switch);
+        if let Err(error) = result {
+            application.status = application.tf("relay.error", &[("error", error.to_string())]);
             advance_relay_direction_switch(application);
         } else {
-            let _ = peer;
             application.status = application.t("relay.mode_switching");
         }
     }
@@ -773,97 +629,53 @@ fn mode_label(application: &Application, mode: pw_graph_config::RelayMode) -> St
     })
 }
 
-/// Adopt a direction resolved by a peer that initiated the switch. The local
-/// UI has no pending waiter in this case, but the authenticated resolution is
-/// still a commit point: every live session must leave the old endpoint before
-/// the desktop starts its new host/client side.
 #[cfg(feature = "relay")]
-fn adopt_remote_relay_direction(
+fn handle_relay_mode_resolved(
     application: &mut Application,
-    resolved_session: RelaySessionId,
+    id: RelaySessionId,
     generation: u64,
     mode: pw_graph_config::RelayMode,
 ) {
-    let from = application.config.relay_mode;
-    if mode == from {
-        if generation > application.config.relay_mode_generation {
-            application.config.relay_mode_generation = generation;
-            application.config.relay_direction_generation = generation;
-            application
-                .config_dirty_since
-                .get_or_insert_with(Instant::now);
-        }
-        return;
-    }
-
-    let status = application.source.driver().relay_status();
-    let sessions = status
-        .sessions
-        .iter()
-        .map(|session| session.id.0)
-        .collect::<BTreeSet<_>>();
-    if sessions.is_empty() {
-        let next_generation = application.config.relay_mode_generation.max(generation);
-        application.config.set_relay_mode(mode, next_generation);
+    let result = resolve_mode(
+        &mut application.relay_direction_switch,
+        application.source.driver_mut(),
+        &mut application.config,
+        id,
+        generation,
+        mode,
+    );
+    if matches!(result, Resolution::Adopted | Resolution::GenerationUpdated) {
         application
             .config_dirty_since
             .get_or_insert_with(Instant::now);
-        application.relay_direction_ui_sync = Some(mode.audio_direction());
-        return;
     }
-
-    let next_generation = application.config.relay_mode_generation.max(generation);
-    application.config.set_relay_mode(mode, next_generation);
-    application
-        .config_dirty_since
-        .get_or_insert_with(Instant::now);
-
-    let peer = status
-        .sessions
-        .iter()
-        .find(|session| session.id == resolved_session)
-        .or_else(|| status.sessions.first())
-        .map(|session| session.peer.clone());
-    let mut resolved_sessions = BTreeSet::new();
-    resolved_sessions.insert(resolved_session.0);
-    let resolved = resolved_sessions.len() == sessions.len();
-    application.relay_direction_switch = Some(RelayDirectionSwitch {
-        from,
-        target: mode,
-        generation,
-        sessions: sessions.clone(),
-        resolved_sessions,
-        resolved,
-        peer,
-        started_at: Instant::now(),
-    });
-
-    for session in sessions {
-        if session == resolved_session.0 {
-            continue;
+    match result {
+        Resolution::Ready => advance_relay_direction_switch(application),
+        Resolution::Adopted if application.relay_direction_switch.is_none() => {
+            application.relay_direction_ui_sync = Some(mode.audio_direction());
         }
-        if let Err(error) = application.source.driver_mut().relay_offer_mode(
-            RelaySessionId(session),
-            backend_mode(mode),
-            generation,
-        ) {
-            application.status = application.tf("relay.error", &[("error", error.to_string())]);
+        Resolution::Adopted => advance_relay_direction_switch(application),
+        Resolution::Pending | Resolution::GenerationUpdated => {
+            application.status = application.tf(
+                "relay.mode_resolved",
+                &[
+                    ("session", id.0.to_string()),
+                    ("generation", generation.to_string()),
+                    ("mode", mode_label(application, mode)),
+                ],
+            );
         }
     }
-    application.status = application.t("relay.mode_switching");
-    advance_relay_direction_switch(application);
 }
 
 /// Apply the deterministic winner to the desktop's local lifecycle after the
 /// old session has actually disappeared. The peer address is retained so a
 /// host→client switch can reconnect to the same authenticated device.
 #[cfg(feature = "relay")]
-fn finish_relay_direction_switch(application: &mut Application, switch: RelayDirectionSwitch) {
+fn finish_relay_direction_switch(application: &mut Application, switch: DirectionSwitch) {
     let returned_to_original_direction = switch.from == switch.target;
     let mode = switch.target;
-    if let Some(peer) = switch.peer.as_ref() {
-        remember_preferred_mode(application, &peer.id, mode);
-    }
+    remember_preferred_mode(application, &switch.peer.id, mode);
     let next_generation = application
         .config
         .relay_mode_generation
@@ -909,16 +721,9 @@ fn finish_relay_direction_switch(application: &mut Application, switch: RelayDir
             if application.source.driver().relay_status().host_active {
                 let _ = application.source.driver_mut().relay_stop_host();
             }
-            if let Some(peer) = switch.peer {
-                application.config.relay_client_target = peer.addr.to_string();
-                if !connect_trusted_peer(application, &peer, false) {
-                    connect_relay(application, None);
-                }
-            } else {
-                application.status = application.tf(
-                    "relay.mode_changed",
-                    &[("mode", mode_label(application, mode))],
-                );
+            application.config.relay_client_target = switch.peer.addr.to_string();
+            if !connect_trusted_peer(application, &switch.peer, false) {
+                connect_relay(application, None);
             }
         }
     }
@@ -929,32 +734,11 @@ fn finish_relay_direction_switch(application: &mut Application, switch: RelayDir
 /// prevents a new client/host from racing the old endpoint teardown.
 #[cfg(feature = "relay")]
 fn advance_relay_direction_switch(application: &mut Application) {
-    let live = application
-        .source
-        .driver()
-        .relay_status()
-        .sessions
-        .into_iter()
-        .map(|session| session.id.0)
-        .collect::<BTreeSet<_>>();
-    let mut disconnect = Vec::new();
-    let mut finish = None;
-    if let Some(switch) = application.relay_direction_switch.as_mut() {
-        if !switch.resolved {
-            return;
-        }
-        switch.sessions.retain(|session| live.contains(session));
-        disconnect.extend(switch.sessions.iter().copied());
-        if switch.sessions.is_empty() {
-            finish = application.relay_direction_switch.take();
-        }
-    }
-    for session in disconnect {
-        let _ = application
-            .source
-            .driver_mut()
-            .relay_disconnect(RelaySessionId(session));
-    }
+    let finish = advance_switch(
+        &mut application.relay_direction_switch,
+        application.source.driver_mut(),
+        |_| {},
+    );
     if let Some(switch) = finish {
         finish_relay_direction_switch(application, switch);
     } else if application.relay_direction_switch.is_some() {
@@ -964,19 +748,14 @@ fn advance_relay_direction_switch(application: &mut Application) {
 
 #[cfg(feature = "relay")]
 fn poll_relay_direction_switch_timeout(application: &mut Application) {
-    let expired = application
+    if application
         .relay_direction_switch
-        .as_ref()
-        .is_some_and(|switch| switch.started_at.elapsed() >= DIRECTION_SWITCH_TIMEOUT);
-    if !expired {
-        return;
-    }
-    if let Some(switch) = application.relay_direction_switch.as_mut() {
-        switch.resolved = true;
-        switch.resolved_sessions = switch.sessions.clone();
+        .as_mut()
+        .is_some_and(|switch| switch.expire(Instant::now()))
+    {
         application.status = application.t("relay.direction_switch_timeout");
+        advance_relay_direction_switch(application);
     }
-    advance_relay_direction_switch(application);
 }
 
 #[cfg(feature = "relay")]
@@ -1000,24 +779,8 @@ pub(crate) fn start_relay_host(application: &mut Application) {
             &mut application.config.relay_host_pin,
             pw_graph_backend::relay_generate_pin,
         );
-        let device_id = relay_device_id(application);
-        let trusted_peers = configured_trusted_peers(application);
-        let request = RelayHostRequest {
-            device_id,
-            trusted_peers,
-            trust_new_peers: true,
-            device_name: application.config.relay_device_name.trim().to_owned(),
-            pin: application.config.relay_host_pin.trim().to_owned(),
-            port: application.config.relay_host_port,
-            codec: relay_codec(&application.config.relay_codec),
-            // Snap to a duration the protocol actually negotiates. Clamping
-            // let a hand-edited config carry something like 7 ms all the way
-            // to the far end of a handshake before it was rejected.
-            frame_ms: pw_graph_backend::relay_normalize_frame_ms(application.config.relay_frame_ms),
-            transport: relay_transport(&application.config.relay_transport),
-            mode: backend_mode(application.config.relay_mode),
-            mode_generation: application.config.relay_mode_generation,
-        };
+        ensure_device_id(application);
+        let request = host_request(&application.config, configured_trusted_peers(application));
         match application.source.driver_mut().relay_start_host(request) {
             Ok(port) => {
                 application.status =
@@ -1067,12 +830,20 @@ pub(crate) fn cancel_relay_connect(application: &mut Application) {
                 .driver_mut()
                 .relay_disconnect(pw_graph_backend::RelaySessionId(attempt.session));
             if let Some(peer_id) = attempt.peer_id {
-                note_trusted_candidate_failure(application, &peer_id, &attempt.target);
+                application.relay_trusted_candidate_failures.failed(
+                    &peer_id,
+                    &attempt.target,
+                    Instant::now(),
+                );
             }
             had = true;
         }
         if let Some(pending) = application.relay_reconnect_pending.take() {
-            note_trusted_candidate_failure(application, &pending.peer_id, &pending.peer_addr);
+            application.relay_trusted_candidate_failures.failed(
+                &pending.peer_id,
+                &pending.peer_addr,
+                Instant::now(),
+            );
             had = true;
         }
         application.status = application.t("relay.connecting_cancelled");
@@ -1472,43 +1243,7 @@ pub(crate) fn poll_relay_events(application: &mut Application) {
                 mode,
                 ..
             } => {
-                let mode = config_mode(mode);
-                let mut ready = false;
-                if let Some(switch) = application.relay_direction_switch.as_mut() {
-                    if switch.sessions.contains(&id.0) && generation == switch.generation {
-                        switch.target = mode;
-                        switch.resolved_sessions.insert(id.0);
-                        if switch.resolved_sessions.len() >= switch.sessions.len() {
-                            switch.resolved = true;
-                            ready = true;
-                        }
-                    }
-                }
-                if ready {
-                    advance_relay_direction_switch(application);
-                } else if application.relay_direction_switch.is_none()
-                    && mode != application.config.relay_mode
-                {
-                    adopt_remote_relay_direction(application, id, generation, mode);
-                } else {
-                    if generation > application.config.relay_mode_generation
-                        && mode == application.config.relay_mode
-                    {
-                        application.config.relay_mode_generation = generation;
-                        application.config.relay_direction_generation = generation;
-                        application
-                            .config_dirty_since
-                            .get_or_insert_with(Instant::now);
-                    }
-                    application.status = application.tf(
-                        "relay.mode_resolved",
-                        &[
-                            ("session", id.0.to_string()),
-                            ("generation", generation.to_string()),
-                            ("mode", mode_label(application, mode)),
-                        ],
-                    );
-                }
+                handle_relay_mode_resolved(application, id, generation, config_mode(mode));
             }
             RelayEvent::DirectionResolved {
                 id,
@@ -1516,66 +1251,14 @@ pub(crate) fn poll_relay_events(application: &mut Application) {
                 direction,
                 ..
             } => {
-                let resolved_direction = config_direction(direction);
-                let resolved_mode =
-                    pw_graph_config::RelayMode::from_audio_direction(resolved_direction);
-                let mut ready = false;
-                if let Some(switch) = application.relay_direction_switch.as_mut() {
-                    if switch.sessions.contains(&id.0) && generation == switch.generation {
-                        switch.target = resolved_mode;
-                        switch.resolved_sessions.insert(id.0);
-                        if switch.resolved_sessions.len() >= switch.sessions.len() {
-                            switch.resolved = true;
-                            ready = true;
-                        }
-                    }
-                }
-                if ready {
-                    advance_relay_direction_switch(application);
-                } else if application.relay_direction_switch.is_none()
-                    && resolved_mode != application.config.relay_mode
-                {
-                    adopt_remote_relay_direction(
-                        application,
-                        id,
-                        generation,
-                        pw_graph_config::RelayMode::from_audio_direction(resolved_direction),
-                    );
-                } else {
-                    if generation > application.config.relay_mode_generation
-                        && resolved_mode == application.config.relay_mode
-                    {
-                        application.config.relay_mode_generation = generation;
-                        application.config.relay_direction_generation = generation;
-                        application
-                            .config_dirty_since
-                            .get_or_insert_with(Instant::now);
-                    }
-                    application.status = application.tf(
-                        "relay.mode_resolved",
-                        &[
-                            ("session", id.0.to_string()),
-                            ("generation", generation.to_string()),
-                            ("mode", mode_label(application, resolved_mode)),
-                        ],
-                    );
-                }
+                handle_relay_mode_resolved(application, id, generation, direction_mode(direction));
             }
             RelayEvent::SessionLost { id, reason } => {
                 application.relay_levels.remove(&id.0);
-                let mut advance_switch = false;
-                if let Some(switch) = application.relay_direction_switch.as_mut() {
-                    if switch.sessions.remove(&id.0) {
-                        if switch.sessions.is_empty() && !switch.resolved {
-                            // The peer disappeared before acknowledging. The
-                            // newest persisted direction is still safe to
-                            // apply locally; a later reconnect negotiates it
-                            // again from its generation.
-                            switch.resolved = true;
-                        }
-                        advance_switch = switch.resolved;
-                    }
-                }
+                let advance_switch = application
+                    .relay_direction_switch
+                    .as_mut()
+                    .is_some_and(|switch| switch.lost(id));
                 if application
                     .relay_connecting
                     .as_ref()
@@ -1587,18 +1270,15 @@ pub(crate) fn poll_relay_events(application: &mut Application) {
                         .map(|attempt| (attempt.peer_id.clone(), attempt.target.clone()));
                     let pending_info = attempt.clone();
                     if let Some((Some(peer_id), target)) = attempt {
-                        note_trusted_candidate_failure(application, &peer_id, &target);
+                        application.relay_trusted_candidate_failures.failed(
+                            &peer_id,
+                            &target,
+                            Instant::now(),
+                        );
                     }
                     application.relay_connecting = None;
                     if let Some((Some(peer_id), target)) = pending_info {
-                        let refused = reason.contains("Connection refused")
-                            || reason.contains("os error 111")
-                            || reason.contains("os error 10061")
-                            || reason.contains("No route to host")
-                            || reason.contains("os error 113")
-                            || reason.contains("os error 101")
-                            || reason.contains("os error 10051");
-                        if refused {
+                        if connection_refused(&reason) {
                             // Nothing is listening at this address right now.
                             // Marking it refused ends the auto-retry instead
                             // of looping "Connecting (retry in 5s)" against a
@@ -1621,7 +1301,7 @@ pub(crate) fn poll_relay_events(application: &mut Application) {
                                     peer_id,
                                     peer_name: name,
                                     peer_addr: target,
-                                    next_retry: Instant::now() + Duration::from_secs(5),
+                                    next_retry: Instant::now() + RETRY_INTERVAL,
                                 });
                         }
                     }
@@ -1718,20 +1398,13 @@ mod tests {
 
     #[test]
     fn direction_tabs_round_trip_without_an_advanced_role() {
-        assert_eq!(relay_direction_tab(AudioDirection::MobileToDesktop), 0);
-        assert_eq!(relay_direction_tab(AudioDirection::DesktopToMobile), 1);
-        assert_eq!(
-            relay_direction_from_tab(0, AudioDirection::DesktopToMobile),
-            AudioDirection::MobileToDesktop
-        );
-        assert_eq!(
-            relay_direction_from_tab(1, AudioDirection::MobileToDesktop),
-            AudioDirection::DesktopToMobile
-        );
-        assert_eq!(
-            relay_direction_from_tab(2, AudioDirection::DesktopToMobile),
-            AudioDirection::DesktopToMobile
-        );
+        use pw_graph_config::RelayMode::{Emitter, Receiver};
+        for mode in [Emitter, Receiver] {
+            assert_eq!(relay_mode_from_tab(relay_mode_tab(mode), mode), mode);
+            assert_eq!(relay_mode_from_tab(2, mode), mode);
+        }
+        assert_eq!(relay_mode_tab(Emitter), 0);
+        assert_eq!(relay_mode_tab(Receiver), 1);
     }
 }
 
