@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue"
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from "vue"
 import { useGraphStore } from "@/stores/graph"
 import { useAppStore } from "@/stores/app"
 import type { UiLink, UiNode, UiPort } from "@/bridge/types"
@@ -8,14 +8,17 @@ import GraphNode from "./GraphNode.vue"
 
 const store = useGraphStore()
 const app = useAppStore()
-const viewport = ref<HTMLElement | null>(null)
+const viewport = shallowRef<HTMLElement | null>(null)
+const raisedNodeId = ref<string | null>(null)
 const size = reactive({ width: 1, height: 1 })
 let resizeObserver: ResizeObserver | null = null
 
 type PanDrag = { kind: "pan"; startX: number; startY: number; panX: number; panY: number }
 type BoxDrag = { kind: "box"; startX: number; startY: number; x: number; y: number; active: boolean; additive: boolean }
-type NodeDrag = { kind: "node"; startX: number; startY: number; x: number; y: number; moved: boolean; nodes: Array<{ id: string; x: number; y: number }> }
-const drag = reactive<{ current: PanDrag | BoxDrag | NodeDrag | null }>({ current: null })
+type Position = { x: number; y: number }
+type NodeDrag = { kind: "node"; startX: number; startY: number; offset: Position; origins: Map<string, Position> }
+type CanvasDrag = (PanDrag | BoxDrag | NodeDrag | { kind: "connection" }) & { pointerId: number; button: number }
+const drag = reactive<{ current: CanvasDrag | null }>({ current: null })
 const reroute = reactive<{ current: { link: UiLink; end: "output" | "input" } | null }>({ current: null })
 const pendingNode = reactive<{ id: string | null }>({ id: null })
 
@@ -47,12 +50,18 @@ function intersectsViewport(minX: number, minY: number, maxX: number, maxY: numb
   const viewport = viewportWorld.value
   return maxX >= viewport.minX && minX <= viewport.maxX && maxY >= viewport.minY && minY <= viewport.maxY
 }
-const renderedNodes = computed(() => visibleNodes.value.filter((node) => intersectsViewport(
-  node.x,
-  node.y,
-  node.x + NODE_WIDTH,
-  node.y + nodeHeightFor(node),
-)))
+function displayPosition(node: UiNode): Position {
+  const active = drag.current
+  if (active?.kind !== "node") return node
+  const origin = active.origins.get(node.id)
+  if (!origin) return node
+  return { x: origin.x + active.offset.x, y: origin.y + active.offset.y }
+}
+
+const renderedNodes = computed(() => visibleNodes.value.filter((node) => {
+  const { x, y } = displayPosition(node)
+  return intersectsViewport(x, y, x + NODE_WIDTH, y + nodeHeightFor(node))
+}))
 const renderedLinks = computed(() => visibleLinks.value.filter((link) => {
   const endpoints = linkEndpoints(link)
   return intersectsViewport(
@@ -68,7 +77,7 @@ function portPosition(portId: string) {
   if (!port) return { x: 0, y: 0 }
   const node = store.nodeById(port.nodeId)
   if (!node) return { x: 0, y: 0 }
-  return nodePortPosition(node, portId)
+  return nodePortPosition(node, portId, displayPosition(node))
 }
 
 function linkEndpoints(link: UiLink) {
@@ -144,16 +153,41 @@ function updatePointer(event: PointerEvent) {
 
 function beginWindowDrag() {
   window.addEventListener("pointermove", onPointerMove)
-  // Node and port elements stop pointerup propagation for connection gestures. Capture the
-  // release at the window first so a plain node move still ends when it finishes over them.
-  window.addEventListener("pointerup", endDrag, { once: true, capture: true })
+  // Port and node targets consume connection drops. Other gestures must
+  // finish in capture phase even when released over one of these targets.
+  window.addEventListener("pointerup", onDragPointerUp, drag.current?.kind !== "connection")
+  window.addEventListener("pointercancel", onDragPointerCancel, true)
+  window.addEventListener("blur", clearWindowDrag)
+}
+
+function clearWindowDrag() {
+  drag.current = null
+  store.pendingPortId = null
+  pendingNode.id = null
+  reroute.current = null
+  window.removeEventListener("pointermove", onPointerMove)
+  window.removeEventListener("pointerup", onDragPointerUp, false)
+  window.removeEventListener("pointerup", onDragPointerUp, true)
+  window.removeEventListener("pointercancel", onDragPointerCancel, true)
+  window.removeEventListener("blur", clearWindowDrag)
+}
+
+function onDragPointerUp(event: PointerEvent) {
+  const active = drag.current
+  if (active?.pointerId !== event.pointerId || active.button !== event.button) return
+  updateDragPosition(event)
+  endDrag()
+}
+
+function onDragPointerCancel(event: PointerEvent) {
+  if (drag.current?.pointerId === event.pointerId) clearWindowDrag()
 }
 
 function startCanvasPointer(event: PointerEvent) {
-  if (event.button !== 0 && event.button !== 1) return
+  if (drag.current || (event.button !== 0 && event.button !== 1)) return
   updatePointer(event)
   if (event.button === 1) {
-    drag.current = { kind: "pan", startX: event.clientX, startY: event.clientY, panX: store.panX, panY: store.panY }
+    drag.current = { kind: "pan", pointerId: event.pointerId, button: event.button, startX: event.clientX, startY: event.clientY, panX: store.panX, panY: store.panY }
     beginWindowDrag()
     return
   }
@@ -161,9 +195,7 @@ function startCanvasPointer(event: PointerEvent) {
   const endpoint = hitRerouteEndpoint(point)
   if (endpoint) {
     reroute.current = endpoint
-    updatePointer(event)
-    window.addEventListener("pointermove", updatePointer)
-    window.addEventListener("pointerup", cancelConnection, { once: true })
+    beginConnection(event)
     return
   }
   const link = hitLink(point)
@@ -172,32 +204,35 @@ function startCanvasPointer(event: PointerEvent) {
     return
   }
   store.clearSelection()
-  drag.current = { kind: "box", startX: point.x, startY: point.y, x: point.x, y: point.y, active: false, additive: event.shiftKey }
+  drag.current = { kind: "box", pointerId: event.pointerId, button: event.button, startX: point.x, startY: point.y, x: point.x, y: point.y, active: false, additive: event.shiftKey }
   beginWindowDrag()
 }
 
 function startNodeDrag(event: PointerEvent, node: UiNode) {
-  if (event.button !== 0) return
+  if (drag.current || event.button !== 0) return
+  raisedNodeId.value = node.id
   if (!store.selectedNodeIds.has(node.id)) store.selectNode(node, event.shiftKey)
-  const ids = new Set(store.selectedNodeIds)
-  ids.add(node.id)
+  const origins = new Map<string, Position>()
+  for (const id of store.selectedNodeIds) {
+    const target = store.nodeById(id)
+    if (target) origins.set(id, { x: target.x, y: target.y })
+  }
+  origins.set(node.id, { x: node.x, y: node.y })
   drag.current = {
     kind: "node",
+    pointerId: event.pointerId,
+    button: event.button,
     startX: event.clientX,
     startY: event.clientY,
-    x: 0,
-    y: 0,
-    moved: false,
-    nodes: [...ids].map((id) => {
-      const target = store.nodeById(id)
-      return { id, x: target?.x ?? 0, y: target?.y ?? 0 }
-    }),
+    offset: { x: 0, y: 0 },
+    origins,
   }
   beginWindowDrag()
 }
 
 function selectNode(event: PointerEvent, node: UiNode) {
-  if (drag.current?.kind === "node") return
+  if (drag.current) return
+  raisedNodeId.value = node.id
   store.selectNode(node, event.shiftKey)
 }
 
@@ -224,9 +259,21 @@ function applyBoxSelection() {
 }
 
 function onPointerMove(event: PointerEvent) {
-  updatePointer(event)
+  const active = drag.current
+  if (active?.pointerId !== event.pointerId) return
+  if ((event.buttons & (active.button === 1 ? 4 : 1)) === 0) {
+    // A release outside the window may only be reported on the next move.
+    endDrag()
+    return
+  }
+  updateDragPosition(event)
+}
+
+function updateDragPosition(event: PointerEvent) {
   if (!drag.current) return
-  if (drag.current.kind === "pan") {
+  if (drag.current.kind === "connection") {
+    updatePointer(event)
+  } else if (drag.current.kind === "pan") {
     store.panX = drag.current.panX + event.clientX - drag.current.startX
     store.panY = drag.current.panY + event.clientY - drag.current.startY
   } else if (drag.current.kind === "box") {
@@ -235,45 +282,40 @@ function onPointerMove(event: PointerEvent) {
     drag.current.y = point.y
     if (Math.abs(point.x - drag.current.startX) > 4 / store.zoom || Math.abs(point.y - drag.current.startY) > 4 / store.zoom) drag.current.active = true
   } else {
-    const dx = (event.clientX - drag.current.startX) / store.zoom
-    const dy = (event.clientY - drag.current.startY) / store.zoom
-    if (Math.abs(dx) + Math.abs(dy) > 2 / store.zoom) drag.current.moved = true
-    drag.current.x = dx
-    drag.current.y = dy
-    for (const moved of drag.current.nodes) {
-      const node = store.nodeById(moved.id)
-      if (!node) continue
-      node.x = Math.round(moved.x + dx)
-      node.y = Math.round(moved.y + dy)
-    }
+    const dx = event.clientX - drag.current.startX
+    const dy = event.clientY - drag.current.startY
+    drag.current.offset = Math.abs(dx) + Math.abs(dy) > 2
+      ? { x: Math.round(dx / store.zoom), y: Math.round(dy / store.zoom) }
+      : { x: 0, y: 0 }
   }
 }
 
 function endDrag() {
   if (drag.current?.kind === "box") {
     if (drag.current.active) applyBoxSelection()
-  } else if (drag.current?.kind === "node" && drag.current.moved) {
-    const before = drag.current.nodes.map((moved) => ({ ...moved }))
-    const after = drag.current.nodes.map((moved) => {
-      const node = store.nodeById(moved.id)
-      return { id: moved.id, x: node?.x ?? moved.x, y: node?.y ?? moved.y }
-    })
-    for (const moved of after) void store.moveNode(moved.id, moved.x, moved.y)
-    app.pushHistory({
-      description: after.length === 1 ? app.t("history.move_node") : app.t("history.move_nodes"),
-      undo: async () => {
-        for (const moved of before) await store.moveNode(moved.id, moved.x, moved.y)
-      },
-      redo: async () => {
-        for (const moved of after) await store.moveNode(moved.id, moved.x, moved.y)
-      },
-    })
+  } else if (drag.current?.kind === "node") {
+    const { offset, origins } = drag.current
+    if (offset.x || offset.y) {
+      const before = [...origins].filter(([id]) => store.nodeById(id))
+        .map(([id, position]) => ({ id, ...position }))
+      const after = before.map(({ id, x, y }) => ({ id, x: x + offset.x, y: y + offset.y }))
+      for (const moved of after) void store.moveNode(moved.id, moved.x, moved.y)
+      if (after.length) app.pushHistory({
+        description: after.length === 1 ? app.t("history.move_node") : app.t("history.move_nodes"),
+        undo: async () => {
+          for (const moved of before) await store.moveNode(moved.id, moved.x, moved.y)
+        },
+        redo: async () => {
+          for (const moved of after) await store.moveNode(moved.id, moved.x, moved.y)
+        },
+      })
+    }
   }
-  drag.current = null
-  window.removeEventListener("pointermove", onPointerMove)
+  clearWindowDrag()
 }
 
 function onWheel(event: WheelEvent) {
+  if (drag.current) return
   if (event.ctrlKey && Math.abs(event.deltaX) < 1) {
     const rect = viewport.value?.getBoundingClientRect()
     if (!rect) return
@@ -323,20 +365,35 @@ function setMutedWithHistory(node: UiNode, muted: boolean) {
   })
 }
 
-function startConnection(event: PointerEvent, port: UiPort) {
+function beginConnection(event: PointerEvent) {
+  drag.current = { kind: "connection", pointerId: event.pointerId, button: event.button }
   updatePointer(event)
-  store.pendingPortId = port.id
-  window.addEventListener("pointermove", updatePointer)
-  window.addEventListener("pointerup", cancelConnection, { once: true })
+  beginWindowDrag()
 }
 
-async function finishConnection(_event: PointerEvent, port: UiPort) {
-  if (reroute.current) {
-    const active = reroute.current
-    reroute.current = null
-    window.removeEventListener("pointermove", updatePointer)
-    if (active.end === "output" && port.direction !== "Sink") return
-    if (active.end === "input" && port.direction !== "Source") return
+function startConnection(event: PointerEvent, port: UiPort) {
+  if (drag.current || event.button !== 0) return
+  store.pendingPortId = port.id
+  beginConnection(event)
+}
+
+function isConnectionDrop(event: PointerEvent) {
+  const active = drag.current
+  return active?.kind === "connection" && active.pointerId === event.pointerId && active.button === event.button
+}
+
+async function finishConnection(event: PointerEvent, port: UiPort) {
+  if (!isConnectionDrop(event)) return
+  const active = reroute.current
+  const start = store.pendingPortId ? store.portById(store.pendingPortId) : undefined
+  clearWindowDrag()
+  if (active) {
+    const original = active.link
+    const stillPresent = () => store.links.some(link => link.mutable && link.id === original.id
+      && link.outputPort === original.outputPort && link.inputPort === original.inputPort)
+    if (!stillPresent()) return
+    if (active.end === "output" && (port.direction !== "Source" || port.id === original.outputPort)) return
+    if (active.end === "input" && (port.direction !== "Sink" || port.id === original.inputPort)) return
     const fixedPortId = active.end === "output" ? active.link.inputPort : active.link.outputPort
     const output = active.end === "output" ? port.id : fixedPortId
     const input = active.end === "output" ? fixedPortId : port.id
@@ -344,27 +401,23 @@ async function finishConnection(_event: PointerEvent, port: UiPort) {
     const outputType = store.portById(output)?.portType
     const inputType = store.portById(input)?.portType
     if (!outputType || outputType !== inputType) return
-    if (await store.connectPorts(output, input)) await store.disconnectLink(active.link.id)
+    if (await store.connectPorts(output, input) && stillPresent()) await store.disconnectLink(original.id)
     return
   }
-  const start = store.pendingPortId ? store.portById(store.pendingPortId) : undefined
   if (!start || start.id === port.id) return
   const output = start.direction === "Source" ? start : port.direction === "Source" ? port : undefined
   const input = start.direction === "Sink" ? start : port.direction === "Sink" ? port : undefined
   if (!output || !input || output.portType !== input.portType) return
   void store.connectPorts(output.id, input.id)
   pushConnectHistory(output.id, input.id)
-  store.pendingPortId = null
-  window.removeEventListener("pointermove", updatePointer)
 }
 
 function startNodeConnection(event: PointerEvent, node: UiNode) {
-  if (event.button !== 0) return
-  updatePointer(event)
+  if (drag.current || event.button !== 0) return
   pendingNode.id = node.id
+  raisedNodeId.value = node.id
   store.selectNode(node, event.shiftKey)
-  window.addEventListener("pointermove", updatePointer)
-  window.addEventListener("pointerup", cancelConnection, { once: true })
+  beginConnection(event)
 }
 
 function compatiblePair(start: UiNode, end: UiNode) {
@@ -379,24 +432,16 @@ function compatiblePair(start: UiNode, end: UiNode) {
   return null
 }
 
-function finishNodeConnection(_event: PointerEvent, node: UiNode) {
-  if (!pendingNode.id || pendingNode.id === node.id) return
-  const start = store.nodeById(pendingNode.id)
-  pendingNode.id = null
-  window.removeEventListener("pointermove", updatePointer)
-  if (!start) return
+function finishNodeConnection(event: PointerEvent, node: UiNode) {
+  if (!isConnectionDrop(event)) return
+  const start = pendingNode.id ? store.nodeById(pendingNode.id) : undefined
+  clearWindowDrag()
+  if (!start || start.id === node.id) return
   const pair = compatiblePair(start, node)
   if (pair) {
     void store.connectPorts(pair.output.id, pair.input.id)
     pushConnectHistory(pair.output.id, pair.input.id)
   }
-}
-
-function cancelConnection() {
-  store.pendingPortId = null
-  reroute.current = null
-  pendingNode.id = null
-  window.removeEventListener("pointermove", updatePointer)
 }
 
 function openVideoPreview(node: UiNode) {
@@ -428,16 +473,24 @@ const minimap = computed(() => {
   const visibleMinY = -store.panY / store.zoom
   const visibleWidth = size.width / store.zoom
   const visibleHeight = size.height / store.zoom
-  let minX = Math.min(visibleMinX, ...nodes.map((node) => node.x), 0)
-  let minY = Math.min(visibleMinY, ...nodes.map((node) => node.y), 0)
-  let maxX = Math.max(visibleMinX + visibleWidth, ...nodes.map((node) => node.x + NODE_WIDTH), 1600)
-  let maxY = Math.max(visibleMinY + visibleHeight, ...nodes.map((node) => node.y + nodeHeightFor(node)), 1200)
+  let minX = Math.min(visibleMinX, 0)
+  let minY = Math.min(visibleMinY, 0)
+  let maxX = Math.max(visibleMinX + visibleWidth, 1600)
+  let maxY = Math.max(visibleMinY + visibleHeight, 1200)
+  for (const node of nodes) {
+    const { x, y } = displayPosition(node)
+    minX = Math.min(minX, x)
+    minY = Math.min(minY, y)
+    maxX = Math.max(maxX, x + NODE_WIDTH)
+    maxY = Math.max(maxY, y + nodeHeightFor(node))
+  }
   const inset = 8
   const scale = Math.min((190 - inset * 2) / Math.max(1, maxX - minX), (140 - inset * 2) / Math.max(1, maxY - minY))
   return { minX, minY, scale, inset, visibleMinX, visibleMinY, visibleWidth, visibleHeight }
 })
 
 function minimapNavigate(event: PointerEvent) {
+  if (drag.current) return
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   const x = event.clientX - rect.left
   const y = event.clientY - rect.top
@@ -453,6 +506,7 @@ onMounted(() => {
     size.width = entry.contentRect.width
     size.height = entry.contentRect.height
   })
+  // GPUiJS dispatches ResizeObserver updates with the original DOM node.
   resizeObserver.observe(viewport.value)
   size.width = viewport.value.clientWidth
   size.height = viewport.value.clientHeight
@@ -460,8 +514,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
-  window.removeEventListener("pointermove", onPointerMove)
-  window.removeEventListener("pointermove", updatePointer)
+  clearWindowDrag()
 })
 </script>
 
@@ -488,7 +541,7 @@ onBeforeUnmount(() => {
           stroke="transparent"
           :stroke-width="18 / store.zoom"
           style="pointer-events: stroke"
-          @pointerdown.stop="store.selectLink(link)"
+          @pointerdown.stop="!drag.current && store.selectLink(link)"
         />
         <path
           v-for="link in renderedLinks"
@@ -512,19 +565,21 @@ onBeforeUnmount(() => {
       </g>
     </svg>
     <div
-      class="absolute left-0 top-0 h-0 w-0 origin-top-left"
+      class="pointer-events-none absolute inset-0 origin-top-left"
       :style="{ transform: `translate(${store.panX}px, ${store.panY}px) scale(${store.zoom})` }"
     >
       <div
         v-if="drag.current?.kind === 'box' && drag.current.active"
-        class="pointer-events-none absolute border border-[#62a8ff] bg-[#62a8ff20]"
+        class="pointer-events-none absolute z-30 border border-[#62a8ff] bg-[#62a8ff20]"
         :style="{ left: `${boxRect().x}px`, top: `${boxRect().y}px`, width: `${boxRect().width}px`, height: `${boxRect().height}px` }"
       />
       <GraphNode
         v-for="node in renderedNodes"
         :key="node.id"
         :node="node"
+        :position="displayPosition(node)"
         :selected="store.selectedNodeIds.has(node.id)"
+        :class="node.id === raisedNodeId ? 'z-20' : store.selectedNodeIds.has(node.id) ? 'z-10' : ''"
         :compact="app.thumbnailView"
         @drag-start="startNodeDrag"
         @select="selectNode"
@@ -561,8 +616,8 @@ onBeforeUnmount(() => {
         :key="`mini-${node.id}`"
         class="absolute rounded-[1px]"
         :style="{
-          left: `${minimap.inset + (node.x - minimap.minX) * minimap.scale}px`,
-          top: `${minimap.inset + (node.y - minimap.minY) * minimap.scale}px`,
+          left: `${minimap.inset + (displayPosition(node).x - minimap.minX) * minimap.scale}px`,
+          top: `${minimap.inset + (displayPosition(node).y - minimap.minY) * minimap.scale}px`,
           width: `${Math.max(2, NODE_WIDTH * minimap.scale)}px`,
           height: `${Math.max(2, nodeHeightFor(node) * minimap.scale)}px`,
           background: nodeAccent(node),

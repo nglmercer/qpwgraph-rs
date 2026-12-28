@@ -1,9 +1,12 @@
 import { defineStore } from "pinia"
+import { markRaw } from "vue"
 import { GraphClient } from "@/bridge/client"
 import { mockSnapshot } from "@/bridge/mock"
 import type { UiLink, UiNode, UiSettings, UiSnapshot } from "@/bridge/types"
 
 const client = new GraphClient()
+type Position = Pick<UiNode, "x" | "y">
+type PendingMove = { position: Position; confirmed: Position }
 
 export const useGraphStore = defineStore("graph", {
   state: () => ({
@@ -13,6 +16,8 @@ export const useGraphStore = defineStore("graph", {
     snapshot: mockSnapshot() as UiSnapshot,
     status: "browser mock",
     selectedNodeIds: new Set<string>(),
+    // The map is bookkeeping only. Each request has a distinct identity.
+    pendingMoves: markRaw(new Map<string, PendingMove>()),
     selectedLinkId: null as string | null,
     pendingPortId: null as string | null,
     pointerWorld: { x: 0, y: 0 },
@@ -33,6 +38,19 @@ export const useGraphStore = defineStore("graph", {
   actions: {
     connectService(url = "ws://127.0.0.1:48124") {
       client.onSnapshot = (snapshot) => {
+        // A group drop produces one full snapshot per moved node. Preserve
+        // only unacknowledged coordinates, accepting all other live changes.
+        if (this.pendingMoves.size) {
+          const missing = new Set(this.pendingMoves.keys())
+          snapshot.nodes = snapshot.nodes.map(node => {
+            const move = this.pendingMoves.get(node.id)
+            if (!move) return node
+            missing.delete(node.id)
+            move.confirmed = { x: node.x, y: node.y }
+            return { ...node, ...move.position }
+          })
+          for (const id of missing) this.pendingMoves.delete(id)
+        }
         this.snapshot = snapshot
         this.connected = true
         this.status = `connected · ${snapshot.backend}`
@@ -96,15 +114,23 @@ export const useGraphStore = defineStore("graph", {
     },
     async moveNode(node: string, x: number, y: number) {
       const target = this.nodeById(node)
-      if (target) {
-        target.x = x
-        target.y = y
-      }
-      if (this.connected) {
-        try {
-          await client.request("moveNode", { node, x, y })
-        } catch (error) {
-          this.status = error instanceof Error ? error.message : String(error)
+      if (!target) return
+      const confirmed = this.pendingMoves.get(node)?.confirmed ?? { x: target.x, y: target.y }
+      const move = { position: { x, y }, confirmed }
+      Object.assign(target, move.position)
+      if (!this.connected) return
+      this.pendingMoves.set(node, move)
+      try {
+        await client.request("moveNode", { node, x, y })
+      } catch (error) {
+        this.status = error instanceof Error ? error.message : String(error)
+      } finally {
+        // GraphClient delivers the service snapshot before resolving. On
+        // rejection the last confirmed position is the rollback target.
+        if (this.pendingMoves.get(node) === move) {
+          this.pendingMoves.delete(node)
+          const current = this.nodeById(node)
+          if (current) Object.assign(current, move.confirmed)
         }
       }
     },
