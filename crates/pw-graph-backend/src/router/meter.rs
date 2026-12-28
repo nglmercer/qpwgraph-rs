@@ -3,8 +3,8 @@
 //! This is the piece that closes the RMS gap in the parity matrix. Windows'
 //! `IAudioMeterInformation` is a *peak* meter and has no RMS reading, so the
 //! Core Audio backend reports `rms: 0.0` and honestly declines the capability.
-//! Once the router owns the PCM there is nothing stopping a real RMS, and this
-//! module computes both from the same block.
+//! The router measures both levels through [`qpw_audio::Meter`] and publishes
+//! them alongside the router's frame clock.
 //!
 //! Meters are read from the UI thread and written from the audio thread, so
 //! every field is an atomic and no reader can ever block a writer. `f32` is
@@ -58,25 +58,7 @@ impl MeterCell {
     /// pass over the block: peak and RMS share the same traversal because the
     /// block is already in cache.
     pub fn observe(&self, block: &[f32], frame_clock: u64) {
-        let mut peak = 0.0f32;
-        let mut sum = 0.0f64;
-        for &sample in block {
-            // A malformed source or processor must not turn an observational
-            // meter into a NaN that survives until the UI reads it. The audio
-            // path owns its own fallback; this only keeps the observation
-            // deterministic.
-            let sample = if sample.is_finite() { sample } else { 0.0 };
-            let magnitude = sample.abs();
-            if magnitude > peak {
-                peak = magnitude;
-            }
-            sum += f64::from(sample) * f64::from(sample);
-        }
-        let rms = if block.is_empty() {
-            0.0
-        } else {
-            (sum / block.len() as f64).sqrt() as f32
-        };
+        let qpw_audio::Meter { peak, rms, .. } = qpw_audio::Meter::measure(block);
 
         // Hold the loudest peak seen since the last read.
         let held = f32::from_bits(self.peak.load(Ordering::Relaxed));
@@ -173,6 +155,36 @@ mod tests {
 
         assert_eq!(reading.peak, 0.25);
         assert!((reading.rms - 0.125).abs() < 1e-6);
+    }
+
+    #[test]
+    fn empty_block_updates_rms_and_age_without_losing_the_held_peak() {
+        let meter = MeterCell::new();
+        meter.observe(&[-1.75, 0.25], 0);
+        meter.observe(&[], 480);
+        assert_eq!(
+            meter.read(960, 48_000),
+            MeterReading {
+                peak: 1.75,
+                rms: 0.0,
+                age_ms: 10,
+                available: true,
+            }
+        );
+        assert_eq!(meter.read(960, 48_000).peak, 0.0);
+    }
+
+    #[test]
+    fn extreme_finite_samples_preserve_headroom_and_rms_across_reads() {
+        let meter = MeterCell::new();
+        meter.observe(&[f32::MIN, f32::NAN, f32::INFINITY, 0.0], 480);
+        let first = meter.read(480, 48_000);
+        assert_eq!(first.peak, f32::MAX);
+        assert_eq!(first.rms, f32::MAX / 2.0);
+        let second = meter.read(960, 48_000);
+        assert_eq!(second.peak, 0.0);
+        assert_eq!(second.rms, first.rms);
+        assert_eq!(second.age_ms, 10);
     }
 
     #[test]

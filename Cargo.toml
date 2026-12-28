@@ -47,6 +47,9 @@ authors = ["qpwgraph-rs contributors"]
 opt-level = 3
 
 [workspace.dependencies]
+qpw-audio = { git = "https://github.com/nglmercer/qpw-media.git", rev = "a2e51a4dd924bade17a54fc6bbf8012a9bb001ee" }
+qpw-video = { git = "https://github.com/nglmercer/qpw-media.git", rev = "a2e51a4dd924bade17a54fc6bbf8012a9bb001ee" }
+qpw-native = { git = "https://github.com/nglmercer/qpw-media.git", rev = "a2e51a4dd924bade17a54fc6bbf8012a9bb001ee" }
 anyhow = "1.0"
 base64 = "0.22"
 slint = { version = "=1.17.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-skia", "renderer-software"] }

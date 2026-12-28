@@ -4512,6 +4512,9 @@ dependencies = [
  "pw-graph-relay",
  "pw-graph-utils",
  "pw-graph-video",
+ "qpw-audio",
+ "qpw-native",
+ "qpw-video",
  "serde_json",
  "sha2",
  "thiserror 1.0.69",
@@ -4661,6 +4664,7 @@ version = "0.1.0"
 name = "pw-graph-video"
 version = "0.1.0"
 dependencies = [
+ "qpw-video",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
@@ -4680,6 +4684,31 @@ checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
 dependencies = [
  "bytemuck",
 ]
+
+[[package]]
+name = "qpw-audio"
+version = "0.1.0"
+source = "git+https://github.com/nglmercer/qpw-media.git?rev=a2e51a4dd924bade17a54fc6bbf8012a9bb001ee#a2e51a4dd924bade17a54fc6bbf8012a9bb001ee"
+
+[[package]]
+name = "qpw-devices"
+version = "0.1.0"
+source = "git+https://github.com/nglmercer/qpw-media.git?rev=a2e51a4dd924bade17a54fc6bbf8012a9bb001ee#a2e51a4dd924bade17a54fc6bbf8012a9bb001ee"
+
+[[package]]
+name = "qpw-native"
+version = "0.1.0"
+source = "git+https://github.com/nglmercer/qpw-media.git?rev=a2e51a4dd924bade17a54fc6bbf8012a9bb001ee#a2e51a4dd924bade17a54fc6bbf8012a9bb001ee"
+dependencies = [
+ "qpw-audio",
+ "qpw-devices",
+ "qpw-video",
+]
+
+[[package]]
+name = "qpw-video"
+version = "0.1.0"
+source = "git+https://github.com/nglmercer/qpw-media.git?rev=a2e51a4dd924bade17a54fc6bbf8012a9bb001ee#a2e51a4dd924bade17a54fc6bbf8012a9bb001ee"
 
 [[package]]
 name = "qpwgraph-xtask"

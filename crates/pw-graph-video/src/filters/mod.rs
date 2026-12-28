@@ -16,9 +16,41 @@ pub use grayscale::Grayscale;
 pub use passthrough::Passthrough;
 pub use scale::{Scale, ScaleSize};
 
-use crate::format::VideoError;
+use crate::format::{VideoError, VideoPixelFormat};
+use crate::frame::VideoFrame;
 use crate::processor::VideoProcessor;
+use qpw_video::{Frame, FrameRate, PixelFormat, Transform};
 use serde::{Deserialize, Serialize};
+
+/// Borrow the existing buffers after each filter checks the negotiated specs.
+/// The pipeline owns timing, sequence numbers and capture timestamps.
+fn apply_geometry(
+    input: &VideoFrame,
+    output: &mut VideoFrame,
+    transform: Transform,
+) -> Result<(), VideoError> {
+    let format = match input.format() {
+        VideoPixelFormat::Rgbx => PixelFormat::Rgbx,
+        VideoPixelFormat::Rgba => PixelFormat::Rgba,
+        VideoPixelFormat::Bgrx => PixelFormat::Bgrx,
+        VideoPixelFormat::Nv12 => PixelFormat::Nv12,
+        VideoPixelFormat::I420 => PixelFormat::I420,
+    };
+    let failed = |error: qpw_video::VideoError| VideoError::ProcessorFailed(error.to_string());
+    // The graph accepts fractional rates just above 240 by truncation.
+    // Limit only the temporary geometry views. Keep the graph timestamps intact.
+    let timing = input.spec();
+    let rate = FrameRate::new(timing.framerate_num, timing.framerate_den)
+        .or_else(|_| FrameRate::new(crate::format::MAX_VIDEO_FPS, 1))
+        .map_err(failed)?;
+    let spec = |frame: &VideoFrame| {
+        qpw_video::VideoSpec::new(frame.width(), frame.height(), format, rate).map_err(failed)
+    };
+    let source = Frame::new(spec(input)?, input.bytes()).map_err(failed)?;
+    transform
+        .apply(source, spec(output)?, output.bytes_mut())
+        .map_err(failed)
+}
 
 pub const FILTER_PASSTHROUGH: &str = "passthrough";
 pub const FILTER_GRAYSCALE: &str = "grayscale";
@@ -77,6 +109,32 @@ pub fn create_filter(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::format::VideoSpec;
+
+    #[test]
+    fn geometry_filters_keep_original_spec_checks_before_writing_pixels() {
+        let spec = VideoSpec::new(2, 2, 30, 1, VideoPixelFormat::Rgbx).unwrap();
+        let other = VideoSpec::new(2, 2, 60, 2, VideoPixelFormat::Rgbx).unwrap();
+        let input = VideoFrame::allocate(spec).unwrap();
+        let mut output = VideoFrame::new(other, vec![42; 16]).unwrap();
+        let params = FilterParams {
+            crop: Some(CropRect {
+                x: 0,
+                y: 0,
+                width: 2,
+                height: 2,
+            }),
+            scale: None,
+        };
+        for id in [FILTER_HFLIP, FILTER_VFLIP, FILTER_CROP] {
+            let mut filter = create_filter(id, &params).unwrap();
+            assert!(matches!(
+                filter.process(&input, &mut output),
+                Err(VideoError::SpecMismatch { .. })
+            ));
+            assert_eq!(output.bytes(), &[42; 16]);
+        }
+    }
 
     #[test]
     fn unknown_filter_is_an_error() {

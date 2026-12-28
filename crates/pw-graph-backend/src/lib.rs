@@ -11,6 +11,14 @@ mod api;
 mod demo;
 #[cfg(target_os = "linux")]
 pub mod linux;
+
+#[cfg(all(
+    feature = "native-media",
+    target_pointer_width = "64",
+    any(target_arch = "x86_64", target_arch = "aarch64"),
+    any(target_os = "linux", target_os = "windows")
+))]
+pub mod native;
 #[cfg(all(target_os = "linux", feature = "pipewire"))]
 mod pipewire;
 #[cfg(not(all(target_os = "linux", feature = "pipewire")))]

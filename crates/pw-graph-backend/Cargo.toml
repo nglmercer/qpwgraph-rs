@@ -10,6 +10,8 @@ publish = false
 [features]
 default = ["in-memory"]
 in-memory = []
+# Exposes worker-side adapters only. Never changes the active driver.
+native-media = ["dep:qpw-native", "dep:qpw-video"]
 pipewire = ["dep:pipewire"]
 relay = ["dep:pw-graph-relay"]
 wasm = ["pw-graph-effects/wasm"]
@@ -26,6 +28,7 @@ wasm = ["pw-graph-effects/wasm"]
 screencast = ["dep:ashpd", "dep:pollster", "dep:async-io", "dep:futures-util"]
 
 [dependencies]
+qpw-audio.workspace = true
 pw-graph-core = { path = "../pw-graph-core" }
 pw-graph-config = { path = "../pw-graph-config" }
 pw-graph-effects = { path = "../pw-graph-effects" }
@@ -66,3 +69,7 @@ windows = { workspace = true, features = [
 ] }
 windows-core.workspace = true
 sha2.workspace = true
+
+[target.'cfg(all(target_pointer_width = "64", any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "windows")))'.dependencies]
+qpw-native = { workspace = true, optional = true }
+qpw-video = { workspace = true, optional = true }

@@ -47,6 +47,42 @@ The practical consequence: anything that a second frontend would also need
 belongs in `pw-graph-app-core` or below, and anything that only makes sense
 for the Slint shell belongs in `pw-graph-app`.
 
+## Shared audio and video
+
+The workspace pins [qpw-media](https://github.com/nglmercer/qpw-media)
+to one Git revision. Update the three workspace entries together and commit
+the resulting lockfile. A sibling checkout is unnecessary.
+
+The router measures each PCM block with `qpw_audio::Meter`. It still owns
+the peak hold, the frame clock, route diagnostics and effect scheduling.
+The video filters call `qpw_video::Transform` for aligned crops and flips.
+The graph checks format compatibility before writing, including exact rate
+fractions. Sequence numbers and capture timestamps stay with the graph.
+Scaling, grayscale and preview conversion keep their original sampling,
+rounding and color-range rules.
+
+On 64-bit x86 and ARM Linux and Windows builds, the optional
+`pw-graph-backend/native-media` feature adds explicit worker APIs.
+Enabling the feature leaves device selection and the existing PipeWire and
+WASAPI routes unchanged. Only an explicit open starts a device.
+
+- `native::audio::NativeInput::open` returns a router source and the worker
+  that feeds it. `NativeOutput::open` returns a sink and its worker.
+  Send the endpoints to the router. Call each worker's `pump` on its own
+  device thread. The rings hold three blocks. A failed transfer marks the
+  endpoint lost. Drain playback before closing if the last blocks matter.
+- `native::video::CameraSource::read` returns a borrowed RGBA graph frame
+  with the negotiated dimensions, sequence and receipt time. Process or
+  publish the frame before the next read. `DisplaySink::show` presents
+  one graph frame and reports whether the window remains open.
+
+Run the following tests without a microphone, camera or display.
+
+```sh
+cargo xtask test -p pw-graph-backend -p pw-graph-video --lib --locked
+cargo xtask test -p pw-graph-backend -p pw-graph-video --features native-media --lib --locked
+```
+
 ## Effect lifecycle
 
 The effect SDK separates persisted intent, provider metadata, preparation, and
