@@ -5,12 +5,12 @@ use std::time::{Duration, Instant};
 use super::*;
 use pw_graph_backend::{
     video::{VideoDriver, VideoFilterRequest},
-    BackendResult, EffectDriver, EffectNodeRequest, GraphDriver, InMemoryDriver,
+    BackendResult, DemoDriver, EffectCreateRequest, EffectDriver, EffectTarget, GraphDriver,
 };
 use std::collections::BTreeMap;
 
 struct ObservedDemo {
-    inner: InMemoryDriver,
+    inner: DemoDriver,
 }
 
 impl EffectDriver for ObservedDemo {}
@@ -79,7 +79,7 @@ fn graph_with_named_audio_edge(
     graph
 }
 
-fn key(driver: &InMemoryDriver, port: u64) -> PortKey {
+fn key(driver: &DemoDriver, port: u64) -> PortKey {
     driver
         .graph()
         .port_key(PortId(port))
@@ -90,7 +90,7 @@ fn key(driver: &InMemoryDriver, port: u64) -> PortKey {
 fn activates_and_is_idempotent() {
     let mut patchbay = Patchbay::new("demo");
     patchbay.add_connection(PortId(1), PortId(3), true);
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     assert_eq!(
         patchbay
             .activate(&mut driver, false, false)
@@ -112,7 +112,7 @@ fn a_failed_activation_restores_what_it_disconnected() {
     // The user-visible regression: activating a patchbay took working
     // links down, the desired route was refused, and the old links stayed
     // gone — so a failed activation silently killed audio.
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let existing = driver.connect(PortId(1), PortId(3)).unwrap();
     driver.fail_connect_of(PortId(2), PortId(3));
 
@@ -138,7 +138,7 @@ fn a_failed_activation_restores_what_it_disconnected() {
 
 #[test]
 fn exclusive_activation_rolls_back_created_and_removed_links_as_one_transaction() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     driver.connect(PortId(1), PortId(3)).unwrap(); // A
     driver.fail_connect_of(PortId(2), PortId(3)); // Y fails after X
     let mut patchbay = Patchbay::default();
@@ -168,7 +168,7 @@ fn rollback_does_not_restore_a_route_created_and_removed_by_this_activation() {
     // X is created for the first desired route, then auto-disconnected
     // while attempting the second route. X never belonged to the graph
     // before activation and must not come back alongside the original C.
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     driver.connect(PortId(1), PortId(4)).unwrap(); // C: original graph
     driver.fail_connect_of(PortId(2), PortId(3)); // Y fails after X
 
@@ -193,7 +193,7 @@ fn rollback_does_not_restore_a_route_created_and_removed_by_this_activation() {
 
 #[test]
 fn auto_disconnect_failure_leaves_the_stale_route_intact() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     driver.connect(PortId(1), PortId(3)).unwrap();
     driver.fail_disconnect_of_pair(PortId(1), PortId(3));
     let mut patchbay = Patchbay::default();
@@ -215,7 +215,7 @@ fn auto_disconnect_failure_leaves_the_stale_route_intact() {
 
 #[test]
 fn exclusive_removal_failure_leaves_the_original_graph_intact() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     driver.connect(PortId(1), PortId(3)).unwrap();
     driver.fail_disconnect_of_pair(PortId(1), PortId(3));
     let mut patchbay = Patchbay::default();
@@ -237,7 +237,7 @@ fn exclusive_removal_failure_leaves_the_original_graph_intact() {
 
 #[test]
 fn activation_reports_created_and_removed_stranding_separately() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     driver.connect(PortId(1), PortId(3)).unwrap(); // removed A
     driver.fail_connect_of(PortId(2), PortId(3)); // primary failure Y
     driver.fail_disconnect_of_pair(PortId(1), PortId(4)); // X cannot roll back
@@ -272,7 +272,7 @@ fn activation_reports_created_and_removed_stranding_separately() {
 
 #[test]
 fn immutable_and_already_present_links_are_never_rolled_back_as_new() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let immutable = driver.connect(PortId(1), PortId(3)).unwrap();
     driver.mark_link_observed(immutable.id);
     driver.connect(PortId(1), PortId(4)).unwrap();
@@ -295,7 +295,7 @@ fn immutable_and_already_present_links_are_never_rolled_back_as_new() {
 #[test]
 fn exclusive_activation_leaves_observed_links_alone() {
     // Observed relationships belong to the backend, not the patchbay.
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let observed = driver.connect(PortId(1), PortId(3)).unwrap();
     driver.mark_link_observed(observed.id);
 
@@ -308,7 +308,7 @@ fn exclusive_activation_leaves_observed_links_alone() {
 #[test]
 fn snapshot_driver_omits_observed_links() {
     let mut driver = ObservedDemo {
-        inner: InMemoryDriver::demo(),
+        inner: DemoDriver::demo(),
     };
     driver.connect(PortId(1), PortId(3)).unwrap();
 
@@ -321,7 +321,7 @@ fn snapshot_driver_omits_observed_links() {
 #[test]
 fn qpwgraph_xml_round_trip_uses_names() {
     let mut patchbay = Patchbay::new("demo");
-    let driver = InMemoryDriver::demo();
+    let driver = DemoDriver::demo();
     patchbay.add_graph_connection(driver.graph(), PortId(1), PortId(3), true);
     let path = std::env::temp_dir().join(format!("qpwgraph-rs-{}.qpwgraph", std::process::id()));
     patchbay.save_to(&path).unwrap();
@@ -348,16 +348,18 @@ fn saving_a_patchbay_creates_missing_parent_directories() {
 
 #[test]
 fn effect_node_connections_restore_after_the_node_is_recreated() {
-    let mut first = InMemoryDriver::demo();
+    let mut first = DemoDriver::demo();
     let effect = first
-        .create_effect_node(EffectNodeRequest {
+        .create_demo_effect(EffectCreateRequest {
             instance_id: "persistent-gate".into(),
             effect_id: "builtin.noise-gate".into(),
             module_path: None,
             enabled: true,
             parameters: BTreeMap::new(),
             channel_policy: Default::default(),
-            position: [260.0, 180.0],
+            target: EffectTarget::Standalone {
+                position: [260.0, 180.0],
+            },
         })
         .unwrap();
     first.connect(PortId(1), effect.input_port).unwrap();
@@ -367,16 +369,18 @@ fn effect_node_connections_restore_after_the_node_is_recreated() {
     saved.snapshot_graph(first.graph(), true);
     assert_eq!(saved.effect_connections().connections.len(), 2);
 
-    let mut recreated = InMemoryDriver::demo();
+    let mut recreated = DemoDriver::demo();
     let recreated_effect = recreated
-        .create_effect_node(EffectNodeRequest {
+        .create_demo_effect(EffectCreateRequest {
             instance_id: "persistent-gate".into(),
             effect_id: "builtin.noise-gate".into(),
             module_path: None,
             enabled: true,
             parameters: BTreeMap::new(),
             channel_policy: Default::default(),
-            position: [260.0, 180.0],
+            target: EffectTarget::Standalone {
+                position: [260.0, 180.0],
+            },
         })
         .unwrap();
     let report = saved.activate(&mut recreated, false, false).unwrap();
@@ -393,7 +397,7 @@ fn effect_node_connections_restore_after_the_node_is_recreated() {
 #[test]
 fn activation_prefers_names_when_pipewire_ids_change() {
     let mut saved = Patchbay::new("demo");
-    let original = InMemoryDriver::demo();
+    let original = DemoDriver::demo();
     saved.add_graph_connection(original.graph(), PortId(1), PortId(3), true);
 
     let mut graph = Graph::default();
@@ -429,7 +433,7 @@ fn activation_prefers_names_when_pipewire_ids_change() {
             PortType::Audio,
         ))
         .unwrap();
-    let mut current = InMemoryDriver::new(graph);
+    let mut current = DemoDriver::new(graph);
 
     let report = saved.activate(&mut current, false, false).unwrap();
     assert_eq!(report.connected, 1);
@@ -455,7 +459,7 @@ fn restores_effect_connections_with_independent_endpoint_types() {
         assert_eq!(connection.output_node_type, Some(output_node_type));
         assert_eq!(connection.input_node_type, Some(input_node_type));
 
-        let mut current = InMemoryDriver::new(graph_with_named_audio_edge(
+        let mut current = DemoDriver::new(graph_with_named_audio_edge(
             output_node_type,
             input_node_type,
             100,
@@ -484,7 +488,7 @@ fn legacy_single_type_rule_can_restore_an_effect_endpoint() {
         ..PatchConnection::default()
     });
 
-    let mut current = InMemoryDriver::new(graph_with_named_audio_edge(
+    let mut current = DemoDriver::new(graph_with_named_audio_edge(
         NodeType::PipeWire,
         NodeType::Effect,
         100,
@@ -552,7 +556,7 @@ fn json_round_trip_preserves_effect_endpoint_types() {
     assert_eq!(connection.output_node_type, Some(NodeType::PipeWire));
     assert_eq!(connection.input_node_type, Some(NodeType::Effect));
 
-    let mut current = InMemoryDriver::new(graph_with_named_audio_edge(
+    let mut current = DemoDriver::new(graph_with_named_audio_edge(
         NodeType::PipeWire,
         NodeType::Effect,
         100,
@@ -663,7 +667,7 @@ fn a_patchbay_saved_with_the_current_relay_port_names_activates() {
         pw_graph_core::RELAY_SINK_NODE_NAME,
         "playback_FL",
     );
-    let mut driver = InMemoryDriver::new(relay_graph());
+    let mut driver = DemoDriver::new(relay_graph());
     assert_eq!(
         patchbay
             .activate(&mut driver, false, false)
@@ -680,7 +684,7 @@ fn a_patchbay_saved_before_the_relay_port_rename_still_activates() {
     // Without a compatibility rewrite every relay connection in an
     // already-saved patchbay silently stopped reconnecting.
     let patchbay = relay_patchbay("FL", pw_graph_core::RELAY_SINK_NODE_NAME, "FL");
-    let mut driver = InMemoryDriver::new(relay_graph());
+    let mut driver = DemoDriver::new(relay_graph());
     let report = patchbay.activate(&mut driver, false, false).unwrap();
     assert_eq!(report.connected, 1);
 
@@ -700,7 +704,7 @@ fn a_legacy_fl_rule_for_an_ordinary_card_is_not_rewritten() {
     // The rewrite is scoped to the relay nodes: a normal card whose ports
     // really are named `FL` must still resolve to its own pins.
     let patchbay = relay_patchbay("FL", "alsa_output.pci-0000_00", "FL");
-    let mut driver = InMemoryDriver::new(relay_graph());
+    let mut driver = DemoDriver::new(relay_graph());
     assert_eq!(
         patchbay
             .activate(&mut driver, false, false)
@@ -798,7 +802,7 @@ fn dynamic_application_graph(
 fn reconcile_now(
     reconciler: &mut PatchbayReconciler,
     patchbay: &Patchbay,
-    driver: &mut InMemoryDriver,
+    driver: &mut DemoDriver,
     now: Instant,
     exclusive: bool,
     auto_disconnect: bool,
@@ -815,7 +819,7 @@ fn reconciler_restores_a_recreated_application_stream() {
     let old = dynamic_application_graph(10, 20, 100, "Browser stream", 30, 40);
     let mut patchbay = Patchbay::new("dynamic");
     patchbay.add_graph_connection(&old, PortId(20), PortId(40), true);
-    let mut driver = InMemoryDriver::new(old);
+    let mut driver = DemoDriver::new(old);
     driver.connect(PortId(20), PortId(40)).unwrap();
 
     let recreated = dynamic_application_graph(300, 455, 800, "Browser stream", 600, 655);
@@ -838,7 +842,7 @@ fn reconciler_coalesces_registry_bursts_and_never_duplicates_a_route() {
     let graph = dynamic_application_graph(10, 20, 100, "Browser stream", 30, 40);
     let mut patchbay = Patchbay::new("dynamic");
     patchbay.add_graph_connection(&graph, PortId(20), PortId(40), true);
-    let mut driver = InMemoryDriver::new(graph);
+    let mut driver = DemoDriver::new(graph);
     let now = Instant::now();
     let mut reconciler = PatchbayReconciler::new();
     for offset in [0, 20, 40, 60] {
@@ -894,7 +898,7 @@ fn missing_endpoint_stays_pending_without_mutating_the_graph() {
         .unwrap()
         .ports
         .clear();
-    let mut driver = InMemoryDriver::new(current);
+    let mut driver = DemoDriver::new(current);
     let mut reconciler = PatchbayReconciler::new();
     let report = reconcile_now(
         &mut reconciler,
@@ -923,7 +927,7 @@ fn node_then_ports_is_retried_after_the_next_graph_generation() {
         .unwrap()
         .ports
         .clear();
-    let mut driver = InMemoryDriver::new(partial);
+    let mut driver = DemoDriver::new(partial);
     let mut reconciler = PatchbayReconciler::new();
     let first = reconcile_now(
         &mut reconciler,
@@ -968,7 +972,7 @@ fn equal_application_candidates_are_reported_ambiguous() {
     current
         .ports
         .insert(PortId(456), second.ports[&PortId(456)].clone());
-    let mut driver = InMemoryDriver::new(current);
+    let mut driver = DemoDriver::new(current);
     let mut reconciler = PatchbayReconciler::new();
     let report = reconcile_now(
         &mut reconciler,
@@ -988,7 +992,7 @@ fn transient_backend_failure_uses_bounded_exponential_retry() {
     let graph = dynamic_application_graph(10, 20, 100, "Browser stream", 30, 40);
     let mut patchbay = Patchbay::new("dynamic");
     patchbay.add_graph_connection(&graph, PortId(20), PortId(40), true);
-    let mut driver = InMemoryDriver::new(graph);
+    let mut driver = DemoDriver::new(graph);
     driver.fail_connect_of(PortId(20), PortId(40));
     let mut reconciler = PatchbayReconciler::new();
     let mut now = Instant::now();
@@ -1025,7 +1029,7 @@ fn deleting_a_saved_rule_prevents_reconciliation_from_recreating_it() {
     let input = graph.port_key(PortId(40)).unwrap();
     let mut patchbay = Patchbay::new("dynamic");
     patchbay.add_graph_connection(&graph, PortId(20), PortId(40), true);
-    let mut driver = InMemoryDriver::new(graph);
+    let mut driver = DemoDriver::new(graph);
     let mut reconciler = PatchbayReconciler::new();
     reconcile_now(
         &mut reconciler,
@@ -1127,7 +1131,7 @@ fn exclusive_reconciliation_settles_without_oscillation() {
         .unwrap();
     let mut patchbay = Patchbay::new("exclusive");
     patchbay.add_graph_connection(&graph, PortId(20), PortId(40), true);
-    let mut driver = InMemoryDriver::new(extra);
+    let mut driver = DemoDriver::new(extra);
     driver.connect(PortId(20), PortId(40)).unwrap();
     driver.connect(PortId(60), PortId(61)).unwrap();
     let mut reconciler = PatchbayReconciler::new();
@@ -1200,7 +1204,7 @@ fn one_shot_exclusive_activation_does_not_remove_links_for_waiting_rules() {
             PortType::Audio,
         ))
         .unwrap();
-    let mut driver = InMemoryDriver::new(current);
+    let mut driver = DemoDriver::new(current);
     driver.connect(PortId(60), PortId(61)).unwrap();
 
     let report = patchbay.activate(&mut driver, true, false).unwrap();
@@ -1217,7 +1221,7 @@ fn repeated_application_recreation_does_not_accumulate_routes_or_stale_ids() {
     let first = dynamic_application_graph(10, 20, 100, "Browser stream", 30, 40);
     let mut patchbay = Patchbay::new("dynamic");
     patchbay.add_graph_connection(&first, PortId(20), PortId(40), true);
-    let mut driver = InMemoryDriver::new(first);
+    let mut driver = DemoDriver::new(first);
     let mut reconciler = PatchbayReconciler::new();
     let mut now = Instant::now();
     for generation in 0..100_u64 {
@@ -1239,7 +1243,7 @@ fn repeated_application_recreation_does_not_accumulate_routes_or_stale_ids() {
 
 #[test]
 fn video_links_round_trip_through_xml_with_video_types() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let first = driver
         .create_video_filter(VideoFilterRequest {
             instance_id: "persist-a".into(),
@@ -1274,7 +1278,7 @@ fn video_links_round_trip_through_xml_with_video_types() {
     assert_eq!(connection.input_name, "video_in");
 
     // Activation resolves the persisted names/types against the graph.
-    let mut fresh = InMemoryDriver::demo();
+    let mut fresh = DemoDriver::demo();
     let fresh_first = fresh
         .create_video_filter(VideoFilterRequest {
             instance_id: "persist-a".into(),

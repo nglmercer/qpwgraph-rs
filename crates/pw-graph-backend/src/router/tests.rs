@@ -428,6 +428,32 @@ fn device_backlog_adjusts_the_next_block_and_preserves_the_held_frame() {
 }
 
 #[test]
+fn returning_to_unity_drift_drains_staging_before_direct_mixing() {
+    let mut core = core();
+    add_source(&mut core, 1, MONO, (1..=12).map(|x| x as f32).collect());
+    let (sink, mut drain) = super::endpoints::ring_sink(MONO, 12);
+    core.add_sink(SinkId(1), Box::new(sink)).unwrap();
+    core.set_routes(&[RouteSpec::direct(RouteId(1), SourceId(1), SinkId(1))])
+        .unwrap();
+
+    // Four frames in a twelve-frame ring slow down the next block. Keep two
+    // frames so that after the next write the ring is exactly half full.
+    core.process();
+    assert_eq!(drain.pull(&mut [0.0; 2]), 2);
+    core.process();
+    assert_eq!(core.metrics(RouteId(1)).unwrap().queue_depth, 1);
+    assert_eq!(drain.pull(&mut [0.0; 6]), 6);
+
+    core.process();
+    let metrics = core.metrics(RouteId(1)).unwrap();
+    assert_eq!(metrics.clock_drift_ppm, 0.0);
+    assert_eq!(metrics.queue_depth, 0);
+    let mut output = [0.0; 5];
+    assert_eq!(drain.pull(&mut output), 5);
+    assert_eq!(output, [8.0, 9.0, 10.0, 11.0, 12.0]);
+}
+
+#[test]
 fn the_conversion_ratio_is_reported_in_the_route_diagnostics() {
     let mut core = core();
     add_source(&mut core, 1, MONO_HALF_RATE, vec![0.1; 4]);
@@ -845,11 +871,14 @@ fn a_rejected_route_table_leaves_the_previous_one_running() {
 
     let error = core
         .set_routes(&[
-            RouteSpec::direct(RouteId(1), SourceId(1), SinkId(1)),
+            RouteSpec::direct(RouteId(3), SourceId(1), SinkId(1)),
             RouteSpec::direct(RouteId(2), SourceId(2), SinkId(99)),
         ])
         .expect_err("sink 99 does not exist");
     assert_eq!(error, RouterError::UnknownSink(SinkId(99)));
+    assert!(core.metrics(RouteId(3)).is_none());
+    assert!(core.meter(RouteId(3)).is_none());
+    assert!(core.source_meter(RouteId(3)).is_none());
 
     core.process();
 
@@ -1013,6 +1042,36 @@ fn a_lost_destination_stops_its_route_and_is_named_in_the_report() {
         core.metrics(RouteId(1)).expect("the route exists").fault,
         RouteFault::DeviceLost
     );
+}
+
+#[test]
+fn sink_loss_tracks_only_its_contributors_after_a_reroute() {
+    let mut core = core();
+    for id in 1..=3 {
+        add_source(&mut core, id, MONO, vec![0.25; 4]);
+    }
+    let (sink, _) = CaptureSink::lost(MONO);
+    core.add_sink(SinkId(1), Box::new(sink)).unwrap();
+    let healthy = add_sink(&mut core, 2, MONO);
+    let direct = |id, sink| RouteSpec::direct(RouteId(id), SourceId(id), SinkId(sink));
+    let mut split = direct(2, 2);
+    split
+        .branches
+        .push(BranchSpec::to(vec![DestinationSpec::new(SinkId(1))]));
+    core.set_routes(&[direct(1, 2), split, direct(3, 1)])
+        .unwrap();
+    assert_eq!(core.process().lost, vec![RouteId(2), RouteId(3)]);
+    assert_eq!(recorded(&healthy), vec![0.5; 4]);
+    assert!(matches!(
+        core.remove_sink(SinkId(1)),
+        Err(RouterError::StillRouted(RouteId(2)))
+    ));
+
+    core.set_routes(&[direct(3, 2), direct(1, 1)]).unwrap();
+    assert_eq!(core.process().lost, vec![RouteId(1)]);
+    core.set_routes(&[direct(3, 2)]).unwrap();
+    assert!(core.remove_sink(SinkId(1)).is_ok());
+    assert!(core.process().lost.is_empty());
 }
 
 #[test]
@@ -1236,3 +1295,6 @@ fn the_frame_clock_advances_by_one_block_per_cycle() {
     core.process();
     assert_eq!(core.frame_clock(), 8);
 }
+
+mod buffer;
+mod resample;

@@ -2,7 +2,7 @@
 //!
 //! Two jobs. The first is the ring-backed pair, [`RingSource`] and
 //! [`RingSink`], which is how a real device attaches: the WASAPI capture
-//! thread owns a [`RingProducer`] and the router owns a [`RingSource`], so
+//! thread owns a [`SampleWriter`] and the router owns a [`RingSource`], so
 //! neither ever blocks the other and neither knows the other's clock. The
 //! second is the deterministic pair, [`BufferSource`] and [`CaptureSink`],
 //! which is how the routing semantics are tested without a driver at all --
@@ -11,9 +11,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::buffer::{ring, RingConsumer, RingProducer};
 use super::engine::{AudioSink, AudioSource, Backlog, SinkWrite, SourceRead, StreamHealth};
 use super::format::AudioFormat;
+use qpw_audio::{sample_ring, SampleReader, SampleWriter};
 
 #[cfg(any(target_os = "windows", test))]
 pub(super) const ENDPOINT_PCM: qpw_audio::pcm::PcmFormat = qpw_audio::pcm::PcmFormat::F32Le;
@@ -21,7 +21,7 @@ pub(super) const ENDPOINT_PCM: qpw_audio::pcm::PcmFormat = qpw_audio::pcm::PcmFo
 /// A source fed by another thread through a bounded ring.
 pub struct RingSource {
     format: AudioFormat,
-    consumer: RingConsumer,
+    consumer: SampleReader,
     /// Set by the producing side when its device goes away, so the router
     /// stops the route instead of treating a dead device as a quiet one.
     lost: Arc<std::sync::atomic::AtomicBool>,
@@ -46,7 +46,7 @@ impl RingSource {
 
 /// The writing end of a [`RingSource`], held by the device thread.
 pub struct RingSourceFeed {
-    producer: RingProducer,
+    producer: SampleWriter,
     lost: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -89,7 +89,7 @@ impl RingSourceFeed {
 /// router, and it is fixed here: §19.2 forbids a queue that grows to hide a
 /// stalled consumer.
 pub fn ring_source(format: AudioFormat, capacity_frames: usize) -> (RingSource, RingSourceFeed) {
-    let (producer, consumer) = ring(format.samples(capacity_frames));
+    let (producer, consumer) = sample_ring(format.samples(capacity_frames));
     let lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
     (
         RingSource {
@@ -222,13 +222,13 @@ impl AudioSource for RingSource {
 /// A sink that hands audio to another thread through a bounded ring.
 pub struct RingSink {
     format: AudioFormat,
-    producer: RingProducer,
+    producer: SampleWriter,
     lost: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The reading end of a [`RingSink`], held by the device thread.
 pub struct RingSinkDrain {
-    consumer: RingConsumer,
+    consumer: SampleReader,
     lost: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -263,7 +263,7 @@ impl RingSinkDrain {
 
 /// Create a ring-backed sink and the drain that empties it.
 pub fn ring_sink(format: AudioFormat, capacity_frames: usize) -> (RingSink, RingSinkDrain) {
-    let (producer, consumer) = ring(format.samples(capacity_frames));
+    let (producer, consumer) = sample_ring(format.samples(capacity_frames));
     let lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
     (
         RingSink {

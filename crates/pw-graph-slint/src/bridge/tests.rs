@@ -42,7 +42,7 @@ pub(super) fn demo_application() -> Application {
     let (source, status) = ApplicationDriver::new(&args, MeterPolicy::Disabled, &i18n);
     let config = AppConfig::default();
     let mut view = UiGraphState::from_config(&config);
-    let snapshot = view.snapshot(source.graph(), &config);
+    let snapshot = view.snapshot(source.driver().graph(), &config);
     Application {
         source,
         commands: pw_graph_command::CommandStack::new(),
@@ -126,6 +126,7 @@ fn advanced_pin_connections_reach_demo_backend_in_both_directions() {
     connect_pin_pair(&mut application, output, input);
     assert!(application
         .source
+        .driver()
         .graph()
         .links
         .values()
@@ -170,12 +171,19 @@ fn delete_removes_the_selected_connection() {
     let output = application.view.ids.port(pw_graph_core::PortId(1)).unwrap();
     let input = application.view.ids.port(pw_graph_core::PortId(3)).unwrap();
     connect_pin_pair(&mut application, output, input);
-    let link = *application.source.graph().links.keys().next().unwrap();
+    let link = *application
+        .source
+        .driver()
+        .graph()
+        .links
+        .keys()
+        .next()
+        .unwrap();
     application.view.selected_links.insert(link);
 
     delete_selected_connections(&mut application);
 
-    assert!(application.source.graph().links.is_empty());
+    assert!(application.source.driver().graph().links.is_empty());
     assert!(application.view.selected_links.is_empty());
     assert_eq!(application.toast_message, "Removed 1 connection(s)");
     assert!(!application.toast_error);
@@ -201,7 +209,7 @@ fn easy_connections_create_all_matching_demo_channels() {
         0,
     );
 
-    assert_eq!(application.source.graph().links.len(), 2);
+    assert_eq!(application.source.driver().graph().links.len(), 2);
     assert!(application.toast_message.contains("created 2 connection"));
     assert!(channels_are_paired_straight(&application));
 }
@@ -221,7 +229,7 @@ fn easy_drop_accepts_the_visible_pin_margin() {
 
     easy_connect_nodes(&mut application, source, pin_edge_x, pin_y, 0);
 
-    assert_eq!(application.source.graph().links.len(), 2);
+    assert_eq!(application.source.driver().graph().links.len(), 2);
     assert!(application.toast_message.contains("created 2 connection"));
 }
 
@@ -247,7 +255,7 @@ fn easy_port_drag_connects_when_released_on_the_target_body() {
 
     easy_connect_from_pin(&mut application, source_pin, target_x, target_y);
 
-    assert_eq!(application.source.graph().links.len(), 2);
+    assert_eq!(application.source.driver().graph().links.len(), 2);
     assert!(application.toast_message.contains("created 2 connection"));
     assert!(!application.toast_error);
     assert!(channels_are_paired_straight(&application));
@@ -265,7 +273,7 @@ fn two_pin_clicks_connect_without_holding_the_pointer() {
     handle_link_requested(&mut application, input, input);
 
     assert_eq!(application.pending_connection_pin, None);
-    assert_eq!(application.source.graph().links.len(), 1);
+    assert_eq!(application.source.driver().graph().links.len(), 1);
     assert_eq!(application.toast_message, "Connection created");
     assert!(!application.toast_error);
 }
@@ -281,7 +289,7 @@ fn two_pin_clicks_group_channels_in_easy_mode() {
     handle_link_requested(&mut application, input, input);
 
     assert_eq!(application.pending_connection_pin, None);
-    assert_eq!(application.source.graph().links.len(), 2);
+    assert_eq!(application.source.driver().graph().links.len(), 2);
     assert!(application.toast_message.contains("created 2 connection"));
     assert!(!application.toast_error);
     assert!(channels_are_paired_straight(&application));
@@ -430,21 +438,49 @@ fn draft_parameter_model_is_kept_in_place_during_slider_updates() {
     assert_eq!(model.row_data(0).expect("reduction row").value, 35.0);
 }
 
-#[test]
-fn effect_parameter_model_is_kept_in_place_during_slider_updates() {
-    let mut application = demo_application();
-    application
-        .source
-        .create_effect_node(pw_graph_backend::EffectNodeRequest {
-            instance_id: "stable-effect".into(),
+fn create_demo_gate(application: &mut Application, id: &str) -> pw_graph_backend::EffectInstance {
+    use pw_graph_backend::{EffectCreateRequest, EffectEvent, EffectTarget};
+
+    let driver = application.source.driver_mut();
+    let expected = driver
+        .begin_create_effect(EffectCreateRequest {
+            instance_id: id.into(),
             effect_id: pw_graph_effects::NOISE_GATE_ID.into(),
             module_path: None,
             enabled: true,
-            parameters: std::collections::BTreeMap::new(),
+            parameters: BTreeMap::new(),
             channel_policy: pw_graph_effects::ChannelPolicy::Auto,
-            position: [0.0, 0.0],
+            target: EffectTarget::Standalone {
+                position: [0.0, 0.0],
+            },
         })
-        .expect("demo effect should be created");
+        .expect("queue demo gate");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        for event in driver.poll_effect_events().expect("poll demo gate") {
+            match event {
+                EffectEvent::Ready { ticket, instance } if ticket == expected => return *instance,
+                EffectEvent::Failed { ticket, error } if ticket == expected => {
+                    panic!("demo gate {id} failed: {error}")
+                }
+                EffectEvent::Cancelled { ticket } if ticket == expected => {
+                    panic!("demo gate {id} cancelled")
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out preparing demo gate {id}"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn effect_parameter_model_is_kept_in_place_during_slider_updates() {
+    let mut application = demo_application();
+    create_demo_gate(&mut application, "stable-effect");
     let i18n = application.i18n.clone();
     let initial = super::effects::effect_rows(&application.source, &i18n);
     let model = std::rc::Rc::new(slint::VecModel::from(initial));
@@ -456,6 +492,7 @@ fn effect_parameter_model_is_kept_in_place_during_slider_updates() {
         .expect("nested parameter model") as *const _;
     application
         .source
+        .driver_mut()
         .set_effect_parameter(
             "stable-effect",
             pw_graph_effects::NOISE_GATE_THRESHOLD,
@@ -478,20 +515,10 @@ fn effect_parameter_model_is_kept_in_place_during_slider_updates() {
 #[test]
 fn effect_nodes_stay_canvas_connectable_into_a_recorder() {
     let mut application = demo_application();
-    let effect = application
-        .source
-        .create_effect_node(pw_graph_backend::EffectNodeRequest {
-            instance_id: "canvas-effect".into(),
-            effect_id: pw_graph_effects::NOISE_GATE_ID.into(),
-            module_path: None,
-            enabled: true,
-            parameters: std::collections::BTreeMap::new(),
-            channel_policy: pw_graph_effects::ChannelPolicy::Auto,
-            position: [0.0, 0.0],
-        })
-        .expect("demo effect should be created");
+    let effect = create_demo_gate(&mut application, "canvas-effect");
     let recorder = application
         .source
+        .driver_mut()
         .create_recorder(pw_graph_backend::RecorderCreateRequest::default())
         .expect("demo recorder should be creatable");
 
@@ -508,7 +535,7 @@ fn effect_nodes_stay_canvas_connectable_into_a_recorder() {
         application.source.node_connectable(recorder.node_id),
         "recorder node should offer a connect gesture"
     );
-    let graph = application.source.graph();
+    let graph = application.source.driver().graph();
     for port in [effect.input_port, effect.output_port] {
         let owner = graph.port(port).expect("effect port").node_id;
         assert!(
@@ -531,24 +558,28 @@ fn effect_nodes_stay_canvas_connectable_into_a_recorder() {
     assert_eq!(
         application
             .source
+            .driver()
             .connection_support(pw_graph_core::PortId(1), effect.input_port),
         pw_graph_backend::ConnectionSupport::Route
     );
     assert_eq!(
         application
             .source
+            .driver()
             .connection_support(effect.output_port, recorder.input_port),
         pw_graph_backend::ConnectionSupport::Route
     );
     assert_eq!(
         application
             .source
+            .driver()
             .connection_support(pw_graph_core::PortId(5), recorder.input_port),
         pw_graph_backend::ConnectionSupport::Unsupported
     );
     assert_eq!(
         application
             .source
+            .driver()
             .connection_support(pw_graph_core::PortId(5), pw_graph_core::PortId(3)),
         pw_graph_backend::ConnectionSupport::Unsupported
     );
@@ -834,6 +865,7 @@ fn resolved_drop_is_the_command_position_and_round_trips_through_history() {
         harness
             .application
             .source
+            .driver()
             .graph()
             .node(moving.node_id)
             .unwrap()
@@ -853,6 +885,7 @@ fn resolved_drop_is_the_command_position_and_round_trips_through_history() {
         harness
             .application
             .source
+            .driver()
             .graph()
             .node(moving.node_id)
             .unwrap()
@@ -869,6 +902,7 @@ fn resolved_drop_is_the_command_position_and_round_trips_through_history() {
         harness
             .application
             .source
+            .driver()
             .graph()
             .node(moving.node_id)
             .unwrap()
@@ -1412,7 +1446,7 @@ fn easy_mode_pin_drag_connects_every_channel_of_the_two_groups() {
 
     handle_link_requested(&mut application, capture, playback);
 
-    assert_eq!(application.source.graph().links.len(), 2);
+    assert_eq!(application.source.driver().graph().links.len(), 2);
     assert!(channels_are_paired_straight(&application));
 }
 
@@ -1425,14 +1459,14 @@ fn easy_mode_pin_drag_keeps_the_channels_straight_when_dragged_backwards() {
 
     handle_link_requested(&mut application, playback, capture);
 
-    assert_eq!(application.source.graph().links.len(), 2);
+    assert_eq!(application.source.driver().graph().links.len(), 2);
     assert!(channels_are_paired_straight(&application));
 }
 
 /// Every link joins two ports whose channel suffix is the same, so left
 /// stays left and right stays right.
 fn channels_are_paired_straight(application: &Application) -> bool {
-    let graph = application.source.graph();
+    let graph = application.source.driver().graph();
     graph.links.values().all(|link| {
         let output = graph.port(link.output_port).map(|port| port.name.clone());
         let input = graph.port(link.input_port).map(|port| port.name.clone());
@@ -1458,7 +1492,7 @@ fn an_easy_mode_pin_drag_on_the_canvas_connects_both_channels() {
     harness.sync();
 
     // One grouped pin at each end, two channels, two links.
-    assert_eq!(harness.application.source.graph().links.len(), 2);
+    assert_eq!(harness.application.source.driver().graph().links.len(), 2);
     assert!(channels_are_paired_straight(&harness.application));
     assert_eq!(rows_of(&harness.links).len(), 2);
 }
@@ -1499,7 +1533,7 @@ fn easy_mode_selects_and_disconnects_a_grouped_edge_as_one_action() {
         UiEvent::Action("delete-selection".into()),
     );
 
-    assert!(harness.application.source.graph().links.is_empty());
+    assert!(harness.application.source.driver().graph().links.is_empty());
     assert!(harness.application.view.selected_links.is_empty());
     assert_eq!(harness.application.toast_message, "Removed 2 connection(s)");
 }
@@ -1523,7 +1557,7 @@ fn an_easy_mode_card_drag_on_the_canvas_connects_both_channels() {
     }
     harness.sync();
 
-    assert_eq!(harness.application.source.graph().links.len(), 2);
+    assert_eq!(harness.application.source.driver().graph().links.len(), 2);
     assert!(channels_are_paired_straight(&harness.application));
 }
 
@@ -1570,7 +1604,7 @@ fn toggling_to_easy_mode_enables_body_connect() {
     harness.sync();
 
     assert_eq!(
-        harness.application.source.graph().links.len(),
+        harness.application.source.driver().graph().links.len(),
         2,
         "links created after toggling to easy"
     );
@@ -1726,7 +1760,7 @@ fn pump_path_connects_body_to_body_after_toggling_to_easy() {
     );
 
     assert_eq!(
-        application.borrow().source.graph().links.len(),
+        application.borrow().source.driver().graph().links.len(),
         2,
         "links created"
     );
@@ -1750,7 +1784,7 @@ fn body_drag_released_on_a_target_pin_still_connects_the_whole_group() {
     harness.sync();
 
     assert_eq!(
-        harness.application.source.graph().links.len(),
+        harness.application.source.driver().graph().links.len(),
         2,
         "drop on a pin fills the whole group"
     );

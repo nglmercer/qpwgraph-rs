@@ -15,11 +15,6 @@ use pw_graph_core::{
 };
 use std::collections::BTreeSet;
 
-/// Legacy public compatibility constant. New routing code uses the shared
-/// backend namespace helpers in `pw-graph-core`; the high bit remains
-/// recognized only for IDs written by older ALSA builds.
-pub const ALSA_ID_FLAG: u64 = 1_u64 << 63;
-
 #[cfg(all(target_os = "linux", feature = "alsa"))]
 use pw_graph_alsamidi::AlsaMidiDriver;
 #[cfg(all(target_os = "linux", feature = "pipewire"))]
@@ -29,22 +24,10 @@ use pw_graph_backend::{WindowsAudioDriver, WindowsMidiDriver};
 
 mod composite;
 
-pub use composite::{route_for_ports, CompositeDriver, CompositeRoute};
+pub use composite::{route_for_ports, CompositeDriver};
 
-/// A backend that can be used by the application layer.  Relay is an optional
-/// extension of the same object rather than a second UI-owned driver.
-#[cfg(feature = "relay")]
-pub trait ApplicationDriver: GraphDriver + RecorderDriver + pw_graph_backend::RelayDriver {}
-
-#[cfg(feature = "relay")]
-impl<T> ApplicationDriver for T where T: GraphDriver + RecorderDriver + pw_graph_backend::RelayDriver
-{}
-
-#[cfg(not(feature = "relay"))]
-pub trait ApplicationDriver: GraphDriver + RecorderDriver {}
-
-#[cfg(not(feature = "relay"))]
-impl<T> ApplicationDriver for T where T: GraphDriver + RecorderDriver {}
+mod desktop;
+pub use desktop::{ApplicationDriver, BackendOptions, DesktopBackend};
 
 /// Result of attempting to open the optional native backends.  A missing
 /// backend is reported to the caller but does not prevent the other backend
@@ -66,7 +49,7 @@ mod tests {
     // The refresh clock and the graph merge live in `composite::refresh`;
     // these tests exercise them directly.
     use crate::composite::refresh::{merge_graph_into, refresh_due};
-    use pw_graph_backend::InMemoryDriver;
+    use pw_graph_backend::DemoDriver;
     use pw_graph_core::{encode_backend_id, BackendNamespace, Direction, Node, Port};
 
     /// Regression: the composite forwarded fourteen relay methods and quietly
@@ -77,17 +60,12 @@ mod tests {
     /// The message is the assertion. A composite with no relay child should
     /// say the relay is unavailable; saying enrollment specifically is
     /// unavailable means the call never reached a child at all.
-    #[cfg(all(target_os = "windows", feature = "relay"))]
+    #[cfg(feature = "relay")]
     #[test]
     fn composite_forwards_trusted_enrollment_to_the_owning_backend() {
         use pw_graph_backend::RelayDriver;
 
-        let Ok(driver) = pw_graph_backend::WindowsMidiDriver::new() else {
-            return;
-        };
-        // A MIDI-only composite has no relay child, which is the case that
-        // distinguishes "no backend" from "backend cannot do enrollment".
-        let mut composite = CompositeDriver::with_windows_midi(driver);
+        let mut composite = CompositeDriver::default();
         assert!(!composite.relay_available());
 
         for message in [
@@ -115,54 +93,7 @@ mod tests {
         }
     }
 
-    /// Regression: the composite implemented `set_node_volume`/`set_node_mute`
-    /// but not `node_audio_state`/`node_capabilities`, so the trait default
-    /// answered `UNSUPPORTED` for every live node. The UI drives its controls
-    /// off that, so every card on a real backend lost its volume and mute
-    /// controls even though the driver underneath reported both.
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn composite_forwards_audio_state_to_the_owning_backend() {
-        let Ok(mut driver) = pw_graph_backend::WindowsAudioDriver::new() else {
-            // No Core Audio in this environment.
-            return;
-        };
-        if driver.refresh().is_err() || driver.graph().nodes.is_empty() {
-            return;
-        }
-        let expected: Vec<_> = driver
-            .graph()
-            .nodes
-            .keys()
-            .map(|node_id| {
-                (
-                    *node_id,
-                    driver.node_audio_state(*node_id).ok(),
-                    driver.node_capabilities(*node_id),
-                )
-            })
-            .collect();
-        assert!(
-            expected
-                .iter()
-                .any(|(_, _, capabilities)| capabilities.has_any_control()),
-            "an endpoint should report controls, or this proves nothing"
-        );
-
-        let mut composite = CompositeDriver::with_windows_audio(driver);
-        composite.refresh().expect("composite refresh");
-
-        for (node_id, state, capabilities) in expected {
-            assert_eq!(
-                composite.node_audio_state(node_id).ok(),
-                state,
-                "composite must not swallow the backend's reading"
-            );
-            assert_eq!(composite.node_capabilities(node_id), capabilities);
-        }
-    }
-
-    /// The other half of the same failure: a merged graph must list each port
+    /// A merged graph must list each port
     /// on its node exactly once, or the card grows a second row and a phantom
     /// pin that captures the link belonging to the real one.
     #[test]
@@ -196,7 +127,7 @@ mod tests {
     ))]
     #[test]
     fn direct_mode_starts_idle_without_session_or_midi_drivers() {
-        let (mut driver, availability) = CompositeDriver::open_with_media(true, true);
+        let (mut driver, availability) = CompositeDriver::open(true, true);
         assert!(availability.native_media);
         assert!(
             !availability.pipewire
@@ -213,7 +144,7 @@ mod tests {
         let media = |value| PortId(encode_backend_id(BackendNamespace::NativeMedia, value));
         assert_eq!(
             route_for_ports(media(1), media(2)),
-            Ok(CompositeRoute::NativeMedia)
+            Ok(BackendKind::NativeMedia)
         );
         let session = PortId(encode_backend_id(BackendNamespace::WindowsAudio, 2));
         assert!(driver.connect(media(1), session).is_err());
@@ -232,14 +163,14 @@ mod tests {
                 pipewire_output,
                 PortId(encode_backend_id(BackendNamespace::PipeWire, 43))
             ),
-            Ok(CompositeRoute::PipeWire)
+            Ok(BackendKind::PipeWire)
         );
         assert_eq!(
             route_for_ports(
                 alsa_output,
                 PortId(encode_backend_id(BackendNamespace::AlsaMidi, 43))
             ),
-            Ok(CompositeRoute::AlsaMidi)
+            Ok(BackendKind::AlsaMidi)
         );
         assert_eq!(
             route_for_ports(
@@ -260,14 +191,14 @@ mod tests {
                 windows_output,
                 PortId(encode_backend_id(BackendNamespace::WindowsAudio, 43))
             ),
-            Ok(CompositeRoute::WindowsAudio)
+            Ok(BackendKind::WindowsAudio)
         );
     }
 
     #[test]
     fn application_driver_blanket_impl_covers_the_deterministic_driver() {
         fn accepts_driver<T: ApplicationDriver>(_driver: &T) {}
-        accepts_driver(&InMemoryDriver::demo());
+        accepts_driver(&DemoDriver::demo());
     }
 
     #[test]

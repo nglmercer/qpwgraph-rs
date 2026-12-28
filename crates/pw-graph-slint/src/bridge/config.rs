@@ -81,7 +81,7 @@ pub(crate) fn read_window_state(window: &MainWindow, application: &mut Applicati
         relay_transport_from_index(window.get_relay_transport_index()).into();
     #[cfg(feature = "relay")]
     {
-        let send_options = application.source.relay_send_sources();
+        let send_options = application.source.driver().relay_send_sources();
         #[cfg(target_os = "windows")]
         let send_options = if application.config.windows.enable_process_loopback {
             send_options
@@ -91,7 +91,7 @@ pub(crate) fn read_window_state(window: &MainWindow, application: &mut Applicati
                 .filter(|choice| !choice.id.starts_with("application:"))
                 .collect()
         };
-        let receive_options = application.source.relay_receive_sinks();
+        let receive_options = application.source.driver().relay_receive_sinks();
         let mut send_changed = false;
         let mut receive_changed = false;
         #[cfg(target_os = "windows")]
@@ -123,20 +123,22 @@ pub(crate) fn read_window_state(window: &MainWindow, application: &mut Applicati
             application.config.relay_receive_sink = selected;
         }
 
-        if application.source.relay_available()
+        if application.source.driver().relay_available()
             && (!application.relay_route_preferences_applied || send_changed || receive_changed)
         {
             if let Err(error) = application
                 .source
+                .driver_mut()
                 .relay_set_send_source(relay_send_source(&application.config.relay_send_source))
             {
-                application.status = application.tf("relay.error", &[("error", error)]);
+                application.status = application.tf("relay.error", &[("error", error.to_string())]);
             }
             if let Err(error) = application
                 .source
+                .driver_mut()
                 .relay_set_receive_sink(relay_receive_sink(&application.config.relay_receive_sink))
             {
-                application.status = application.tf("relay.error", &[("error", error)]);
+                application.status = application.tf("relay.error", &[("error", error.to_string())]);
             }
         }
         application.relay_route_preferences_applied = true;
@@ -146,7 +148,10 @@ pub(crate) fn read_window_state(window: &MainWindow, application: &mut Applicati
     if meter_policy != application.source.meter_policy() {
         application.config.audio_meters = meter_policy.as_str().into();
         if let Err(error) = application.source.set_meter_policy(meter_policy) {
-            application.status = application.tf("status.meter_policy_failed", &[("error", error)]);
+            application.status = application.tf(
+                "status.meter_policy_failed",
+                &[("error", error.to_string())],
+            );
         } else {
             application.meters.clear();
             application.status = application.tf(
@@ -297,12 +302,14 @@ fn sync_config(application: &mut Application) {
     // Rebuilding every layout map only to discover nothing changed was a
     // persistent background cost on every pump. The fingerprint covers every
     // input `write_to_config` reads, so an idle tick skips it entirely.
-    let fingerprint =
-        crate::model::layout_inputs_fingerprint(&application.view, application.source.graph());
+    let fingerprint = crate::model::layout_inputs_fingerprint(
+        &application.view,
+        application.source.driver().graph(),
+    );
     if fingerprint != application.config_layout_fingerprint {
         application
             .view
-            .write_to_config(application.source.graph(), &mut application.config);
+            .write_to_config(application.source.driver().graph(), &mut application.config);
         application.config_layout_fingerprint = fingerprint;
     }
 }

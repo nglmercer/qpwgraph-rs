@@ -20,7 +20,10 @@ The code is split into focused crates:
 - `pw-graph-config`: TOML settings, compatibility preservation, and native
   platform configuration paths.
 - `pw-graph-i18n`: localized message catalogs.
-- `pw-graph-app-core`: framework-neutral composite application driver.
+- `pw-graph-app-core` selects and composes the desktop drivers.
+- `pw-graph-ui-protocol` defines WebSocket requests and snapshots.
+- `pw-graph-ui-service` runs the graph for WebSocket clients.
+- `pw-graph-video` associates frames with graph timing, effects and previews.
 - `pw-graph-app`: canonical Slint application shell and UI bridge.
 - `pw-graph-utils`: shared helpers — atomic file writes, hex, string-enum
   macros — depended on across the workspace.
@@ -37,15 +40,23 @@ builds and never replaces the user-mode router.
 
 ## Layering
 
-The `pw-graph-app-core` crate owns the framework-neutral composite backend
-boundary; the canonical `pw-graph-app` bridge owns application commands,
-patchbay synchronization, effects, relay, configuration, metering policy, and
-persistence. The Slint shell displays that state and sends intents through the
-bridge.
+Both frontends call [`DesktopBackend::open`](../crates/pw-graph-app-core/src/desktop.rs)
+with the same `BackendOptions`. The returned `ApplicationDriver` gives
+commands and patchbay reconciliation direct access to the selected driver.
+Slint keeps window state, localization and user preferences in its bridge.
+The WebSocket [service](../crates/pw-graph-ui-service/src/service.rs) keeps
+request handling, reconciliation, snapshots and relay events on one owner
+thread. Socket threads exchange owned messages with that thread.
 
-The practical consequence: anything that a second frontend would also need
-belongs in `pw-graph-app-core` or below, and anything that only makes sense
-for the Slint shell belongs in `pw-graph-app`.
+| Change | Implementation |
+| --- | --- |
+| Graph, metering, effects, recording or relay contracts | [Backend API](../crates/pw-graph-backend/src/api) |
+| Route a graph mutation or schedule a device scan | [Composite driver](../crates/pw-graph-app-core/src/composite) |
+| Open a direct device or a preview window | [Native workers](../crates/pw-graph-backend/src/native) |
+| Validate the route table or process one audio block | [Audio engine](../crates/pw-graph-backend/src/router/engine) |
+| Drain a recorder or recover an unfinished WAV file | [Recorder](../crates/pw-graph-backend/src/router/recorder) |
+| Publish a session graph | [PipeWire](../crates/pw-graph-backend/src/pipewire) and [Windows](../crates/pw-graph-backend/src/windows/driver) |
+| Simulate devices, effects or a recorder | [Demo driver](../crates/pw-graph-backend/src/demo) |
 
 ## Shared audio and video
 
@@ -83,9 +94,15 @@ its link on refresh. An unsupported format or failed open leaves the previous
 connections intact. Direct access is built on x86-64 and ARM64 Linux and
 Windows. The backend crate exposes it through its `native-media` feature.
 
-The WebSocket service keeps drivers on the owner thread. Socket threads
-exchange owned requests and responses over channels, so platform objects
-stay on their creating thread.
+Each driver owns its links and runtime objects. The composite routes mutations
+by backend namespace and keeps one refresh deadline per driver. The service
+looks up recorder nodes by recorder ID on each snapshot because saving a
+recording can replace its PipeWire node.
+
+Both frontends pass a local relay mode and generation to the driver. The
+transport boundary derives the one-way peer roles and compatibility fields.
+The session driver handles a resolved mode once and the composite publishes
+the resulting graph.
 
 ### Synthetic checks
 
@@ -95,9 +112,11 @@ router, open failures, fan-out, mixing, mute, meter policy, device removal
 and preview shutdown.
 
 ```sh
-cargo xtask test -p pw-graph-backend -p pw-graph-video --features native-media --lib --locked
-cargo xtask test -p pw-graph-app-core --no-default-features --locked direct_mode_starts_idle
-cargo xtask test -p pw-graph-ui-service --locked owner_reconciles
+cargo xtask test -p pw-graph-backend -p pw-graph-video --features native-media --lib --locked -- native:: router:: demo:: filters:: preview::
+cargo xtask test -p pw-graph-backend --test parity_contract --test effect_nodes --locked
+cargo xtask test -p pw-graph-app-core --no-default-features --lib --locked
+cargo xtask test -p pw-graph-ui-service --locked -- --test-threads=1
+cargo xtask test -p pw-graph-app --bin qpwgraph-rs --locked -- source::tests:: bridge::tests:: --test-threads=1
 ```
 
 These checks do not establish physical latency, camera compatibility,
@@ -113,8 +132,15 @@ override its non-realtime `prepare_instance` hook for model or module-backed
 resources. `EffectComponentManager` runs those hooks on a small bounded loader
 pool and emits ticketed progress/ready/failure events.
 
-PipeWire activates a prepared processor only after `Ready`, then publishes the
-filter and performs any link replacement. `EffectProcessor::process` remains a
+Slint, the service and the demo backend use `EffectCreateRequest` for both
+standalone nodes and insertions. `begin_create_effect` returns a ticket.
+The service associates each ticket with the requesting socket and request
+ID so it can handle other clients while preparation runs. A driver activates
+the processor, performs any link replacement, then reports `Ready`. The
+composite updates its graph before publishing that event so a caller can
+read the new ports and position immediately.
+
+`EffectProcessor::process` remains a
 synchronous, preallocated realtime interface. Model loading, module
 initialization, filesystem access, waits, and worker joins stay outside the
 audio callback; Hush additionally sends deferred worker joins to a bounded

@@ -51,9 +51,8 @@ qpw-audio = { git = "https://github.com/nglmercer/qpw-media.git", rev = "69a6b4c
 qpw-video = { git = "https://github.com/nglmercer/qpw-media.git", rev = "69a6b4c7b542378cb60af4d45ffc1680ff7e9f11" }
 qpw-native = { git = "https://github.com/nglmercer/qpw-media.git", rev = "69a6b4c7b542378cb60af4d45ffc1680ff7e9f11" }
 qpw-devices = { git = "https://github.com/nglmercer/qpw-media.git", rev = "69a6b4c7b542378cb60af4d45ffc1680ff7e9f11" }
-anyhow = "1.0"
 base64 = "0.22"
-slint = { version = "=1.17.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-skia", "renderer-software"] }
+slint = { version = "=1.17.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software"] }
 slint-build = "=1.17.1"
 rfd = "0.15"
 quick-xml = "0.41"

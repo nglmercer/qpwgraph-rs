@@ -64,12 +64,10 @@ impl AudioFormat {
     }
 }
 
-/// The graph and portable mixer use the same interleaved channel layouts.
-pub use qpw_audio::dsp::ChannelMap;
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use qpw_audio::dsp::ChannelMap;
 
     #[test]
     fn a_format_converts_between_frames_and_samples() {

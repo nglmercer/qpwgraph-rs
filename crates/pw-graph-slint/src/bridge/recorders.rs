@@ -3,8 +3,8 @@
 
 use super::app::Application;
 use pw_graph_backend::{
-    AudioFormat, RecorderCreateRequest, RecorderId, RecorderInstance, RecorderResult,
-    RecorderState, RecorderStatus,
+    AudioFormat, BackendResult, RecorderCreateRequest, RecorderId, RecorderInstance,
+    RecorderResult, RecorderState, RecorderStatus,
 };
 use pw_graph_config::{config_dir, RecordingSaveMode};
 use pw_graph_core::NodeId;
@@ -45,7 +45,7 @@ fn format_from_config(application: &Application) -> Result<AudioFormat, String> 
 }
 
 pub(crate) fn create_recorder(application: &mut Application) {
-    if !application.source.supports_recorders() {
+    if !application.source.driver().supports_recorders() {
         application.status = application.t("status.recorders_unavailable");
         return;
     }
@@ -63,7 +63,7 @@ pub(crate) fn create_recorder(application: &mut Application) {
         recording_dir: Some(recording_directory(application)),
         capacity_frames: RecorderCreateRequest::default().capacity_frames,
     };
-    match application.source.create_recorder(request) {
+    match application.source.driver_mut().create_recorder(request) {
         Ok(instance) => {
             let id = instance.id;
             application.recorders.insert(id, instance);
@@ -72,7 +72,8 @@ pub(crate) fn create_recorder(application: &mut Application) {
             application.mark_patchbay_graph_dirty();
         }
         Err(error) => {
-            application.status = application.tf("status.recorder_failed", &[("error", error)]);
+            application.status =
+                application.tf("status.recorder_failed", &[("error", error.to_string())]);
         }
     }
 }
@@ -140,7 +141,7 @@ pub(crate) fn poll_recordings(application: &mut Application) -> bool {
             changed |= refresh_recorder_instance(application, id).unwrap_or(false);
             continue;
         }
-        match application.source.poll_recording(id) {
+        match application.source.driver_mut().poll_recording(id) {
             Ok(Some(result)) => {
                 update_instance_from_result(application, id, &result);
                 changed = true;
@@ -149,11 +150,12 @@ pub(crate) fn poll_recordings(application: &mut Application) -> bool {
                 }
             }
             Ok(None) => {
-                if let Ok(status) = application.source.recorder_status(id) {
+                if let Ok(status) = application.source.driver().recorder_status(id) {
                     changed |= update_instance_status(application, id, status);
                 }
             }
             Err(error) => {
+                let error = error.to_string();
                 if let Some(instance) = application.recorders.get_mut(&id) {
                     instance.status.state = RecorderState::Error;
                     instance.status.error = Some(error.clone());
@@ -301,7 +303,7 @@ pub(crate) fn record_for_node(application: &mut Application, rendered_id: i32) {
     let Some(id) = recorder_id_for_node(application, rendered_id) else {
         return;
     };
-    match application.source.start_recording(id) {
+    match application.source.driver_mut().start_recording(id) {
         Ok(()) => {
             if refresh_recorder_instance(application, id).is_err() {
                 if let Some(instance) = application.recorders.get_mut(&id) {
@@ -314,6 +316,7 @@ pub(crate) fn record_for_node(application: &mut Application, rendered_id: i32) {
                 application.tf("status.recorder_started", &[("id", id.to_string())]);
         }
         Err(error) => {
+            let error = error.to_string();
             if let Some(instance) = application.recorders.get_mut(&id) {
                 instance.status.state = RecorderState::Error;
                 instance.status.error = Some(error.clone());
@@ -330,14 +333,15 @@ pub(crate) fn stop_for_node(application: &mut Application, rendered_id: i32) {
     if application.pending_recorder_stops.contains(&id) {
         return;
     }
-    match application.source.request_stop_recording(id) {
+    match application.source.driver_mut().request_stop_recording(id) {
         Ok(()) => {
             application.pending_recorder_stops.insert(id);
             application.status =
                 application.tf("status.recorder_stopping", &[("id", id.to_string())]);
         }
         Err(error) => {
-            application.status = application.tf("status.recorder_failed", &[("error", error)]);
+            application.status =
+                application.tf("status.recorder_failed", &[("error", error.to_string())]);
         }
     }
 }
@@ -372,8 +376,10 @@ fn finish_recording(application: &mut Application, id: RecorderId) {
         match pw_graph_backend::router::unique_recording_path(&directory, &stem, "wav") {
             Ok(path) => {
                 if let Err(error) = save_recording_to(application, id, &path) {
-                    application.status =
-                        application.tf("status.recorder_save_failed", &[("error", error)]);
+                    application.status = application.tf(
+                        "status.recorder_save_failed",
+                        &[("error", error.to_string())],
+                    );
                 }
             }
             Err(error) => {
@@ -402,8 +408,10 @@ fn finish_recording(application: &mut Application, id: RecorderId) {
             Some(path) => {
                 if let Err(error) = save_recording_to(application, id, &ensure_wav_extension(path))
                 {
-                    application.status =
-                        application.tf("status.recorder_save_failed", &[("error", error)]);
+                    application.status = application.tf(
+                        "status.recorder_save_failed",
+                        &[("error", error.to_string())],
+                    );
                 }
             }
             None => {
@@ -429,18 +437,21 @@ fn save_recording_to(
     application: &mut Application,
     id: RecorderId,
     destination: &Path,
-) -> Result<(), String> {
-    let destination = destination.to_owned();
-    if let Err(error) = application.source.save_recording(id, &destination) {
+) -> BackendResult<()> {
+    if let Err(error) = application
+        .source
+        .driver_mut()
+        .save_recording(id, destination)
+    {
         if let Some(instance) = application.recorders.get_mut(&id) {
-            instance.status.error = Some(error.clone());
+            instance.status.error = Some(error.to_string());
         }
         return Err(error);
     }
     if refresh_recorder_instance(application, id).is_err() {
         if let Some(instance) = application.recorders.get_mut(&id) {
             instance.status.state = RecorderState::Idle;
-            instance.status.final_path = Some(destination.clone());
+            instance.status.final_path = Some(destination.to_owned());
             instance.status.temporary_path = None;
         }
     }
@@ -489,7 +500,10 @@ fn save_recording(application: &mut Application, id: RecorderId) {
         .save_file();
     if let Some(path) = selected {
         if let Err(error) = save_recording_to(application, id, &ensure_wav_extension(path)) {
-            application.status = application.tf("status.recorder_save_failed", &[("error", error)]);
+            application.status = application.tf(
+                "status.recorder_save_failed",
+                &[("error", error.to_string())],
+            );
         }
     } else {
         application.status = application.t("status.recorder_save_cancelled");
@@ -497,7 +511,7 @@ fn save_recording(application: &mut Application, id: RecorderId) {
 }
 
 fn discard_recording(application: &mut Application, id: RecorderId) {
-    match application.source.discard_recording(id) {
+    match application.source.driver_mut().discard_recording(id) {
         Ok(()) => {
             application.pending_recorder_stops.remove(&id);
             if refresh_recorder_instance(application, id).is_err() {
@@ -507,7 +521,8 @@ fn discard_recording(application: &mut Application, id: RecorderId) {
             application.mark_patchbay_graph_dirty();
         }
         Err(error) => {
-            application.status = application.tf("status.recorder_failed", &[("error", error)]);
+            application.status =
+                application.tf("status.recorder_failed", &[("error", error.to_string())]);
         }
     }
 }
@@ -545,11 +560,8 @@ fn update_instance_status(
     true
 }
 
-fn refresh_recorder_instance(
-    application: &mut Application,
-    id: RecorderId,
-) -> Result<bool, String> {
-    let instance = application.source.recorder_instance(id)?;
+fn refresh_recorder_instance(application: &mut Application, id: RecorderId) -> BackendResult<bool> {
+    let instance = application.source.driver().recorder_instance(id)?;
     let changed = application.recorders.get(&id) != Some(&instance);
     application.recorders.insert(id, instance);
     Ok(changed)

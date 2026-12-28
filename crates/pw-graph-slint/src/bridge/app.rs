@@ -332,7 +332,7 @@ impl Application {
         }
         match self.patchbay_reconciler.reconcile_if_due(
             &self.patchbay,
-            &mut self.source,
+            self.source.driver_mut(),
             self.config.patchbay_exclusive,
             self.config.patchbay_auto_disconnect,
             Instant::now(),
@@ -367,21 +367,22 @@ impl Application {
     /// cache; typed application/effect identity plus role/channel is the
     /// durable selector, with names as the compatibility fallback.
     pub(crate) fn live_connection_keys(&self) -> Vec<(PortKey, PortKey)> {
-        self.source
-            .graph()
+        let driver = self.source.driver();
+        let graph = driver.graph();
+        graph
             .links
             .values()
-            .filter(|link| self.source.is_link_mutable(link.id))
+            .filter(|link| driver.is_link_mutable(link.id))
             .filter_map(|link| {
-                self.source
-                    .graph()
+                graph
                     .port_key(link.output_port)
-                    .zip(self.source.graph().port_key(link.input_port))
+                    .zip(graph.port_key(link.input_port))
             })
             .collect()
     }
 
     pub(crate) fn sync_patchbay_connections(&mut self) {
+        let graph = self.source.driver().graph();
         for (output, input) in self.live_connection_keys() {
             if self
                 .manually_suppressed_patchbay
@@ -390,14 +391,14 @@ impl Application {
             {
                 continue;
             }
-            let Some(output_id) = self.source.graph().resolve_port_key(&output) else {
+            let Some(output_id) = graph.resolve_port_key(&output) else {
                 continue;
             };
-            let Some(input_id) = self.source.graph().resolve_port_key(&input) else {
+            let Some(input_id) = graph.resolve_port_key(&input) else {
                 continue;
             };
             self.patchbay.add_graph_connection(
-                self.source.graph(),
+                graph,
                 output_id,
                 input_id,
                 self.config.patchbay_auto_pin,

@@ -8,11 +8,10 @@ authors.workspace = true
 # published to crates.io.
 publish = false
 [features]
-default = ["in-memory"]
-in-memory = []
+default = []
 # Direct device access is selected explicitly by the application.
 native-media = ["dep:qpw-devices", "dep:qpw-native", "dep:qpw-video"]
-pipewire = ["dep:pipewire"]
+pipewire = ["dep:pipewire", "dep:serde_json"]
 relay = ["dep:pw-graph-relay"]
 wasm = ["pw-graph-effects/wasm"]
 # Live XDG ScreenCast portal access via ashpd (Linux only). The app enables
@@ -30,17 +29,15 @@ screencast = ["dep:ashpd", "dep:pollster", "dep:async-io", "dep:futures-util"]
 [dependencies]
 qpw-audio.workspace = true
 pw-graph-core = { path = "../pw-graph-core" }
-pw-graph-config = { path = "../pw-graph-config" }
 pw-graph-effects = { path = "../pw-graph-effects" }
 pw-graph-video = { path = "../pw-graph-video" }
 thiserror.workspace = true
-serde_json.workspace = true
-pw-graph-utils = { path = "../pw-graph-utils" }
 # The relay engine (pairing, transport, codec, discovery) is portable; only
 # the audio endpoints that feed it are platform specific.
 pw-graph-relay = { path = "../pw-graph-relay", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+serde_json = { workspace = true, optional = true }
 pipewire = { workspace = true, optional = true }
 ashpd = { version = "0.11", optional = true, default-features = false, features = ["async-std"] }
 pollster = { version = "0.4", optional = true }
@@ -67,8 +64,12 @@ windows = { workspace = true, features = [
     "Win32_UI_Shell_PropertiesSystem",
     "Wdk_System_SystemServices",
 ] }
+pw-graph-config = { path = "../pw-graph-config" }
 windows-core.workspace = true
 sha2.workspace = true
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+serde_json.workspace = true
 
 [target.'cfg(all(target_pointer_width = "64", any(target_arch = "x86_64", target_arch = "aarch64"), any(target_os = "linux", target_os = "windows")))'.dependencies]
 qpw-devices = { workspace = true, optional = true }

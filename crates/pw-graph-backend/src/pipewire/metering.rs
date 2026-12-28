@@ -102,3 +102,263 @@ pub(super) fn process_meter_buffer(stream: &pw::stream::StreamRef, data: &mut Me
         );
     }
 }
+
+/// How long a metering stream outlives the last request for it. Without a
+/// grace period, minimizing and immediately restoring the window would tear
+/// down and rebuild every visible stream.
+const METER_LINGER: Duration = Duration::from_secs(5);
+
+/// Sources expose audio directly. Playback sinks use their monitor.
+fn can_meter(graph: &Graph, state: &RegistryState, node_id: NodeId) -> bool {
+    let Some(node) = graph.node(node_id) else {
+        return false;
+    };
+    let mut has_source = false;
+    let mut has_sink = false;
+    for port_id in &node.ports {
+        let Some(port) = graph.port(*port_id) else {
+            continue;
+        };
+        if port.port_type != PortType::Audio {
+            continue;
+        }
+        has_source |= port.direction.is_source();
+        has_sink |= port.direction.is_sink();
+    }
+    let media_class = state
+        .nodes
+        .get(&native_node_id(node_id))
+        .map(|record| record.media_class.as_str())
+        .unwrap_or_default();
+    is_measurable_audio_node(media_class, has_source, has_sink)
+}
+
+impl PipewireDriver {
+    pub(super) fn is_node_measurable(&self, node_id: NodeId) -> bool {
+        can_meter(&self.graph, &self.state.lock().unwrap(), node_id)
+    }
+
+    /// Check only requested nodes during a UI update. Hold the registry mutex
+    /// for metadata lookups and release it before creating any streams.
+    pub(super) fn wanted_meter_nodes(&self) -> BTreeSet<NodeId> {
+        if self.meter_policy == MeterPolicy::Disabled
+            || (self.meter_policy == MeterPolicy::OnDemand && self.meter_requests.is_empty())
+        {
+            return BTreeSet::new();
+        }
+        let state = self.state.lock().unwrap();
+        let eligible = |&id: &NodeId| can_meter(&self.graph, &state, id);
+        if self.meter_policy == MeterPolicy::OnDemand {
+            self.meter_requests
+                .keys()
+                .copied()
+                .filter(eligible)
+                .collect()
+        } else {
+            self.graph.nodes.keys().copied().filter(eligible).collect()
+        }
+    }
+
+    /// Number of live metering streams. Tests use this to prove that a plain
+    /// launch attaches nothing to the user's audio graph.
+    #[cfg(test)]
+    pub(crate) fn active_meter_count(&self) -> usize {
+        self.meters.len()
+    }
+
+    /// Drop request entries that have outlived [`METER_LINGER`].
+    pub(super) fn expire_meter_requests(&mut self) {
+        let now = Instant::now();
+        self.meter_requests
+            .retain(|_, requested_at| now.saturating_duration_since(*requested_at) < METER_LINGER);
+    }
+
+    pub(super) fn ensure_meters_locked(&mut self) {
+        self.expire_meter_requests();
+        let wanted = self.wanted_meter_nodes();
+        self.apply_meter_set_locked(wanted);
+    }
+
+    pub(super) fn apply_meter_set_locked(&mut self, wanted: BTreeSet<NodeId>) {
+        self.meters.retain(|node_id, _| wanted.contains(node_id));
+
+        let missing: Vec<(NodeId, NodeRecord)> = {
+            let state = self.state.lock().unwrap();
+            wanted
+                .into_iter()
+                .filter(|node_id| !self.meters.contains_key(node_id))
+                .filter_map(|node_id| {
+                    state
+                        .nodes
+                        .get(&native_node_id(node_id))
+                        .map(|record| (node_id, record.clone()))
+                })
+                .collect()
+        };
+        for (node_id, record) in missing {
+            if let Ok(handle) = self.create_meter_locked(node_id, &record) {
+                self.meters.insert(node_id, handle);
+            }
+        }
+    }
+
+    fn create_meter_locked(
+        &self,
+        node_id: NodeId,
+        record: &NodeRecord,
+    ) -> BackendResult<MeterHandle> {
+        let core = self.core()?.clone();
+        // Node names are not unique; the daemon-assigned serial is. Falling back
+        // to the name only matters for objects that predate `object.serial`.
+        let target = record
+            .serial
+            .map(|serial| serial.to_string())
+            .unwrap_or_else(|| record.name.clone());
+        let stream_name = format!("{METER_NODE_PREFIX} {}", node_id.0);
+        let description = format!("Level meter: {}", record.name);
+        let mut properties = pw::properties::properties! {
+            NODE_NAME => stream_name.as_str(),
+            NODE_DESCRIPTION => description.as_str(),
+            MEDIA_TYPE => MEDIA_TYPE_AUDIO,
+            "media.category" => "Capture",
+            "media.role" => "DSP",
+            "media.class" => "Stream/Input/Audio",
+            // Tells the session manager this client only observes. Monitoring
+            // streams are excluded from routing decisions such as switching the
+            // default device or counting active streams on a node.
+            "stream.monitor" => "true",
+            // Passive links never make our stream a driver and never keep the
+            // target awake, so devices can still suspend while we are attached.
+            "node.passive" => "true",
+            // Never let the session manager move us to another node; without
+            // this a meter can silently follow the default device instead.
+            "node.dont-reconnect" => "true",
+            "stream.dont-remix" => "true",
+            "target.object" => target.as_str(),
+        };
+        // A capture stream aimed at a sink must be told to read that sink's
+        // monitor ports. Otherwise the session manager treats it as an ordinary
+        // recording client and routes it to the default *source* -- which would
+        // open the user's microphone instead of metering the sink.
+        if record.media_class.to_ascii_lowercase().contains("sink") {
+            properties.insert("stream.capture.sink", "true");
+        }
+        let stream = pw::stream::Stream::new(&core, &stream_name, properties)
+            .map_err(|error| native_error("PipeWire audio meter stream creation", error))?;
+        let shared = Arc::new(MeterReadingState::default());
+        let listener = stream
+            .add_local_listener_with_user_data(MeterCallbackState {
+                shared: shared.clone(),
+                epoch: self.epoch,
+            })
+            .state_changed(|_, data, _old, new| {
+                data.shared.connected.store(
+                    matches!(new, pw::stream::StreamState::Streaming),
+                    Ordering::Relaxed,
+                );
+            })
+            .param_changed(|_stream, data, id, param| {
+                if id != ParamType::Format.as_raw() {
+                    return;
+                }
+                let Some(param) = param else {
+                    return;
+                };
+                let mut format = AudioInfoRaw::new();
+                if format.parse(param).is_ok() {
+                    data.shared
+                        .format
+                        .store(format.format().as_raw(), Ordering::Relaxed);
+                }
+            })
+            .process(process_meter_buffer)
+            .register()
+            .map_err(|error| native_error("PipeWire audio meter listener", error))?;
+
+        let pod_bytes = audio_format_pod()?;
+        let pod = Pod::from_bytes(&pod_bytes).ok_or_else(|| {
+            BackendError::Native("could not serialize PipeWire audio meter format".into())
+        })?;
+        let mut params = [pod];
+        stream
+            .connect(
+                SpaDirection::Input,
+                None,
+                pw::stream::StreamFlags::AUTOCONNECT
+                    | pw::stream::StreamFlags::MAP_BUFFERS
+                    | pw::stream::StreamFlags::RT_PROCESS
+                    | pw::stream::StreamFlags::DONT_RECONNECT,
+                &mut params,
+            )
+            .map_err(|error| native_error("PipeWire audio meter stream connection", error))?;
+
+        Ok(MeterHandle {
+            _stream: stream,
+            _listener: listener,
+            shared,
+        })
+    }
+}
+
+fn audio_format_pod() -> BackendResult<Vec<u8>> {
+    // Rate and channel count are deliberately left unset: a zeroed field is
+    // omitted from the pod, so the daemon negotiates the node's own values
+    // instead of asking it to resample or reconfigure for the meter.
+    let mut audio_info = AudioInfoRaw::new();
+    audio_info.set_format(AudioFormat::F32LE);
+    let object = pw::spa::pod::Object {
+        type_: pw::spa::utils::SpaTypes::ObjectParamFormat.as_raw(),
+        id: ParamType::EnumFormat.as_raw(),
+        properties: audio_info.into(),
+    };
+    PodSerializer::serialize(Cursor::new(Vec::new()), &Value::Object(object))
+        .map(|success| success.0.into_inner())
+        .map_err(|error| native_error("PipeWire audio format serialization", error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metering_requires_an_audio_source_or_a_playback_monitor() {
+        let mut graph = Graph::default();
+        let mut state = RegistryState::default();
+        let id = NodeId(graph_id(7));
+        graph
+            .add_node(Node::new(id, "node", NodeType::PipeWire))
+            .unwrap();
+        graph
+            .add_port(Port::new(
+                PortId(1),
+                id,
+                "video",
+                Direction::Source,
+                PortType::Video,
+            ))
+            .unwrap();
+        graph
+            .add_port(Port::new(
+                PortId(2),
+                id,
+                "input",
+                Direction::Sink,
+                PortType::Audio,
+            ))
+            .unwrap();
+        assert!(!can_meter(&graph, &state, id));
+        state.nodes.entry(7).or_default().media_class = "Audio/Sink".into();
+        assert!(can_meter(&graph, &state, id));
+        state.nodes.clear();
+        graph
+            .add_port(Port::new(
+                PortId(3),
+                id,
+                "output",
+                Direction::Source,
+                PortType::Audio,
+            ))
+            .unwrap();
+        assert!(can_meter(&graph, &state, id));
+    }
+}

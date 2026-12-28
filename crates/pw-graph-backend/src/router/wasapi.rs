@@ -7,7 +7,7 @@
 //! apartment is a crash waiting for a race.
 //!
 //! The thread and the router never share anything but the bounded ring in
-//! [`super::buffer`]. So a device that stalls cannot stall the router, a
+//! [`qpw_audio::sample_ring`]. So a device that stalls cannot stall the router, a
 //! router that stalls cannot stall the device, and neither has to know the
 //! other's period.
 //!

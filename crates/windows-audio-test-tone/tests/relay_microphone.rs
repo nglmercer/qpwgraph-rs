@@ -28,7 +28,7 @@ mod live {
     use pw_graph_backend::{
         AppRoutePolicy, AudioFlow, AudioRole, ConnectionSupport, EffectCreateRequest, EffectDriver,
         EffectEvent, EffectTarget, GraphDriver, ProcessIdentity, QpwVirtualEndpointRole,
-        RelayCodecKind, RelayDirection, RelayDriver, RelayHostRequest, RelayMode, RelayReceiveSink,
+        RelayCodecKind, RelayDriver, RelayHostRequest, RelayMode, RelayReceiveSink,
         RelaySendSource, RelayTransportPreference, VerifiedAudioPolicyConfig, WindowsAudioDriver,
     };
     use pw_graph_config::{AppConfig, WindowsApplicationRoute};
@@ -3084,8 +3084,6 @@ mod live {
                     codec: RelayCodecKind::Opus,
                     frame_ms: 10,
                     transport: RelayTransportPreference::Auto,
-                    direction: RelayDirection::MobileToDesktop,
-                    direction_generation: 1,
                     mode: RelayMode::Receiver,
                     mode_generation: 1,
                 })

@@ -46,7 +46,7 @@ pub(super) fn bootstrap_application(args: &Args) -> (Rc<RefCell<Application>>, M
     );
     #[cfg(target_os = "windows")]
     source.configure_windows_app_routing(config.windows.experimental_app_routing);
-    restore_node_positions(&mut source, &config);
+    restore_node_positions(source.driver_mut(), &config);
     let patchbay_file = selected_patchbay_path(&config);
     let patchbay_activated = config.patchbay_activated;
     let mut patchbay = Patchbay::load_from(&patchbay_file)
@@ -59,7 +59,7 @@ pub(super) fn bootstrap_application(args: &Args) -> (Rc<RefCell<Application>>, M
     restore_standalone_effects(&mut source, &config, &mut status, &i18n);
     if config.patchbay_activated {
         match patchbay.activate(
-            &mut source,
+            source.driver_mut(),
             config.patchbay_exclusive,
             config.patchbay_auto_disconnect,
         ) {
@@ -81,10 +81,10 @@ pub(super) fn bootstrap_application(args: &Args) -> (Rc<RefCell<Application>>, M
     if !config.patchbay_activated {
         restore_effect_connections(&mut source, &patchbay, &mut status, &i18n);
     }
-    if let Err(error) = source.refresh() {
+    if let Err(error) = source.driver_mut().refresh() {
         status = format!(
             "{status} · {}",
-            i18n.format("status.refresh_failed", &[("error", error)])
+            i18n.format("status.refresh_failed", &[("error", error.to_string())])
         );
     }
     #[cfg(target_os = "windows")]

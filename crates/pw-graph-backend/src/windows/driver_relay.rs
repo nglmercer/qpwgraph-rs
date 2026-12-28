@@ -40,21 +40,7 @@ impl api::RelayDriver for WindowsAudioDriver {
         }
         self.relay_mode = request.mode;
         self.relay_mode_generation = request.mode_generation;
-        let config = Self::relay_config(RelayConfigOptions {
-            device_name: request.device_name,
-            pin: request.pin,
-            port: request.port,
-            codec: request.codec,
-            frame_ms: request.frame_ms,
-            transport: request.transport,
-            direction: request.direction,
-            direction_generation: request.direction_generation,
-            mode: request.mode,
-            mode_generation: request.mode_generation,
-            device_id: request.device_id,
-            trusted_peers: request.trusted_peers,
-            trust_new_peers: request.trust_new_peers,
-        });
+        let config = Self::relay_config(request);
         let devices = self.ensure_relay(config)?;
         devices
             .handle()
@@ -71,58 +57,6 @@ impl api::RelayDriver for WindowsAudioDriver {
         Ok(())
     }
 
-    #[allow(deprecated)]
-    fn relay_connect(
-        &mut self,
-        target: std::net::SocketAddr,
-        pin: &str,
-        direction: api::RelayDirection,
-        direction_generation: u64,
-    ) -> BackendResult<api::RelaySessionId> {
-        self.relay_mode = match direction {
-            api::RelayDirection::MobileToDesktop => api::RelayMode::Receiver,
-            api::RelayDirection::DesktopToMobile => api::RelayMode::Emitter,
-        };
-        self.relay_mode_generation = direction_generation;
-        if self.relay.is_none() {
-            let config = Self::relay_config(RelayConfigOptions {
-                device_name: "qpwgraph-rs".into(),
-                pin: pin.to_owned(),
-                port: 0,
-                codec: api::RelayCodecKind::Opus,
-                frame_ms: 10,
-                transport: api::RelayTransportPreference::Auto,
-                direction,
-                direction_generation,
-                mode: match direction {
-                    api::RelayDirection::MobileToDesktop => api::RelayMode::Receiver,
-                    api::RelayDirection::DesktopToMobile => api::RelayMode::Emitter,
-                },
-                mode_generation: direction_generation,
-                device_id: pw_graph_relay::generate_device_id(),
-                trusted_peers: Vec::new(),
-                trust_new_peers: true,
-            });
-            self.ensure_relay(config)?;
-        }
-        let mut config = self
-            .relay
-            .as_ref()
-            .expect("relay was just created")
-            .handle()
-            .config();
-        config.direction = direction;
-        config.direction_generation = direction_generation;
-        config.mode = self.relay_mode;
-        config.mode_generation = self.relay_mode_generation;
-        let roles = api::desktop_relay_client_roles(direction);
-        config.client_roles = roles;
-        let _ = self.ensure_relay(config.clone())?;
-        let devices = self.relay.as_ref().expect("relay was just created");
-        Ok(devices.handle().connect(target, pin, roles))
-    }
-
-    #[allow(deprecated)]
     fn relay_connect_mode(
         &mut self,
         target: std::net::SocketAddr,
@@ -130,102 +64,10 @@ impl api::RelayDriver for WindowsAudioDriver {
         mode: api::RelayMode,
         generation: u64,
     ) -> BackendResult<api::RelaySessionId> {
-        let direction = match mode {
-            api::RelayMode::Emitter => api::RelayDirection::DesktopToMobile,
-            api::RelayMode::Receiver => api::RelayDirection::MobileToDesktop,
-        };
-        self.relay_mode = mode;
-        self.relay_mode_generation = generation;
-        if self.relay.is_none() {
-            let config = Self::relay_config(RelayConfigOptions {
-                device_name: "qpwgraph-rs".into(),
-                pin: pin.to_owned(),
-                port: 0,
-                codec: api::RelayCodecKind::Opus,
-                frame_ms: 10,
-                transport: api::RelayTransportPreference::Auto,
-                direction,
-                direction_generation: generation,
-                mode,
-                mode_generation: generation,
-                device_id: pw_graph_relay::generate_device_id(),
-                trusted_peers: Vec::new(),
-                trust_new_peers: true,
-            });
-            self.ensure_relay(config)?;
-        }
-        let mut config = self
-            .relay
-            .as_ref()
-            .expect("relay was just created")
-            .handle()
-            .config();
-        config.pin = pin.to_owned();
-        config.direction = direction;
-        config.direction_generation = generation;
-        config.mode = mode;
-        config.mode_generation = generation;
-        config.client_roles = mode.roles();
-        let _ = self.ensure_relay(config)?;
-        let devices = self.relay.as_ref().expect("relay was just created");
+        let devices = self.relay_client(Some(pin), mode, generation)?;
         Ok(devices.handle().connect_mode(target, pin, mode))
     }
 
-    #[allow(deprecated)]
-    fn relay_connect_trusted(
-        &mut self,
-        target: std::net::SocketAddr,
-        peer_id: &str,
-        secret: [u8; 32],
-        direction: api::RelayDirection,
-        direction_generation: u64,
-    ) -> BackendResult<api::RelaySessionId> {
-        self.relay_mode = match direction {
-            api::RelayDirection::MobileToDesktop => api::RelayMode::Receiver,
-            api::RelayDirection::DesktopToMobile => api::RelayMode::Emitter,
-        };
-        self.relay_mode_generation = direction_generation;
-        if self.relay.is_none() {
-            let config = Self::relay_config(RelayConfigOptions {
-                device_name: "qpwgraph-rs".into(),
-                pin: String::new(),
-                port: 0,
-                codec: api::RelayCodecKind::Opus,
-                frame_ms: 10,
-                transport: api::RelayTransportPreference::Auto,
-                direction,
-                direction_generation,
-                mode: match direction {
-                    api::RelayDirection::MobileToDesktop => api::RelayMode::Receiver,
-                    api::RelayDirection::DesktopToMobile => api::RelayMode::Emitter,
-                },
-                mode_generation: direction_generation,
-                device_id: pw_graph_relay::generate_device_id(),
-                trusted_peers: Vec::new(),
-                trust_new_peers: false,
-            });
-            self.ensure_relay(config)?;
-        }
-        let mut config = self
-            .relay
-            .as_ref()
-            .expect("relay was just created")
-            .handle()
-            .config();
-        config.direction = direction;
-        config.direction_generation = direction_generation;
-        config.mode = self.relay_mode;
-        config.mode_generation = self.relay_mode_generation;
-        let roles = api::desktop_relay_client_roles(direction);
-        config.client_roles = roles;
-        let _ = self.ensure_relay(config.clone())?;
-        let devices = self.relay.as_ref().expect("relay was just created");
-        Ok(devices
-            .handle()
-            .connect_trusted(target, peer_id, secret, roles))
-    }
-
-    #[allow(deprecated)]
     fn relay_connect_trusted_mode(
         &mut self,
         target: std::net::SocketAddr,
@@ -234,43 +76,7 @@ impl api::RelayDriver for WindowsAudioDriver {
         mode: api::RelayMode,
         generation: u64,
     ) -> BackendResult<api::RelaySessionId> {
-        let direction = match mode {
-            api::RelayMode::Emitter => api::RelayDirection::DesktopToMobile,
-            api::RelayMode::Receiver => api::RelayDirection::MobileToDesktop,
-        };
-        self.relay_mode = mode;
-        self.relay_mode_generation = generation;
-        if self.relay.is_none() {
-            let config = Self::relay_config(RelayConfigOptions {
-                device_name: "qpwgraph-rs".into(),
-                pin: String::new(),
-                port: 0,
-                codec: api::RelayCodecKind::Opus,
-                frame_ms: 10,
-                transport: api::RelayTransportPreference::Auto,
-                direction,
-                direction_generation: generation,
-                mode,
-                mode_generation: generation,
-                device_id: pw_graph_relay::generate_device_id(),
-                trusted_peers: Vec::new(),
-                trust_new_peers: false,
-            });
-            self.ensure_relay(config)?;
-        }
-        let mut config = self
-            .relay
-            .as_ref()
-            .expect("relay was just created")
-            .handle()
-            .config();
-        config.direction = direction;
-        config.direction_generation = generation;
-        config.mode = mode;
-        config.mode_generation = generation;
-        config.client_roles = mode.roles();
-        let _ = self.ensure_relay(config)?;
-        let devices = self.relay.as_ref().expect("relay was just created");
+        let devices = self.relay_client(None, mode, generation)?;
         Ok(devices
             .handle()
             .connect_trusted_mode(target, peer_id, secret, mode))
@@ -289,15 +95,13 @@ impl api::RelayDriver for WindowsAudioDriver {
             config.transport = transport;
             devices.handle().update_config(config);
         } else {
-            let config = Self::relay_config(RelayConfigOptions {
+            let config = Self::relay_config(api::RelayHostRequest {
                 device_name: "qpwgraph-rs".into(),
                 pin: String::new(),
                 port: 0,
                 codec: api::RelayCodecKind::Opus,
                 frame_ms: 10,
                 transport,
-                direction: api::RelayDirection::MobileToDesktop,
-                direction_generation: 0,
                 mode: self.relay_mode,
                 mode_generation: self.relay_mode_generation,
                 device_id,
@@ -319,36 +123,6 @@ impl api::RelayDriver for WindowsAudioDriver {
             .handle()
             .disconnect(session)
             .map_err(|error| BackendError::native(format!("relay disconnect failed: {error}")))
-    }
-
-    fn relay_offer_direction(
-        &mut self,
-        session: api::RelaySessionId,
-        direction: api::RelayDirection,
-        generation: u64,
-    ) -> BackendResult<()> {
-        let Some(devices) = self.relay.as_ref() else {
-            return Err(BackendError::native("no relay session exists"));
-        };
-        devices
-            .handle()
-            .offer_direction(session, direction, generation)
-            .map_err(|error| BackendError::native(format!("relay direction offer failed: {error}")))
-    }
-
-    fn relay_offer_flow(
-        &mut self,
-        session: api::RelaySessionId,
-        flow: api::RelayFlow,
-        generation: u64,
-    ) -> BackendResult<()> {
-        let Some(devices) = self.relay.as_ref() else {
-            return Err(BackendError::native("no relay session exists"));
-        };
-        devices
-            .handle()
-            .offer_flow(session, flow, generation)
-            .map_err(|error| BackendError::native(format!("relay flow offer failed: {error}")))
     }
 
     fn relay_offer_mode(
@@ -436,9 +210,7 @@ impl api::RelayDriver for WindowsAudioDriver {
                 continue;
             };
             let mut config = config;
-            config.mode = mode;
-            config.mode_generation = generation;
-            config.client_roles = mode.roles();
+            api::apply_relay_mode(&mut config, mode, generation);
             if let Err(error) = self.ensure_relay(config) {
                 events.push(api::RelayEvent::Error {
                     message: format!("could not switch Windows relay endpoint: {error}"),
@@ -450,15 +222,13 @@ impl api::RelayDriver for WindowsAudioDriver {
 
     fn relay_discovery_start(&mut self) -> BackendResult<()> {
         if self.relay.is_none() {
-            let config = Self::relay_config(RelayConfigOptions {
+            let config = Self::relay_config(api::RelayHostRequest {
                 device_name: "qpwgraph-rs".into(),
                 pin: String::new(),
                 port: 0,
                 codec: api::RelayCodecKind::Opus,
                 frame_ms: 10,
                 transport: api::RelayTransportPreference::Auto,
-                direction: api::RelayDirection::MobileToDesktop,
-                direction_generation: 0,
                 mode: self.relay_mode,
                 mode_generation: self.relay_mode_generation,
                 device_id: pw_graph_relay::generate_device_id(),

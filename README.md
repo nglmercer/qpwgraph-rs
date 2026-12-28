@@ -53,12 +53,17 @@ On Linux, xtask automatically uses the `mold` linker when it is available on
 without it, and `--mold`/`--no-mold` force either choice
 (`cargo xtask run --mold`, `cargo xtask test --no-mold`).
 
-On Windows, MSVC Build Tools are required and LLVM is optional. Commands
+For native Windows MSVC builds, install the MSVC Build Tools. LLVM is optional. Commands
 launched through `cargo xtask` automatically use `lld-link` when it is
 available on `PATH`; otherwise Cargo uses the normal MSVC linker. Explicit
 `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER` and
 `CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER` environment overrides always
 take precedence.
+
+Linux and Windows MSVC builds enable both Skia and Slint's software renderer.
+Windows GNU targets use the software renderer so checking the desktop from
+Linux does not require Visual C++ to build Skia. See the
+[synthetic checks](docs/architecture.md#synthetic-checks) for headless tests.
 
 ### Windows application and microphone routing
 

@@ -70,7 +70,7 @@ pub(crate) fn sync_models(
     let backend_profiles = read_backend_profiles(&application.source);
     let video_panels = video_panels_by_node(application);
     let snapshot = application.view.snapshot_with_meters(
-        application.source.graph(),
+        application.source.driver().graph(),
         &application.config,
         &application.meters,
         meter_fallback(&application.source),
@@ -166,13 +166,14 @@ pub(crate) fn sync_models(
     window.set_backend(SharedString::from(backend));
     window.set_has_selected_link(!application.view.selected_links.is_empty());
     window.set_has_selected_node(!application.view.selected_nodes.is_empty());
-    window.set_connections_available(application.source.capabilities().connect);
-    window.set_video_available(application.source.capabilities().video);
+    let driver = application.source.driver();
+    let capabilities = driver.capabilities();
+    window.set_connections_available(capabilities.connect);
+    window.set_video_available(capabilities.video);
     window.set_capture_active(
-        application.source.screen_cast_status().state
-            == pw_graph_backend::video::ScreenCastState::Active,
+        driver.screen_cast_status().state == pw_graph_backend::video::ScreenCastState::Active,
     );
-    window.set_virtual_active(application.source.virtual_display_status().active);
+    window.set_virtual_active(driver.virtual_display_status().active);
     window.set_graph_counts(SharedString::from(application.i18n.format(
         "status.graph_counts",
         &[
@@ -372,7 +373,7 @@ pub(crate) fn sync_models(
     // The effects dialog shows one catalog at a time; without video
     // support the video tab coerces back to audio like the relay tabs do.
     if application.effect_media_tab == EffectMediaTab::Video
-        && !application.source.video_supported()
+        && !application.source.driver().video_supported()
     {
         application.effect_media_tab = EffectMediaTab::Audio;
         window.set_effect_media_tab(EffectMediaTab::Audio.index());
@@ -427,7 +428,7 @@ pub(crate) fn sync_models(
         }
         window.set_effect_selection_index(selected_index);
     } else {
-        let descriptors = application.source.effect_descriptors();
+        let descriptors = application.source.driver().effect_descriptors();
         let selected_index = application
             .effect_selection_id
             .as_deref()
@@ -489,9 +490,9 @@ pub(crate) fn sync_models(
         window.set_redo_history(model);
     }
     window.set_effects_available(if video_tab {
-        application.source.video_supported()
+        application.source.driver().video_supported()
     } else {
-        application.source.supports_effect_nodes()
+        application.source.driver().supports_effect_nodes()
     });
     if let Some(model) = set_window_model_if_changed(
         window.get_relay_rows(),
@@ -501,8 +502,8 @@ pub(crate) fn sync_models(
     }
     #[cfg(feature = "relay")]
     {
-        let relay_status = application.source.relay_status();
-        window.set_relay_available(application.source.relay_available());
+        let relay_status = application.source.driver().relay_status();
+        window.set_relay_available(application.source.driver().relay_available());
         window.set_relay_host_active(relay_status.host_active);
         window.set_relay_host_endpoint(SharedString::from(relay_host_endpoint(
             application,
@@ -675,13 +676,14 @@ fn string_model_if_changed(
 /// This runs once per sync rather than per node per frame; native drivers
 /// answer from a snapshot they refreshed on their own worker.
 fn read_backend_profiles(source: &ApplicationDriver) -> BTreeMap<NodeId, NodeBackendProfile> {
-    source
+    let driver = source.driver();
+    driver
         .graph()
         .nodes
         .keys()
         .map(|node_id| {
-            let state = source.node_audio_state(*node_id).unwrap_or_default();
-            let capabilities = source.node_capabilities(*node_id);
+            let state = driver.node_audio_state(*node_id).unwrap_or_default();
+            let capabilities = driver.node_capabilities(*node_id);
             (
                 *node_id,
                 NodeBackendProfile {
@@ -1020,6 +1022,7 @@ pub(crate) fn string_model(values: impl IntoIterator<Item = String>) -> ModelRc<
 fn relay_send_source_options(application: &Application) -> Vec<(String, String)> {
     let mut options = application
         .source
+        .driver()
         .relay_send_sources()
         .into_iter()
         .map(|endpoint| (endpoint.id, endpoint.name))
@@ -1056,6 +1059,7 @@ fn relay_send_source_options(application: &Application) -> Vec<(String, String)>
 fn relay_receive_sink_options(application: &Application) -> Vec<(String, String)> {
     let mut options = application
         .source
+        .driver()
         .relay_receive_sinks()
         .into_iter()
         .map(|endpoint| (endpoint.id, endpoint.name))

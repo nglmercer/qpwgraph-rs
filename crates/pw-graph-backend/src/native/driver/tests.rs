@@ -9,6 +9,7 @@ use std::{
     io,
     sync::{Arc, Mutex},
     thread,
+    time::{Duration, Instant},
 };
 
 const PREVIEW: &str = "qpw-media Preview";

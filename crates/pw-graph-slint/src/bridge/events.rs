@@ -68,10 +68,11 @@ pub(crate) fn pump(
     let effect_events_changed = poll_effect_events(&mut application);
     let recorder_events_changed = poll_recordings(&mut application);
     poll_video_preview(window, &mut application);
-    let mut graph_changed = application.source.graph_dirty();
+    let mut graph_changed = application.source.driver().graph_dirty();
     if graph_changed || application.last_refresh.elapsed() >= refresh_interval(&application) {
-        if let Err(error) = application.source.refresh_if_needed() {
-            application.status = application.tf("status.refresh_failed", &[("error", error)]);
+        if let Err(error) = application.source.driver_mut().refresh_if_needed() {
+            application.status =
+                application.tf("status.refresh_failed", &[("error", error.to_string())]);
         } else {
             application.last_refresh = Instant::now();
             application.mark_patchbay_graph_dirty();
@@ -136,7 +137,7 @@ const RECONCILE_INTERVAL: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 fn refresh_interval(application: &Application) -> Duration {
-    if application.source.reports_graph_changes() {
+    if application.source.driver().reports_graph_changes() {
         RECONCILE_INTERVAL
     } else {
         POLL_INTERVAL
@@ -308,7 +309,7 @@ pub(crate) fn process_event(window: &MainWindow, application: &mut Application, 
             }
             match application.commands.execute(
                 Box::new(MoveNodesCommand::new(before, after)),
-                &mut application.source,
+                application.source.driver_mut(),
             ) {
                 Ok(()) => {
                     application.view.move_selected(
@@ -330,11 +331,19 @@ pub(crate) fn process_event(window: &MainWindow, application: &mut Application, 
                 let position = position.clamp(0.0, 1.0);
                 // The fader's top of scale is whatever this node accepts, so a
                 // backend clamped at unity never reports a boost it discarded.
-                let max_volume = application.source.node_capabilities(node_id).volume_max;
+                let max_volume = application
+                    .source
+                    .driver()
+                    .node_capabilities(node_id)
+                    .volume_max;
                 let volume = volume_from_track_position(position, max_volume);
                 // The backend owns the value; the next sync reads back whatever
                 // it actually applied, so nothing is cached here.
-                match application.source.set_node_volume(node_id, volume) {
+                match application
+                    .source
+                    .driver_mut()
+                    .set_node_volume(node_id, volume)
+                {
                     Ok(()) => {
                         application.status = application.tf(
                             "status.node_volume_changed",
@@ -342,8 +351,10 @@ pub(crate) fn process_event(window: &MainWindow, application: &mut Application, 
                         );
                     }
                     Err(error) => {
-                        application.status =
-                            application.tf("status.node_control_failed", &[("error", error)])
+                        application.status = application.tf(
+                            "status.node_control_failed",
+                            &[("error", error.to_string())],
+                        )
                     }
                 }
             }
@@ -355,11 +366,16 @@ pub(crate) fn process_event(window: &MainWindow, application: &mut Application, 
                 // toggle mutes it -- the same thing the user just asked for.
                 let muted = !application
                     .source
+                    .driver()
                     .node_audio_state(node_id)
                     .ok()
                     .and_then(|state| state.muted)
                     .unwrap_or(false);
-                match application.source.set_node_mute(node_id, muted) {
+                match application
+                    .source
+                    .driver_mut()
+                    .set_node_mute(node_id, muted)
+                {
                     Ok(()) => {
                         application.status = application.tf(
                             "status.node_mute_changed",
@@ -374,8 +390,10 @@ pub(crate) fn process_event(window: &MainWindow, application: &mut Application, 
                         );
                     }
                     Err(error) => {
-                        application.status =
-                            application.tf("status.node_control_failed", &[("error", error)])
+                        application.status = application.tf(
+                            "status.node_control_failed",
+                            &[("error", error.to_string())],
+                        )
                     }
                 }
             }

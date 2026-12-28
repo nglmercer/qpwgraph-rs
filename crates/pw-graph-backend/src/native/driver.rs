@@ -14,10 +14,7 @@ use pw_graph_core::{
     NodeType, Port, PortId, PortType,
 };
 use qpw_devices::{Device, Kind};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::{Duration, Instant},
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 type Inventory = BTreeMap<PortId, (Kind, Device)>;
 
@@ -50,7 +47,6 @@ pub struct MediaDriver {
     router: Option<RouterThread>,
     workers: BTreeMap<PortId, Worker>,
     next_id: u64,
-    scanned: Option<Instant>,
     policy: MeterPolicy,
     requested: BTreeSet<NodeId>,
 }
@@ -71,7 +67,6 @@ impl MediaDriver {
             router: None,
             workers: BTreeMap::new(),
             next_id: 1,
-            scanned: None,
             policy: MeterPolicy::default(),
             requested: BTreeSet::new(),
         }
@@ -150,7 +145,6 @@ impl MediaDriver {
         self.graph = graph;
         self.inventory = inventory;
         self.controls = controls;
-        self.scanned = Some(Instant::now());
         Ok(())
     }
 
@@ -336,17 +330,6 @@ impl GraphDriver for MediaDriver {
     fn refresh(&mut self) -> BackendResult<Vec<Node>> {
         self.reap()?;
         self.scan()?;
-        Ok(self.graph.nodes.values().cloned().collect())
-    }
-
-    fn refresh_if_needed(&mut self) -> BackendResult<Vec<Node>> {
-        if self
-            .scanned
-            .is_none_or(|last| last.elapsed() >= Duration::from_secs(2))
-        {
-            return self.refresh();
-        }
-        self.reap()?;
         Ok(self.graph.nodes.values().cloned().collect())
     }
 
