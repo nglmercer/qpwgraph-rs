@@ -1,8 +1,7 @@
 use crate::model::node_layout_key;
 use crate::model::{ConnectMode, MediaFilter};
 use pw_graph_command::{DisconnectAllCommand, MoveNodesCommand};
-use pw_graph_core::{decode_backend_local_id, decode_backend_namespace, NodeAppearance};
-use std::fmt::Write as FmtWrite;
+use pw_graph_core::NodeAppearance;
 use std::time::Instant;
 
 use super::app::Application;
@@ -30,20 +29,75 @@ use super::MainWindow;
 
 pub(crate) fn handle_action(window: &MainWindow, application: &mut Application, action: &str) {
     match action {
-        "refresh" => match application.source.refresh() {
-            Ok(()) => {
+        "refresh" => match application.source.driver_mut().refresh() {
+            Ok(_) => {
                 application.last_refresh = Instant::now();
                 application.status = application.tf(
                     "status.refreshed",
-                    &[("count", application.source.graph().nodes.len().to_string())],
+                    &[(
+                        "count",
+                        application.source.driver().graph().nodes.len().to_string(),
+                    )],
                 );
             }
             Err(error) => {
-                application.status = application.tf("status.refresh_failed", &[("error", error)]);
+                application.status =
+                    application.tf("status.refresh_failed", &[("error", error.to_string())]);
             }
         },
         "zoom-in" => application.view.zoom = (application.view.zoom * 1.1).clamp(0.35, 2.5),
         "zoom-out" => application.view.zoom = (application.view.zoom / 1.1).clamp(0.35, 2.5),
+        "zoom-reset" => application.view.zoom = 1.0,
+        "zoom-fit" => {
+            // Fit the visible nodes in the viewport: screen = world * zoom +
+            // pan, so the pan centers the world bounding box once the zoom
+            // makes it smaller than the canvas on both axes.
+            let viewport_width = window.get_canvas_width_();
+            let viewport_height = window.get_canvas_height_();
+            let nodes = &application.snapshot.nodes;
+            if viewport_width > 1.0 && viewport_height > 1.0 && !nodes.is_empty() {
+                let (mut min_x, mut min_y) = (f32::MAX, f32::MAX);
+                let (mut max_x, mut max_y) = (f32::MIN, f32::MIN);
+                for node in nodes {
+                    min_x = min_x.min(node.position[0]);
+                    min_y = min_y.min(node.position[1]);
+                    max_x = max_x.max(node.position[0] + node.width);
+                    max_y = max_y.max(node.position[1] + node.height);
+                }
+                let margin = 48.0;
+                let world_w = (max_x - min_x).max(1.0);
+                let world_h = (max_y - min_y).max(1.0);
+                let zoom = ((viewport_width - margin * 2.0) / world_w)
+                    .min((viewport_height - margin * 2.0) / world_h)
+                    .clamp(0.35, 2.5);
+                application.view.zoom = zoom;
+                application.view.pan = [
+                    viewport_width / 2.0 - (min_x + max_x) / 2.0 * zoom,
+                    viewport_height / 2.0 - (min_y + max_y) / 2.0 * zoom,
+                ];
+            }
+        }
+        "select-all" => {
+            let snapshot = application.snapshot.clone();
+            application.view.select_all_nodes(&snapshot);
+            application.status = application.tf(
+                "status.selected_count",
+                &[("count", application.view.selected_nodes.len().to_string())],
+            );
+        }
+        "select-none" => {
+            application.view.clear_selection();
+            application.status = application.t("status.selection_cleared");
+        }
+        "invert-selection" => {
+            let snapshot = application.snapshot.clone();
+            application.view.invert_node_selection(&snapshot);
+            application.status = application.tf(
+                "status.selected_count",
+                &[("count", application.view.selected_nodes.len().to_string())],
+            );
+        }
+        "link-selected" => super::connections::link_selected_nodes(application),
         "toggle-thumbnail" => {
             application.view.thumbnail_mode = !application.view.thumbnail_mode;
             application.status = application.t("status.thumbnail_changed");
@@ -78,7 +132,7 @@ pub(crate) fn handle_action(window: &MainWindow, application: &mut Application, 
             );
         }
         "toggle-connect-mode" => {
-            if !application.source.capabilities().connect {
+            if !application.source.driver().capabilities().connect {
                 application.status = application.t("status.connections_unavailable");
                 return;
             }
@@ -105,14 +159,13 @@ pub(crate) fn handle_action(window: &MainWindow, application: &mut Application, 
             }
         }
         "arrange" => {
-            let before: Vec<_> = application
-                .source
-                .graph()
+            let graph = application.source.driver().graph();
+            let before: Vec<_> = graph
                 .nodes
                 .values()
                 .map(|node| (node.id, node.position))
                 .collect();
-            let defaults = application.source.graph().default_node_positions();
+            let defaults = graph.default_node_positions();
             let after: Vec<_> = before
                 .iter()
                 .map(|(node, position)| (*node, defaults.get(node).copied().unwrap_or(*position)))
@@ -129,13 +182,13 @@ pub(crate) fn handle_action(window: &MainWindow, application: &mut Application, 
             if before != after {
                 match application.commands.execute(
                     Box::new(MoveNodesCommand::new(before, after)),
-                    &mut application.source,
+                    application.source.driver_mut(),
                 ) {
                     Ok(()) => {
-                        let _ = application.source.refresh();
+                        let _ = application.source.driver_mut().refresh();
                         application
                             .view
-                            .adopt_backend_positions(application.source.graph());
+                            .adopt_backend_positions(application.source.driver().graph());
                         application.status =
                             application.tf("status.arranged", &[("count", moved.to_string())]);
                     }
@@ -193,6 +246,31 @@ pub(crate) fn handle_action(window: &MainWindow, application: &mut Application, 
         "node-appearance-reset-name" => window.set_node_editor_custom_name("".into()),
         "node-appearance-reset-color" => window.set_node_editor_color("".into()),
         "node-appearance-save" => save_node_appearance(window, application),
+        "node-appearance-port-selected" => {
+            if let Some(node_id) = application.view.selected_nodes.iter().next().copied() {
+                if let Some(node) = application.source.driver().graph().node(node_id) {
+                    let index = window.get_node_editor_port_index();
+                    let graph = application.source.driver().graph();
+                    let ports: Vec<_> =
+                        node.ports.iter().filter_map(|id| graph.port(*id)).collect();
+                    if let Some(port) = ports.get(index.max(0) as usize) {
+                        let key = format!(
+                            "{}
+{}",
+                            crate::model::node_layout_key(node),
+                            port.name
+                        );
+                        let custom = application
+                            .config
+                            .port_custom_names
+                            .get(&key)
+                            .cloned()
+                            .unwrap_or_default();
+                        window.set_node_editor_port_custom_name(custom.into());
+                    }
+                }
+            }
+        }
         "relay" => {
             let show = !window.get_show_relay();
             window.set_show_relay(show);
@@ -224,7 +302,7 @@ pub(crate) fn handle_action(window: &MainWindow, application: &mut Application, 
         "relay-host-stop" => stop_relay_host(application),
         "toggle-statusbar" => window.set_show_statusbar(!window.get_show_statusbar()),
         "reset-audio" => {
-            application.source.reset_meters();
+            let _ = application.source.driver_mut().reset_audio_config();
             application.meters.clear();
             application.status = application.t("status.audio_monitoring_reset");
         }
@@ -233,38 +311,25 @@ pub(crate) fn handle_action(window: &MainWindow, application: &mut Application, 
         "delete-selection" => delete_selection(application),
         "disconnect-node" => disconnect_selected_node(application),
         "disconnect-all" => {
-            if !application.source.capabilities().disconnect {
+            if !application.source.driver().capabilities().disconnect {
                 application.status = application.t("status.connections_unavailable");
                 return;
             }
-            let count = application
-                .source
+            let driver = application.source.driver();
+            let count = driver
                 .graph()
                 .links
                 .values()
-                .filter(|link| application.source.is_link_mutable(link.id))
+                .filter(|link| driver.is_link_mutable(link.id))
                 .count();
             if count == 0 {
                 application.status = application.t("status.no_links");
                 return;
             }
-            let keys = application
-                .source
-                .graph()
-                .links
-                .values()
-                .filter(|link| application.source.is_link_mutable(link.id))
-                .filter_map(|link| {
-                    application
-                        .source
-                        .graph()
-                        .port_key(link.output_port)
-                        .zip(application.source.graph().port_key(link.input_port))
-                })
-                .collect::<Vec<_>>();
+            let keys = application.live_connection_keys();
             match application.commands.execute(
                 Box::new(DisconnectAllCommand::new()),
-                &mut application.source,
+                application.source.driver_mut(),
             ) {
                 Ok(()) => {
                     application.view.clear_selection();
@@ -282,7 +347,7 @@ pub(crate) fn handle_action(window: &MainWindow, application: &mut Application, 
         }
         "undo" => {
             let before = application.live_connection_keys();
-            let changed = match application.commands.undo(&mut application.source) {
+            let changed = match application.commands.undo(application.source.driver_mut()) {
                 Ok(true) => {
                     application.status = application.t("status.undo_complete");
                     true
@@ -297,11 +362,11 @@ pub(crate) fn handle_action(window: &MainWindow, application: &mut Application, 
                     false
                 }
             };
-            let _ = application.source.refresh();
+            let _ = application.source.driver_mut().refresh();
             if changed {
                 application
                     .view
-                    .adopt_backend_positions(application.source.graph());
+                    .adopt_backend_positions(application.source.driver().graph());
             }
             let after = application.live_connection_keys();
             for pair in before.iter().filter(|pair| !after.contains(pair)) {
@@ -312,7 +377,7 @@ pub(crate) fn handle_action(window: &MainWindow, application: &mut Application, 
         }
         "redo" => {
             let before = application.live_connection_keys();
-            let changed = match application.commands.redo(&mut application.source) {
+            let changed = match application.commands.redo(application.source.driver_mut()) {
                 Ok(true) => {
                     application.status = application.t("status.redo_complete");
                     true
@@ -327,11 +392,11 @@ pub(crate) fn handle_action(window: &MainWindow, application: &mut Application, 
                     false
                 }
             };
-            let _ = application.source.refresh();
+            let _ = application.source.driver_mut().refresh();
             if changed {
                 application
                     .view
-                    .adopt_backend_positions(application.source.graph());
+                    .adopt_backend_positions(application.source.driver().graph());
             }
             let after = application.live_connection_keys();
             for pair in before.iter().filter(|pair| !after.contains(pair)) {
@@ -457,67 +522,16 @@ fn open_node_identity_diagnostics(window: &MainWindow, application: &mut Applica
         application.status = application.t("status.select_node_before_debug");
         return;
     };
-    let graph = application.source.graph();
+    let graph = application.source.driver().graph();
     let Some(node) = graph.node(node_id) else {
         application.status = application.t("status.select_node_before_debug");
         return;
     };
-    let identity = node.matching_identity();
-    let namespace = decode_backend_namespace(node.id.0);
-    let mut report = String::new();
-    let _ = writeln!(report, "Node identity diagnostics");
-    let _ = writeln!(report, "graph_id={}", node.id.0);
-    let _ = writeln!(report, "backend={namespace:?}");
-    let _ = writeln!(
-        report,
-        "current_global_id={}",
-        decode_backend_local_id(node.id.0)
-    );
-    let _ = writeln!(report, "node_type={:?}", node.node_type);
-    let _ = writeln!(report, "node.name={}", node.name);
-    let _ = writeln!(report, "node.description={:?}", identity.description);
-    let _ = writeln!(report, "object.serial={:?}", identity.object_serial);
-    let _ = writeln!(report, "client.id={:?}", identity.client_id);
-    let _ = writeln!(report, "client.name={:?}", identity.client_name);
-    let _ = writeln!(report, "client.api={:?}", identity.client_api);
-    let _ = writeln!(report, "application.id={:?}", identity.application_id);
-    let _ = writeln!(report, "application.name={:?}", identity.application_name);
-    let _ = writeln!(
-        report,
-        "application.process.binary={:?}",
-        identity.process_binary
-    );
-    let _ = writeln!(report, "media.role={:?}", identity.media_role);
-    let _ = writeln!(report, "media.name={:?}", identity.media_name);
-    let _ = writeln!(report, "object.path={:?}", identity.object_path);
-    let _ = writeln!(
-        report,
-        "effect.instance_id={:?}",
-        identity.effect_instance_id
-    );
-    let _ = writeln!(report, "\nPorts:");
-    for port_id in &node.ports {
-        let Some(port) = graph.port(*port_id) else {
-            continue;
-        };
-        let _ = writeln!(
-            report,
-            "  graph_id={} current_global_id={} name={} channel={:?} direction={:?} type={:?}",
-            port.id.0,
-            decode_backend_local_id(port.id.0),
-            port.name,
-            port.channel,
-            port.direction,
-            port.port_type,
-        );
-        if let Some(key) = graph.port_key(port.id) {
-            let _ = writeln!(
-                report,
-                "    selector_resolution={}",
-                graph.endpoint_resolution_explanation(&key.selector())
-            );
-        }
-    }
+    let Ok(report) =
+        pw_graph_app_core::diagnostics::node_report(application.source.driver(), node_id)
+    else {
+        return;
+    };
     application.node_debug_name = node.name.clone();
     application.node_debug_report = report;
     window.set_show_node_diagnostics(true);
@@ -543,14 +557,14 @@ fn delete_selection(application: &mut Application) {
         .collect::<Vec<_>>();
     if !recorder_ids.is_empty() {
         for id in recorder_ids {
-            match application.source.remove_recorder(id) {
+            match application.source.driver_mut().remove_recorder(id) {
                 Ok(()) => {
                     application.recorders.remove(&id);
                     application.pending_recorder_stops.remove(&id);
                 }
                 Err(error) => {
                     application.status =
-                        application.tf("status.recorder_failed", &[("error", error)]);
+                        application.tf("status.recorder_failed", &[("error", error.to_string())]);
                     return;
                 }
             }
@@ -567,6 +581,7 @@ fn delete_selection(application: &mut Application) {
         .filter_map(|node_id| {
             application
                 .source
+                .driver()
                 .effect_instances()
                 .into_iter()
                 .find(|effect| effect.node_id == *node_id)
@@ -704,7 +719,7 @@ fn open_node_appearance(window: &MainWindow, application: &mut Application) {
         application.status = application.t("status.select_node_for_appearance");
         return;
     };
-    let Some(node) = application.source.graph().node(node_id) else {
+    let Some(node) = application.source.driver().graph().node(node_id) else {
         application.status = application.t("status.node_not_found");
         return;
     };
@@ -721,6 +736,33 @@ fn open_node_appearance(window: &MainWindow, application: &mut Application) {
             .unwrap_or_default()
             .into(),
     );
+    // Port rename mirrors upstream: one row per real port of the node, keyed
+    // by the stable layout identity so the label survives restarts.
+    let node_key = crate::model::node_layout_key(node);
+    let graph = application.source.driver().graph();
+    let port_names: Vec<slint::SharedString> = node
+        .ports
+        .iter()
+        .filter_map(|id| graph.port(*id))
+        .map(|port| port.name.clone().into())
+        .collect();
+    let model = std::rc::Rc::new(slint::VecModel::from(port_names));
+    window.set_node_editor_port_names(slint::ModelRc::from(model));
+    window.set_node_editor_port_index(if node.ports.is_empty() { -1 } else { 0 });
+    let first_custom = node
+        .ports
+        .first()
+        .and_then(|id| graph.port(*id))
+        .and_then(|port| {
+            application.config.port_custom_names.get(&format!(
+                "{}
+{}",
+                node_key, port.name
+            ))
+        })
+        .cloned()
+        .unwrap_or_default();
+    window.set_node_editor_port_custom_name(first_custom.into());
     window.set_show_node_editor(true);
 }
 
@@ -729,7 +771,7 @@ fn save_node_appearance(window: &MainWindow, application: &mut Application) {
         application.status = application.t("status.select_node_for_appearance");
         return;
     };
-    let Some(node) = application.source.graph().node(node_id) else {
+    let Some(node) = application.source.driver().graph().node(node_id) else {
         application.status = application.t("status.node_not_found");
         return;
     };
@@ -763,6 +805,26 @@ fn save_node_appearance(window: &MainWindow, application: &mut Application) {
         .node_view_by_name
         .insert(node_layout_key(node), appearance.clone());
     application.view.set_local_appearance(node_id, appearance);
+
+    let port_index = window.get_node_editor_port_index();
+    if port_index >= 0 {
+        let node_key = crate::model::node_layout_key(node);
+        let graph = application.source.driver().graph();
+        let ports: Vec<_> = node.ports.iter().filter_map(|id| graph.port(*id)).collect();
+        if let Some(port) = ports.get(port_index as usize) {
+            let key = format!(
+                "{}
+{}",
+                node_key, port.name
+            );
+            let custom = window.get_node_editor_port_custom_name().trim().to_owned();
+            if custom.is_empty() || custom == port.name {
+                application.config.port_custom_names.remove(&key);
+            } else {
+                application.config.port_custom_names.insert(key, custom);
+            }
+        }
+    }
     window.set_show_node_editor(false);
     application.status = application.t("status.node_appearance_saved");
 }

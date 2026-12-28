@@ -44,6 +44,7 @@ pub enum BackendKind {
     AlsaMidi,
     WindowsAudio,
     WindowsMidi,
+    NativeMedia,
     Demo,
 }
 
@@ -55,6 +56,7 @@ impl BackendKind {
             Self::AlsaMidi => "alsa_midi",
             Self::WindowsAudio => "windows_audio",
             Self::WindowsMidi => "windows_midi",
+            Self::NativeMedia => "native_media",
             Self::Demo => "demo",
         }
     }
@@ -66,6 +68,7 @@ impl BackendKind {
             Self::AlsaMidi => BackendNamespace::AlsaMidi,
             Self::WindowsAudio => BackendNamespace::WindowsAudio,
             Self::WindowsMidi => BackendNamespace::WindowsMidi,
+            Self::NativeMedia => BackendNamespace::NativeMedia,
             Self::Demo => BackendNamespace::Demo,
         }
     }
@@ -88,6 +91,7 @@ pub enum BackendNamespace {
     WindowsMidi = 4,
     Effect = 5,
     Demo = 6,
+    NativeMedia = 7,
 }
 
 impl BackendNamespace {
@@ -98,6 +102,7 @@ impl BackendNamespace {
             Self::AlsaMidi => Some(BackendKind::AlsaMidi),
             Self::WindowsAudio => Some(BackendKind::WindowsAudio),
             Self::WindowsMidi => Some(BackendKind::WindowsMidi),
+            Self::NativeMedia => Some(BackendKind::NativeMedia),
             Self::Demo => Some(BackendKind::Demo),
             Self::Unknown | Self::Effect => None,
         }
@@ -135,6 +140,7 @@ pub fn decode_backend_namespace(id: u64) -> BackendNamespace {
         4 => BackendNamespace::WindowsMidi,
         5 => BackendNamespace::Effect,
         6 => BackendNamespace::Demo,
+        7 => BackendNamespace::NativeMedia,
         0x80 => BackendNamespace::AlsaMidi,
         _ => BackendNamespace::Unknown,
     }

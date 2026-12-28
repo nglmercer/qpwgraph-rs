@@ -20,7 +20,7 @@
 
 use super::*;
 
-use crate::api::{EffectCreateRequest, EffectInsertRequest, EffectInstance, EffectNodeRequest};
+use crate::api::{EffectCreateRequest, EffectInstance, EffectNodeRequest};
 
 use pw_graph_effects::{
     EffectComponentManager, EffectDescriptor, EffectHost, EffectInstanceConfig,
@@ -354,11 +354,11 @@ impl WindowsAudioDriver {
     /// subsequent routing failure rolls back to the original endpoints.
     pub(super) fn insert_effect_prepared_into_link(
         &mut self,
-        request: EffectInsertRequest,
+        request: EffectNodeRequest,
+        source: PortKey,
+        destination: PortKey,
         prepared: PreparedEffect,
     ) -> BackendResult<EffectInstance> {
-        let source = request.source.clone();
-        let destination = request.destination.clone();
         let (output, input) = self.resolve_effect_endpoints(&source, &destination)?;
         let direct = self
             .graph
@@ -369,7 +369,7 @@ impl WindowsAudioDriver {
             .ok_or_else(|| BackendError::native("the link to insert into is no longer present"))?;
 
         let instance_id = request.instance_id.clone();
-        let instance = self.create_effect_prepared(request.into(), prepared)?;
+        let instance = self.create_effect_prepared(request, prepared)?;
         let inserted = (|| {
             self.disconnect(direct)?;
             self.connect(output, instance.input_port)?;

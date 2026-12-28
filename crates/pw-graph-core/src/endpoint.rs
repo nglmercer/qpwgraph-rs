@@ -31,6 +31,7 @@ pub enum NodeType {
     WindowsAudioEndpoint,
     WindowsAudioSession,
     WindowsMidi,
+    NativeMedia,
     Unknown,
 }
 

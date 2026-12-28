@@ -644,35 +644,6 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    thread_local! {
-        static COUNT_ALLOCATIONS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-        static ALLOCATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    }
-    struct TestAllocator;
-    #[global_allocator]
-    static ALLOCATOR: TestAllocator = TestAllocator;
-    unsafe impl std::alloc::GlobalAlloc for TestAllocator {
-        unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
-            COUNT_ALLOCATIONS.with(|enabled| {
-                if enabled.get() {
-                    ALLOCATIONS.with(|n| n.set(n.get() + 1));
-                }
-            });
-            std::alloc::GlobalAlloc::alloc(&std::alloc::System, layout)
-        }
-        unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
-            std::alloc::GlobalAlloc::dealloc(&std::alloc::System, ptr, layout)
-        }
-        unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, size: usize) -> *mut u8 {
-            COUNT_ALLOCATIONS.with(|enabled| {
-                if enabled.get() {
-                    ALLOCATIONS.with(|n| n.set(n.get() + 1));
-                }
-            });
-            std::alloc::GlobalAlloc::realloc(&std::alloc::System, ptr, layout, size)
-        }
-    }
-
     #[test]
     fn invalid_hush_model_override_reports_path_without_falling_back() {
         let path = PathBuf::from("/nonexistent/qpwgraph-hush-model.tar.gz");
@@ -723,16 +694,14 @@ mod tests {
         let mut audio = [0.1; 2048];
         for i in 0..40 {
             let frames = [128, 256, 480, 512, 1024][i % 5];
-            ALLOCATIONS.with(|n| n.set(0));
-            COUNT_ALLOCATIONS.with(|flag| flag.set(true));
-            p.set_host_bypass(i % 3 == 0);
-            if i == 20 {
-                p.reset();
-            }
-            let result = p.process(&mut audio[..frames * 2], frames as u32);
-            COUNT_ALLOCATIONS.with(|flag| flag.set(false));
-            result.unwrap();
-            assert_eq!(ALLOCATIONS.with(|n| n.get()), 0);
+            crate::allocations::assert_none(|| {
+                p.set_host_bypass(i % 3 == 0);
+                if i == 20 {
+                    p.reset();
+                }
+                p.process(&mut audio[..frames * 2], frames as u32)
+            })
+            .unwrap();
             p.runtime.as_ref().unwrap().wait_idle();
         }
     }
@@ -1209,12 +1178,21 @@ mod tests {
         while d.worker_state.load(Acquire)
             != crate::hush_worker::HushWorkerState::Overloaded.as_u32()
         {
-            p.process(&mut [0.2; 128], 128).unwrap();
             assert!(
                 Instant::now() < overload_deadline,
                 "slow worker never became overloaded"
             );
-            thread::sleep(Duration::from_micros(2_700));
+            // Keep the synthetic producer 32 ms ahead. That supplies the live
+            // backlog needed for CPU classification without tripping the
+            // separate 80 ms queue limit on a loaded test machine.
+            let ahead = p
+                .input_frame_position
+                .saturating_sub(d.worker_input_frame.load(Acquire));
+            if ahead < 48 * 32 {
+                p.process(&mut [0.2; 128], 128).unwrap();
+            } else {
+                thread::sleep(Duration::from_millis(1));
+            }
         }
         p.process(&mut [0.2; 128], 128).unwrap();
         assert!(d.input_blocks_skipped_overloaded.load(Relaxed) > 0);

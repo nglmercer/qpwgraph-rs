@@ -170,6 +170,7 @@ pub(crate) fn node_layout_key(node: &Node) -> String {
         NodeType::WindowsAudioEndpoint => "WindowsAudioEndpoint",
         NodeType::WindowsAudioSession => "WindowsAudioSession",
         NodeType::WindowsMidi => "WindowsMidi",
+        NodeType::NativeMedia => "NativeMedia",
         NodeType::Unknown => "Unknown",
     };
     if let Some(effect_instance_id) = identity.effect_instance_id {
@@ -208,6 +209,7 @@ pub(crate) fn node_layout_legacy_key(node: &Node) -> String {
         NodeType::WindowsAudioEndpoint => "WindowsAudioEndpoint",
         NodeType::WindowsAudioSession => "WindowsAudioSession",
         NodeType::WindowsMidi => "WindowsMidi",
+        NodeType::NativeMedia => "NativeMedia",
         NodeType::Unknown => "Unknown",
     };
     format!("{kind}:{}", node.name)

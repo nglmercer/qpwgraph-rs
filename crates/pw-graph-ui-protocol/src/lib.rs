@@ -399,6 +399,9 @@ pub struct UiEffectInstance {
 #[serde(rename_all = "camelCase")]
 pub struct UiNode {
     pub id: String,
+    /// Opaque target for `getVideoPreview` on an already available stream.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_preview_target: Option<String>,
     pub name: String,
     pub node_type: String,
     pub x: f32,

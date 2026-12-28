@@ -7,7 +7,6 @@ members = [
     "crates/pw-graph-core",
     "crates/pw-graph-effects",
     "crates/pw-graph-backend",
-    "crates/pw-graph-alsamidi",
     "crates/pw-graph-command",
     "crates/pw-graph-patchbay",
     "crates/pw-graph-config",
@@ -47,12 +46,22 @@ authors = ["qpwgraph-rs contributors"]
 opt-level = 3
 
 [workspace.dependencies]
-anyhow = "1.0"
+qpw-midi = { git = "https://github.com/nglmercer/qpw-media.git", rev = "43e5a553c40304711a54569fac7d42a984830647" }
+qpw-audio = { git = "https://github.com/nglmercer/qpw-media.git", rev = "43e5a553c40304711a54569fac7d42a984830647" }
+qpw-video = { git = "https://github.com/nglmercer/qpw-media.git", rev = "43e5a553c40304711a54569fac7d42a984830647" }
+qpw-native = { git = "https://github.com/nglmercer/qpw-media.git", rev = "43e5a553c40304711a54569fac7d42a984830647" }
+qpw-devices = { git = "https://github.com/nglmercer/qpw-media.git", rev = "43e5a553c40304711a54569fac7d42a984830647" }
+qpw-runtime = { git = "https://github.com/nglmercer/qpw-media.git", rev = "43e5a553c40304711a54569fac7d42a984830647" }
+qpw-router = { git = "https://github.com/nglmercer/qpw-media.git", rev = "43e5a553c40304711a54569fac7d42a984830647" }
+qpw-recording = { git = "https://github.com/nglmercer/qpw-media.git", rev = "43e5a553c40304711a54569fac7d42a984830647" }
+qpw-dsp = { git = "https://github.com/nglmercer/qpw-media.git", rev = "43e5a553c40304711a54569fac7d42a984830647" }
+qpw-effects = { git = "https://github.com/nglmercer/qpw-media.git", rev = "43e5a553c40304711a54569fac7d42a984830647" }
 base64 = "0.22"
-slint = { version = "=1.17.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-skia", "renderer-software"] }
+slint = { version = "=1.17.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software"] }
 slint-build = "=1.17.1"
 rfd = "0.15"
 quick-xml = "0.41"
+regex = "1.10"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "1.0"
@@ -62,7 +71,7 @@ windows = "0.62.2"
 windows-core = "0.62.2"
 hmac = "0.12"
 sha2 = "0.10"
-wasmi = { version = "2.0", default-features = false, features = ["std", "validate"] }
+wasmi = { version = "2.0", default-features = false, features = ["std", "validate", "portable-dispatch"] }
 hkdf = "0.12"
 spake2 = "0.4"
 chacha20poly1305 = "0.10"

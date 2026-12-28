@@ -13,7 +13,9 @@ use super::relay::{
 use super::utils::{language_code, localized_meter_policy, meter_policy_from_index};
 use super::MainWindow;
 #[cfg(feature = "relay")]
-use pw_graph_backend::{RelayEndpointInfo, RelayReceiveSink, RelaySendSource};
+use pw_graph_app_core::relay::{relay_receive_sink, relay_send_source};
+#[cfg(feature = "relay")]
+use pw_graph_backend::RelayEndpointInfo;
 
 pub(crate) fn read_window_state(window: &MainWindow, application: &mut Application) {
     #[cfg(feature = "relay")]
@@ -35,6 +37,10 @@ pub(crate) fn read_window_state(window: &MainWindow, application: &mut Applicati
     application.config.patchbay_toolbar = window.get_show_patchbay_toolbar();
     application.config.repel_overlapping_nodes = window.get_repel_overlaps();
     application.config.connect_through_nodes = window.get_connect_through();
+    application.config.hidden_node_patterns =
+        parse_pattern_list(&window.get_hidden_node_patterns());
+    application.config.merger_node_patterns =
+        parse_pattern_list(&window.get_merger_node_patterns());
     application.config.thumbnail_view = application.view.thumbnail_mode;
     application.config.ui_text_scale = window.get_ui_text_scale().clamp(0.8, 2.0);
     application.config.panel_text_scale = window.get_panel_text_scale().clamp(0.8, 2.0);
@@ -77,7 +83,7 @@ pub(crate) fn read_window_state(window: &MainWindow, application: &mut Applicati
         relay_transport_from_index(window.get_relay_transport_index()).into();
     #[cfg(feature = "relay")]
     {
-        let send_options = application.source.relay_send_sources();
+        let send_options = application.source.driver().relay_send_sources();
         #[cfg(target_os = "windows")]
         let send_options = if application.config.windows.enable_process_loopback {
             send_options
@@ -87,7 +93,7 @@ pub(crate) fn read_window_state(window: &MainWindow, application: &mut Applicati
                 .filter(|choice| !choice.id.starts_with("application:"))
                 .collect()
         };
-        let receive_options = application.source.relay_receive_sinks();
+        let receive_options = application.source.driver().relay_receive_sinks();
         let mut send_changed = false;
         let mut receive_changed = false;
         #[cfg(target_os = "windows")]
@@ -119,20 +125,22 @@ pub(crate) fn read_window_state(window: &MainWindow, application: &mut Applicati
             application.config.relay_receive_sink = selected;
         }
 
-        if application.source.relay_available()
+        if application.source.driver().relay_available()
             && (!application.relay_route_preferences_applied || send_changed || receive_changed)
         {
             if let Err(error) = application
                 .source
+                .driver_mut()
                 .relay_set_send_source(relay_send_source(&application.config.relay_send_source))
             {
-                application.status = application.tf("relay.error", &[("error", error)]);
+                application.status = application.tf("relay.error", &[("error", error.to_string())]);
             }
             if let Err(error) = application
                 .source
+                .driver_mut()
                 .relay_set_receive_sink(relay_receive_sink(&application.config.relay_receive_sink))
             {
-                application.status = application.tf("relay.error", &[("error", error)]);
+                application.status = application.tf("relay.error", &[("error", error.to_string())]);
             }
         }
         application.relay_route_preferences_applied = true;
@@ -142,7 +150,10 @@ pub(crate) fn read_window_state(window: &MainWindow, application: &mut Applicati
     if meter_policy != application.source.meter_policy() {
         application.config.audio_meters = meter_policy.as_str().into();
         if let Err(error) = application.source.set_meter_policy(meter_policy) {
-            application.status = application.tf("status.meter_policy_failed", &[("error", error)]);
+            application.status = application.tf(
+                "status.meter_policy_failed",
+                &[("error", error.to_string())],
+            );
         } else {
             application.meters.clear();
             application.status = application.tf(
@@ -176,29 +187,6 @@ fn relay_selector_id(index: i32, choices: &[RelayEndpointInfo], current: &str) -
         .unwrap_or_else(|| current.to_owned())
 }
 
-#[cfg(feature = "relay")]
-fn relay_send_source(selector: &str) -> RelaySendSource {
-    match selector {
-        "default-input" | "" => RelaySendSource::DefaultInput,
-        "default-output-monitor" => RelaySendSource::DefaultOutputMonitor,
-        "manual" => RelaySendSource::ManualGraph,
-        selector => selector
-            .strip_prefix("input:")
-            .map(|id| RelaySendSource::InputDevice(id.to_owned()))
-            .or_else(|| {
-                selector
-                    .strip_prefix("monitor:")
-                    .map(|id| RelaySendSource::OutputMonitor(id.to_owned()))
-            })
-            .or_else(|| {
-                selector
-                    .strip_prefix("application:")
-                    .map(|id| RelaySendSource::Application(id.to_owned()))
-            })
-            .unwrap_or_else(|| RelaySendSource::InputDevice(selector.to_owned())),
-    }
-}
-
 #[cfg(all(feature = "relay", target_os = "windows"))]
 #[allow(dead_code)]
 fn relay_endpoint_id(
@@ -216,19 +204,39 @@ fn relay_endpoint_id(
         .or_else(|| current.map(str::to_owned))
 }
 
-#[cfg(feature = "relay")]
-fn relay_receive_sink(selector: &str) -> RelayReceiveSink {
-    match selector {
-        "default-output" | "" => RelayReceiveSink::DefaultOutput,
-        "virtual-microphone" => RelayReceiveSink::VirtualMicrophone,
-        "manual" => RelayReceiveSink::ManualGraph,
-        selector => RelayReceiveSink::OutputDevice(
-            selector
-                .strip_prefix("output:")
-                .unwrap_or(selector)
-                .to_owned(),
-        ),
+/// Split the comma-separated preferences field into individual patterns.
+/// Commas are the separator rather than whitespace because regexes use
+/// spaces legitimately (`my app .*`), but commas inside character classes
+/// (`[a,b]`) and repeat counts (`{1,3}`) are part of the regex itself, so
+/// the split tracks bracket depth instead of splitting on every comma.
+pub(crate) fn parse_pattern_list(text: &str) -> Vec<String> {
+    let mut patterns = Vec::new();
+    let mut current = String::new();
+    let mut class_depth = 0u32;
+    let mut brace_depth = 0u32;
+    for ch in text.chars() {
+        match ch {
+            '[' if brace_depth == 0 => class_depth += 1,
+            ']' if class_depth > 0 => class_depth -= 1,
+            '{' if class_depth == 0 => brace_depth += 1,
+            '}' if brace_depth > 0 => brace_depth -= 1,
+            ',' if class_depth == 0 && brace_depth == 0 => {
+                let trimmed = current.trim();
+                if !trimmed.is_empty() {
+                    patterns.push(trimmed.to_owned());
+                }
+                current.clear();
+                continue;
+            }
+            _ => {}
+        }
+        current.push(ch);
     }
+    let trimmed = current.trim();
+    if !trimmed.is_empty() {
+        patterns.push(trimmed.to_owned());
+    }
+    patterns
 }
 
 fn sync_config(application: &mut Application) {
@@ -258,12 +266,14 @@ fn sync_config(application: &mut Application) {
     // Rebuilding every layout map only to discover nothing changed was a
     // persistent background cost on every pump. The fingerprint covers every
     // input `write_to_config` reads, so an idle tick skips it entirely.
-    let fingerprint =
-        crate::model::layout_inputs_fingerprint(&application.view, application.source.graph());
+    let fingerprint = crate::model::layout_inputs_fingerprint(
+        &application.view,
+        application.source.driver().graph(),
+    );
     if fingerprint != application.config_layout_fingerprint {
         application
             .view
-            .write_to_config(application.source.graph(), &mut application.config);
+            .write_to_config(application.source.driver().graph(), &mut application.config);
         application.config_layout_fingerprint = fingerprint;
     }
 }

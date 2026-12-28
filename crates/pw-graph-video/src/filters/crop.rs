@@ -1,7 +1,8 @@
+use qpw_video::{Rect, Transform};
 use serde::{Deserialize, Serialize};
 
-use crate::format::{VideoError, VideoPixelFormat, VideoSpec};
-use crate::frame::{PlanarLayout, VideoFrame};
+use crate::format::{VideoError, VideoSpec};
+use crate::frame::VideoFrame;
 use crate::processor::VideoProcessor;
 
 /// Crop rectangle in input pixels. For planar formats x/y/width/height must
@@ -101,104 +102,78 @@ impl VideoProcessor for Crop {
                 actual: output.spec().to_string(),
             });
         }
-        match input.format() {
-            VideoPixelFormat::Rgbx | VideoPixelFormat::Bgrx | VideoPixelFormat::Rgba => {
-                let in_stride = input.width() as usize * 4;
-                let out_stride = self.rect.width as usize * 4;
-                let x_off = self.rect.x as usize * 4;
-                for row in 0..self.rect.height as usize {
-                    let src_y = self.rect.y as usize + row;
-                    let src = &input.bytes()
-                        [src_y * in_stride + x_off..src_y * in_stride + x_off + out_stride];
-                    output.bytes_mut()[row * out_stride..(row + 1) * out_stride]
-                        .copy_from_slice(src);
-                }
-                Ok(())
-            }
-            VideoPixelFormat::I420 => {
-                crop_planar(input, output, &self.rect, true)?;
-                Ok(())
-            }
-            VideoPixelFormat::Nv12 => {
-                crop_planar(input, output, &self.rect, false)?;
-                Ok(())
-            }
-        }
-    }
-}
-
-/// One input plane copy: byte offset, row stride in samples, bytes per sample.
-type PlaneCopy = (usize, usize, usize);
-/// One output plane: byte offset, bytes per sample.
-type PlaneTarget = (usize, usize);
-
-fn crop_planar(
-    input: &VideoFrame,
-    output: &mut VideoFrame,
-    rect: &CropRect,
-    separate_chroma: bool,
-) -> Result<(), VideoError> {
-    let in_w = input.width() as usize;
-    let (in_planes, out_planes): (Vec<PlaneCopy>, Vec<PlaneTarget>) = if separate_chroma {
-        let (
-            Some(PlanarLayout::I420 { y, u, v, .. }),
-            Some(PlanarLayout::I420 {
-                y: oy,
-                u: ou,
-                v: ov,
-                ..
-            }),
-        ) = (input.planar_layout(), output.planar_layout())
-        else {
-            return Err(VideoError::ProcessorFailed("bad I420 layout".into()));
-        };
-        (
-            vec![
-                (y.start, in_w, 1),
-                (u.start, in_w / 2, 1),
-                (v.start, in_w / 2, 1),
-            ],
-            vec![(oy.start, 1), (ou.start, 1), (ov.start, 1)],
+        super::apply_transform(
+            input,
+            output,
+            Transform {
+                crop: Some(Rect {
+                    x: self.rect.x,
+                    y: self.rect.y,
+                    width: self.rect.width,
+                    height: self.rect.height,
+                }),
+                ..Transform::default()
+            },
         )
-    } else {
-        let (
-            Some(PlanarLayout::Nv12 { y, uv, .. }),
-            Some(PlanarLayout::Nv12 { y: oy, uv: ouv, .. }),
-        ) = (input.planar_layout(), output.planar_layout())
-        else {
-            return Err(VideoError::ProcessorFailed("bad NV12 layout".into()));
-        };
-        (
-            vec![(y.start, in_w, 1), (uv.start, in_w / 2, 2)],
-            vec![(oy.start, 1), (ouv.start, 2)],
-        )
-    };
-    let scale = [(1u32, 1u32), (2, 2), (2, 2)];
-    for (i, ((in_base, in_stride_units, unit), (out_base, _))) in
-        in_planes.iter().zip(out_planes.iter()).enumerate()
-    {
-        let (sx, sy) = scale[i.min(2)];
-        let (rx, ry, rw, rh) = (
-            rect.x as usize / sx as usize,
-            rect.y as usize / sy as usize,
-            rect.width as usize / sx as usize,
-            rect.height as usize / sy as usize,
-        );
-        let in_stride = in_stride_units * unit;
-        let copy_len = rw * unit;
-        for row in 0..rh {
-            let src_off = in_base + (ry + row) * in_stride + rx * unit;
-            let dst_off = out_base + row * copy_len;
-            let tmp = input.bytes()[src_off..src_off + copy_len].to_vec();
-            output.bytes_mut()[dst_off..dst_off + copy_len].copy_from_slice(&tmp);
-        }
     }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::format::VideoPixelFormat;
+
+    #[test]
+    fn packed_crop_preserves_fourth_byte_and_output_metadata() {
+        let mut crop = Crop::new(CropRect {
+            x: 1,
+            y: 0,
+            width: 1,
+            height: 2,
+        })
+        .unwrap();
+        for format in [
+            VideoPixelFormat::Rgbx,
+            VideoPixelFormat::Bgrx,
+            VideoPixelFormat::Rgba,
+        ] {
+            // The graph accepts rates whose integer part is at most 240.
+            let spec = VideoSpec::new(3, 2, 481, 2, format).unwrap();
+            let input = VideoFrame::new(spec, (0..24).collect()).unwrap();
+            let target = VideoSpec::new(1, 2, 481, 2, format).unwrap();
+            let mut output = VideoFrame::allocate(target).unwrap();
+            let captured = std::time::Instant::now();
+            output.set_captured_at(captured);
+            output.set_sequence(71);
+            crop.process(&input, &mut output).unwrap();
+            assert_eq!(output.bytes(), &[4, 5, 6, 7, 16, 17, 18, 19]);
+            assert_eq!(output.spec(), target);
+            assert_eq!(output.sequence(), 71);
+            assert_eq!(output.captured_at(), Some(captured));
+        }
+    }
+
+    #[test]
+    fn planar_crop_selects_the_corresponding_chroma_sample() {
+        let mut crop = Crop::new(CropRect {
+            x: 2,
+            y: 2,
+            width: 2,
+            height: 2,
+        })
+        .unwrap();
+        for (format, uv) in [
+            (VideoPixelFormat::I420, [19, 23]),
+            (VideoPixelFormat::Nv12, [22, 23]),
+        ] {
+            let spec = VideoSpec::new(4, 4, 30_000, 1_001, format).unwrap();
+            let input = VideoFrame::new(spec, (0..24).collect()).unwrap();
+            let mut output = VideoFrame::allocate(crop.output_spec(&spec).unwrap()).unwrap();
+            crop.process(&input, &mut output).unwrap();
+            assert_eq!(&output.bytes()[..4], &[10, 11, 14, 15]);
+            assert_eq!(&output.bytes()[4..], &uv);
+        }
+    }
 
     #[test]
     fn crop_extracts_packed_region() {

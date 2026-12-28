@@ -10,11 +10,27 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Patchbay {
     pub version: u32,
     pub name: String,
     pub connections: Vec<PatchConnection>,
+    /// Upstream qpwgraph's Merger option: node-name regexes whose matches all
+    /// count as the same node when a saved rule resolves. Runtime-only — the
+    /// patterns live in the application configuration, not the patchbay file.
+    #[serde(skip)]
+    pub merger_patterns: Vec<String>,
+    #[serde(skip)]
+    pub(crate) merger_regexes: Vec<regex::Regex>,
+}
+
+impl PartialEq for Patchbay {
+    fn eq(&self, other: &Self) -> bool {
+        self.version == other.version
+            && self.name == other.name
+            && self.connections == other.connections
+            && self.merger_patterns == other.merger_patterns
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -189,5 +205,26 @@ pub struct PatchbayReconciler {
 impl Default for PatchbayReconciler {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl Patchbay {
+    /// Configure upstream's Merger list, recompiling only when it changed.
+    /// Patterns that do not parse are dropped rather than disabling merging
+    /// altogether, same tolerance as the hide filter.
+    pub fn set_merger_patterns(&mut self, patterns: Vec<String>) {
+        if self.merger_patterns == patterns {
+            return;
+        }
+        self.merger_regexes = patterns
+            .iter()
+            .filter_map(|pattern| {
+                regex::RegexBuilder::new(pattern)
+                    .case_insensitive(true)
+                    .build()
+                    .ok()
+            })
+            .collect();
+        self.merger_patterns = patterns;
     }
 }

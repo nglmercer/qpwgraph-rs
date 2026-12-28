@@ -2,7 +2,9 @@
 //! Run with --release --features pipewire; connect input/output using pw-link.
 #[cfg(all(target_os = "linux", feature = "pipewire"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    use pw_graph_backend::{EffectDriver, EffectNodeRequest, PipewireDriver};
+    use pw_graph_backend::{
+        EffectCreateRequest, EffectDriver, EffectEvent, EffectTarget, PipewireDriver,
+    };
     let mut seconds = 30u64;
     let mut fixed_reduction = None;
     let mut channels = 2u16;
@@ -37,15 +39,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let mut driver = PipewireDriver::new()?;
-    driver.create_effect_node(EffectNodeRequest {
+    let ticket = driver.begin_create_effect(EffectCreateRequest {
         instance_id: "hush-probe".into(),
         effect_id: pw_graph_effects::HUSH_NOISE_SUPPRESSOR_ID.into(),
         module_path: None,
         enabled: true,
         parameters: Default::default(),
         channel_policy: pw_graph_effects::ChannelPolicy::Fixed(channels),
-        position: [0.0, 0.0],
+        target: EffectTarget::Standalone {
+            position: [0.0, 0.0],
+        },
     })?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    'prepare: loop {
+        for event in driver.poll_effect_events()? {
+            match event {
+                EffectEvent::Ready { .. } => break 'prepare,
+                EffectEvent::Failed { error, .. } => return Err(error.into()),
+                EffectEvent::Cancelled { .. } => return Err("effect cancelled".into()),
+                EffectEvent::Loading { .. } => {}
+            }
+        }
+        if std::time::Instant::now() >= deadline {
+            driver.cancel_effect(ticket)?;
+            return Err("timed out waiting for Hush".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     for second in 0..seconds {
         if let Some(db) = fixed_reduction
             .or_else(|| (second % 5 == 0 && second < 20).then_some((second / 5 * 20) as f32))

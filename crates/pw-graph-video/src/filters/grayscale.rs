@@ -1,5 +1,5 @@
-use crate::format::{VideoError, VideoPixelFormat, VideoSpec};
-use crate::frame::{PlanarLayout, VideoFrame};
+use crate::format::{VideoError, VideoSpec};
+use crate::frame::VideoFrame;
 use crate::processor::VideoProcessor;
 
 /// Luminance conversion. Packed formats use integer BT.601 luma
@@ -23,53 +23,30 @@ impl VideoProcessor for Grayscale {
                 actual: input.spec().to_string(),
             });
         }
-        match input.format() {
-            VideoPixelFormat::Rgbx | VideoPixelFormat::Bgrx | VideoPixelFormat::Rgba => {
-                let red = input.format().red_offset().expect("packed format");
-                let green = 1;
-                let blue = if red == 0 { 2 } else { 0 };
-                for (src, dst) in input
-                    .bytes()
-                    .chunks_exact(4)
-                    .zip(output.bytes_mut().chunks_exact_mut(4))
-                {
-                    let r = u32::from(src[red]);
-                    let g = u32::from(src[green]);
-                    let b = u32::from(src[blue]);
-                    let luma = ((77 * r + 150 * g + 29 * b) >> 8) as u8;
-                    dst[red] = luma;
-                    dst[green] = luma;
-                    dst[blue] = luma;
-                    dst[3] = src[3];
-                }
-                Ok(())
-            }
-            VideoPixelFormat::I420 => {
-                let (y, u, v) = match input.planar_layout() {
-                    Some(PlanarLayout::I420 { y, u, v, .. }) => (y, u, v),
-                    _ => return Err(VideoError::ProcessorFailed("bad I420 layout".into())),
-                };
-                output.bytes_mut()[y.clone()].copy_from_slice(&input.bytes()[y]);
-                output.bytes_mut()[u].fill(128);
-                output.bytes_mut()[v].fill(128);
-                Ok(())
-            }
-            VideoPixelFormat::Nv12 => {
-                let (y, uv) = match input.planar_layout() {
-                    Some(PlanarLayout::Nv12 { y, uv, .. }) => (y, uv),
-                    _ => return Err(VideoError::ProcessorFailed("bad NV12 layout".into())),
-                };
-                output.bytes_mut()[y.clone()].copy_from_slice(&input.bytes()[y]);
-                output.bytes_mut()[uv].fill(128);
-                Ok(())
-            }
-        }
+        super::apply_transform(
+            input,
+            output,
+            qpw_video::Transform {
+                grayscale: true,
+                ..qpw_video::Transform::default()
+            },
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::format::VideoPixelFormat;
+
+    #[test]
+    fn grayscale_truncates_luma_and_keeps_unused_bytes() {
+        let spec = VideoSpec::new(2, 1, 30, 1, VideoPixelFormat::Bgrx).unwrap();
+        let input = VideoFrame::new(spec, vec![255, 0, 0, 29, 0, 0, 255, 77]).unwrap();
+        let mut output = VideoFrame::allocate(spec).unwrap();
+        Grayscale.process(&input, &mut output).unwrap();
+        assert_eq!(output.bytes(), &[28, 28, 28, 29, 76, 76, 76, 77]);
+    }
 
     #[test]
     fn grayscale_uses_bt601_luma() {

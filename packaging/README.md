@@ -64,14 +64,15 @@ install -Dm644 packaging/io.github.nglmercer.qpwgraph-rs.metainfo.xml \
   ~/.local/share/metainfo/io.github.nglmercer.qpwgraph-rs.metainfo.xml
 ```
 
-Native builds need Rust, CMake, Clang/libclang, PipeWire development headers
-and libraries, ALSA Sequencer development headers and libraries, Opus, and the
-native file-dialog dependencies used by `rfd`. Build without either native backend
-when those libraries are unavailable:
+The default Linux build needs Rust, CMake, Clang/libclang, PipeWire development
+headers and libraries, Opus, and the native file-dialog dependencies used by
+`rfd`. MIDI uses the kernel sequencer directly. It needs access to
+`/dev/snd/seq` at runtime and has no build dependency on libasound.
+The second command below keeps MIDI enabled when building without PipeWire.
 
 ```bash
 cargo build --release -p pw-graph-app --no-default-features
-cargo build --release -p pw-graph-app --no-default-features --features pipewire
+cargo build --release -p pw-graph-app --no-default-features --features alsa
 ```
 
 The Flatpak manifest is in

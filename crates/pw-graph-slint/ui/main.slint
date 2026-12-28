@@ -71,6 +71,8 @@ export component MainWindow inherits Window {
     in-out property <bool> show-patchbay-toolbar: true;
     in-out property <bool> repel-overlaps: true;
     in-out property <bool> connect-through: false;
+    in-out property <string> hidden-node-patterns: "";
+    in-out property <string> merger-node-patterns: "";
     in-out property <bool> thumbnail-view: false;
     in-out property <int> language-index: 0;
     in-out property <int> meter-policy-index: 1;
@@ -188,6 +190,9 @@ export component MainWindow inherits Window {
     in-out property <string> node-editor-node-name: "";
     in-out property <string> node-editor-custom-name: "";
     in-out property <string> node-editor-color: "";
+    in-out property <[string]> node-editor-port-names: [];
+    in-out property <int> node-editor-port-index: -1;
+    in-out property <string> node-editor-port-custom-name: "";
     in-out property <string> media-filter: "all";
     in-out property <string> connect-mode: "advanced";
     in property <bool> connections-available: true;
@@ -339,10 +344,16 @@ export component MainWindow inherits Window {
             if (ctrl-shift && (event.text == "z" || event.text == "Z")) { root.action("redo"); return accept; }
             if (ctrl-only && (event.text == "z" || event.text == "Z")) { root.action("undo"); return accept; }
             if (ctrl-only && (event.text == "y" || event.text == "Y")) { root.action("redo"); return accept; }
+            if (ctrl-shift && (event.text == "a" || event.text == "A")) { root.action("select-none"); return accept; }
+            if (ctrl-only && (event.text == "a" || event.text == "A")) { root.action("select-all"); return accept; }
+            if (ctrl-only && (event.text == "i" || event.text == "I")) { root.action("invert-selection"); return accept; }
+            if (ctrl-only && event.text == "0") { root.action("zoom-fit"); return accept; }
+            if (ctrl-only && event.text == "1") { root.action("zoom-reset"); return accept; }
             if (ctrl-shift && (event.text == "s" || event.text == "S")) { root.action("save-patchbay"); return accept; }
             if (ctrl-only && (event.text == "s" || event.text == "S")) { root.action("save-config"); return accept; }
             if (ctrl-only && (event.text == "o" || event.text == "O")) { root.action("load-patchbay"); return accept; }
             if (!bare) { return reject; }
+            if (event.text == Key.Insert) { root.action("link-selected"); return accept; }
             if (event.text == Key.Delete || event.text == Key.Backspace) { root.action("delete-selection"); return accept; }
             if (event.text == "r" || event.text == "R") { root.action("refresh"); return accept; }
             if (event.text == "a" || event.text == "A") { root.action("arrange"); return accept; }
@@ -575,6 +586,8 @@ export component MainWindow inherits Window {
                     show-patchbay-toolbar <=> root.show-patchbay-toolbar;
                     repel-overlaps <=> root.repel-overlaps;
                     connect-through <=> root.connect-through;
+                    hidden-node-patterns <=> root.hidden-node-patterns;
+                    merger-node-patterns <=> root.merger-node-patterns;
                     thumbnail-view <=> root.thumbnail-view;
                     meter-policy-index <=> root.meter-policy-index;
                     recording-save-mode-index <=> root.recording-save-mode-index;
@@ -621,13 +634,16 @@ export component MainWindow inherits Window {
 
             if root.show-node-editor: NodeAppearancePanel {
                 x: max(24px, (parent.width - 470px) / 2);
-                y: max(34px, (parent.height - 300px) / 2);
+                y: max(34px, (parent.height - 390px) / 2);
                 width: min(470px, parent.width - 48px);
-                height: 300px;
+                height: 390px;
                 z: 50;
                 node-editor-node-name <=> root.node-editor-node-name;
                 node-editor-custom-name <=> root.node-editor-custom-name;
                 node-editor-color <=> root.node-editor-color;
+                node-editor-port-names <=> root.node-editor-port-names;
+                node-editor-port-index <=> root.node-editor-port-index;
+                node-editor-port-custom-name <=> root.node-editor-port-custom-name;
                 action(action) => { root.action(action); }
             }
 

@@ -16,6 +16,8 @@ export component PreferencesDialog inherits Rectangle {
     in-out property <bool> show-patchbay-toolbar: true;
     in-out property <bool> repel-overlaps: true;
     in-out property <bool> connect-through: false;
+    in-out property <string> hidden-node-patterns: "";
+    in-out property <string> merger-node-patterns: "";
     in-out property <bool> thumbnail-view: false;
     in-out property <int> meter-policy-index: 1;
     in-out property <int> recording-save-mode-index: 0;
@@ -96,6 +98,19 @@ export component PreferencesDialog inherits Rectangle {
                 SwitchSettingRow { x: 0px; y: 0px; width: parent.width; icon: @image-url("../../../../assets/icons/repel.svg"); title: UiI18n.localized("inspector.repel_overlaps"); help: UiI18n.localized("help.repel_overlaps"); checked <=> root.repel-overlaps; }
                 SwitchSettingRow { x: 0px; y: 55px; width: parent.width; icon: @image-url("../../../../assets/icons/connect.svg"); title: UiI18n.localized("inspector.connect_through"); help: UiI18n.localized("help.connect_through"); checked <=> root.connect-through; }
                 SwitchSettingRow { x: 0px; y: 110px; width: parent.width; icon: @image-url("../../../../assets/icons/thumbnail.svg"); title: UiI18n.localized("inspector.thumbnail_view"); help: UiI18n.localized("help.thumbnail_view"); checked <=> root.thumbnail-view; }
+            }
+            SettingsSection {
+                title: UiI18n.localized("inspector.graph_filter"); section-height: 200px; summary: UiI18n.localized("help.graph_filter");
+                Rectangle {
+                    x: 0px; y: 0px; width: parent.width; height: 61px;
+                    Text { x: 4px; y: 2px; width: parent.width - 8px; height: 18px; text: UiI18n.localized("inspector.hidden_node_patterns"); color: #e6edf2; font-size: 11px * UiTheme.panel-scale; }
+                    LineEdit { x: 4px; y: 24px; width: parent.width - 8px; height: 31px; placeholder-text: UiI18n.localized("help.hidden_patterns_placeholder"); text <=> root.hidden-node-patterns; }
+                }
+                Rectangle {
+                    x: 0px; y: 67px; width: parent.width; height: 61px;
+                    Text { x: 4px; y: 2px; width: parent.width - 8px; height: 18px; text: UiI18n.localized("inspector.merger_node_patterns"); color: #e6edf2; font-size: 11px * UiTheme.panel-scale; }
+                    LineEdit { x: 4px; y: 24px; width: parent.width - 8px; height: 31px; placeholder-text: UiI18n.localized("help.merger_patterns_placeholder"); text <=> root.merger-node-patterns; }
+                }
             }
             SettingsSection {
                 title: UiI18n.localized("inspector.audio_metering"); section-height: 187px;

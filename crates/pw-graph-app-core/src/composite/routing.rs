@@ -1,624 +1,248 @@
-//! Which child backend owns a graph object, and the mutation that follows.
-//!
-//! Ownership is read from the shared ID namespace, never guessed: a mixed
-//! pair is rejected rather than falling through to a default backend.
-//!
-//! The `route_*` methods are what the `GraphDriver` impl delegates to. Each
-//! keeps its `#[cfg]` arms written out, so a reader can see which native
-//! backend actually runs for a given route. That repetition is deliberate --
-//! a closure or macro over the arms would hide exactly that.
-
+//! Route mutations by the namespace encoded in the original graph ID.
 use super::*;
+use pw_graph_backend::{AudioMeter, ConnectionSupport};
+use pw_graph_core::PortKey;
 
-/// The native driver that owns a pair of graph ports.  This classification is
-/// kept independent of the UI and is used before a mutation is forwarded to a
-/// child driver.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CompositeRoute {
-    PipeWire,
-    AlsaMidi,
-    WindowsAudio,
-    WindowsMidi,
-    Demo,
-}
-
-impl CompositeRoute {
-    pub(super) fn from_backend(backend: BackendKind) -> Self {
-        match backend {
-            BackendKind::PipeWire => Self::PipeWire,
-            BackendKind::AlsaMidi => Self::AlsaMidi,
-            BackendKind::WindowsAudio => Self::WindowsAudio,
-            BackendKind::WindowsMidi => Self::WindowsMidi,
-            BackendKind::Demo => Self::Demo,
-        }
-    }
-}
-
-/// Classify a connection without touching either native backend.
-///
-/// Backend ownership is read from the shared ID namespace. A mixed pair is
-/// intentionally rejected instead of being allowed to fall through to a
-/// default native backend.
-pub fn route_for_ports(src: PortId, dst: PortId) -> Result<CompositeRoute, &'static str> {
+pub fn route_for_ports(src: PortId, dst: PortId) -> Result<BackendKind, &'static str> {
     let source = backend_for_port(src).ok_or("source port has an unknown backend namespace")?;
     let destination =
         backend_for_port(dst).ok_or("destination port has an unknown backend namespace")?;
-    if source != destination {
-        return Err(match (source, destination) {
-            (BackendKind::PipeWire, BackendKind::AlsaMidi)
-            | (BackendKind::AlsaMidi, BackendKind::PipeWire) => {
-                "connections cannot cross PipeWire and ALSA MIDI backends"
-            }
-            _ => "connections cannot cross native backends",
-        });
+    match (source, destination) {
+        (a, b) if a == b => Ok(a),
+        (BackendKind::PipeWire, BackendKind::AlsaMidi)
+        | (BackendKind::AlsaMidi, BackendKind::PipeWire) => {
+            Err("connections cannot cross PipeWire and ALSA MIDI backends")
+        }
+        _ => Err("connections cannot cross native backends"),
     }
-    Ok(CompositeRoute::from_backend(source))
+}
+
+fn link_owner(link: &Link) -> Option<BackendKind> {
+    backend_for_link(link.id).or_else(|| route_for_ports(link.output_port, link.input_port).ok())
 }
 
 impl CompositeDriver {
-    pub(super) fn unsupported(message: impl Into<String>) -> BackendError {
-        BackendError::Unsupported(message.into())
+    fn node_driver_mut(&mut self, node: NodeId) -> BackendResult<&mut dyn GraphDriver> {
+        let kind =
+            backend_for_node(node).ok_or_else(|| Self::unsupported("unknown node namespace"))?;
+        self.require_child(kind)
     }
 
-    #[cfg(all(target_os = "linux", feature = "pipewire"))]
-    pub(super) fn pipewire_mut(&mut self) -> BackendResult<&mut PipewireDriver> {
-        self.pipewire
-            .as_mut()
-            .ok_or_else(|| Self::unsupported("PipeWire backend is unavailable"))
-    }
-
-    #[cfg(all(target_os = "linux", feature = "alsa"))]
-    pub(super) fn alsa_mut(&mut self) -> BackendResult<&mut AlsaMidiDriver> {
-        self.alsa
-            .as_mut()
-            .ok_or_else(|| Self::unsupported("ALSA MIDI backend is unavailable"))
-    }
-
-    #[allow(dead_code)]
-    pub(super) fn rebuild_after_native_mutation(&mut self) {
-        if let Err(error) = self.rebuild_merged_graph() {
-            // The native mutation has already succeeded.  Keep that success
-            // visible and let the next normal refresh repair the projection.
-            eprintln!("could not rebuild composite graph: {error}");
-        }
-    }
-
-    #[cfg(all(target_os = "linux", feature = "pipewire"))]
-    pub(super) fn mutate_pipewire<T>(
+    // Saved keys can outlive the native port IDs. Select a driver that
+    // understands both endpoints, even while one is temporarily absent.
+    fn key_driver_mut(
         &mut self,
-        operation: impl FnOnce(&mut PipewireDriver) -> BackendResult<T>,
-    ) -> BackendResult<T> {
-        let value = operation(self.pipewire_mut()?)?;
-        self.rebuild_after_native_mutation();
-        Ok(value)
+        output: &PortKey,
+        input: &PortKey,
+    ) -> Option<&mut dyn GraphDriver> {
+        let kind = BACKENDS.into_iter().find(|&kind| {
+            self.child(kind).is_some_and(|driver| {
+                driver.is_port_type(output.port_type) && driver.is_port_type(input.port_type)
+            })
+        })?;
+        self.child_mut(kind)
     }
 
-    /// Capabilities for one backend namespace in this composite.
-    pub fn capabilities_for_backend(&self, backend: BackendKind) -> BackendCapabilities {
-        match backend {
-            BackendKind::PipeWire => {
-                #[cfg(all(target_os = "linux", feature = "pipewire"))]
-                {
-                    self.pipewire
-                        .as_ref()
-                        .map(GraphDriver::capabilities)
-                        .unwrap_or_default()
-                }
-                #[cfg(not(all(target_os = "linux", feature = "pipewire")))]
-                {
-                    BackendCapabilities::default()
-                }
-            }
-            BackendKind::AlsaMidi => {
-                #[cfg(all(target_os = "linux", feature = "alsa"))]
-                {
-                    self.alsa
-                        .as_ref()
-                        .map(GraphDriver::capabilities)
-                        .unwrap_or_default()
-                }
-                #[cfg(not(all(target_os = "linux", feature = "alsa")))]
-                {
-                    BackendCapabilities::default()
-                }
-            }
-            BackendKind::WindowsAudio | BackendKind::WindowsMidi | BackendKind::Demo => {
-                #[cfg(target_os = "windows")]
-                if backend == BackendKind::WindowsAudio {
-                    return self
-                        .windows_audio
-                        .as_ref()
-                        .map(GraphDriver::capabilities)
-                        .unwrap_or_default();
-                }
-                #[cfg(target_os = "windows")]
-                if backend == BackendKind::WindowsMidi {
-                    return self
-                        .windows_midi
-                        .as_ref()
-                        .map(GraphDriver::capabilities)
-                        .unwrap_or_default();
-                }
-                BackendCapabilities::default()
-            }
+    fn update_links(&mut self, kind: BackendKind) -> BackendResult<()> {
+        // MIDI and direct media commit their own graphs synchronously. A
+        // second scan could fail after a successful native edit. Only session
+        // backends need to reconcile server-assigned IDs here.
+        if matches!(kind, BackendKind::PipeWire | BackendKind::WindowsAudio) {
+            self.require_child(kind)?.refresh()?;
+        }
+        self.rebuild_merged_graph()?;
+        Ok(())
+    }
+}
+
+impl GraphDriver for CompositeDriver {
+    fn media_diagnostics(&self) -> Option<pw_graph_backend::MediaDiagnostics> {
+        self.media.as_ref()?.media_diagnostics()
+    }
+
+    fn capabilities(&self) -> BackendCapabilities {
+        self.children()
+            .fold(BackendCapabilities::default(), |all, child| {
+                all.union(child.capabilities())
+            })
+    }
+
+    fn graph(&self) -> &Graph {
+        &self.graph
+    }
+
+    fn refresh(&mut self) -> BackendResult<Vec<Node>> {
+        self.refresh_children(true)
+    }
+    fn refresh_if_needed(&mut self) -> BackendResult<Vec<Node>> {
+        self.refresh_children(false)
+    }
+    fn reports_graph_changes(&self) -> bool {
+        let mut children = self.children().peekable();
+        children.peek().is_some() && children.all(GraphDriver::reports_graph_changes)
+    }
+    fn graph_dirty(&self) -> bool {
+        self.children().any(GraphDriver::graph_dirty)
+    }
+    fn is_node_type(&self, ty: NodeType) -> bool {
+        self.children().any(|driver| driver.is_node_type(ty))
+    }
+    fn is_port_type(&self, ty: PortType) -> bool {
+        self.children().any(|driver| driver.is_port_type(ty))
+    }
+
+    fn connect(&mut self, src: PortId, dst: PortId) -> BackendResult<Link> {
+        let kind = route_for_ports(src, dst).map_err(Self::unsupported)?;
+        let link = self.require_child(kind)?.connect(src, dst)?;
+        self.update_links(kind)?;
+        Ok(link)
+    }
+
+    fn disconnect(&mut self, id: LinkId) -> BackendResult<Link> {
+        let link = self.graph.link(id).ok_or(GraphError::MissingLink(id))?;
+        let kind = link_owner(link).ok_or_else(|| Self::unsupported("unknown link namespace"))?;
+        let removed = self.require_child(kind)?.disconnect(id)?;
+        self.update_links(kind)?;
+        Ok(removed)
+    }
+
+    fn is_link_mutable(&self, id: LinkId) -> bool {
+        self.graph
+            .link(id)
+            .and_then(link_owner)
+            .and_then(|kind| self.child(kind))
+            .is_some_and(|driver| driver.is_link_mutable(id))
+    }
+
+    fn connection_support(&self, output: PortId, input: PortId) -> ConnectionSupport {
+        route_for_ports(output, input)
+            .ok()
+            .and_then(|kind| self.child(kind))
+            .map_or(ConnectionSupport::Unsupported, |driver| {
+                driver.connection_support(output, input)
+            })
+    }
+
+    fn allow_connection(&mut self, output: &PortKey, input: &PortKey) {
+        if let Some(driver) = self.key_driver_mut(output, input) {
+            driver.allow_connection(output, input);
         }
     }
+    fn suppress_connection(&mut self, output: &PortKey, input: &PortKey) {
+        if let Some(driver) = self.key_driver_mut(output, input) {
+            driver.suppress_connection(output, input);
+        }
+    }
+    fn node_supports_routing(&self, node: NodeId) -> bool {
+        backend_for_node(node)
+            .and_then(|kind| self.child(kind))
+            .is_some_and(|driver| driver.node_supports_routing(node))
+    }
+    fn set_node_position(&mut self, node: NodeId, position: [f32; 2]) -> BackendResult<()> {
+        self.node_driver_mut(node)?
+            .set_node_position(node, position)?;
+        if let Some(projected) = self.graph.nodes.get_mut(&node) {
+            projected.position = position;
+        }
+        Ok(())
+    }
+    fn node_audio_state(&self, node: NodeId) -> BackendResult<NodeAudioState> {
+        backend_for_node(node)
+            .and_then(|kind| self.child(kind))
+            .ok_or_else(|| Self::unsupported("node backend is unavailable"))?
+            .node_audio_state(node)
+    }
+    fn node_capabilities(&self, node: NodeId) -> NodeCapabilities {
+        backend_for_node(node)
+            .and_then(|kind| self.child(kind))
+            .map_or(NodeCapabilities::NONE, |driver| {
+                driver.node_capabilities(node)
+            })
+    }
+    fn set_node_mute(&mut self, node: NodeId, muted: bool) -> BackendResult<()> {
+        self.node_driver_mut(node)?.set_node_mute(node, muted)
+    }
+    fn set_node_volume(&mut self, node: NodeId, volume: f32) -> BackendResult<()> {
+        self.node_driver_mut(node)?.set_node_volume(node, volume)
+    }
+    fn audio_meters(&mut self) -> BackendResult<Vec<AudioMeter>> {
+        self.audio_mut()
+            .map_or_else(|| Ok(Vec::new()), |driver| driver.audio_meters())
+    }
+    fn set_meter_policy(&mut self, policy: MeterPolicy) -> BackendResult<()> {
+        self.audio_mut()
+            .map_or(Ok(()), |d| d.set_meter_policy(policy))
+    }
+    fn request_meters(&mut self, nodes: &BTreeSet<NodeId>) -> BackendResult<()> {
+        self.audio_mut().map_or(Ok(()), |d| d.request_meters(nodes))
+    }
+    fn reset_audio_config(&mut self) -> BackendResult<()> {
+        self.audio_mut().map_or(Ok(()), |d| d.reset_audio_config())
+    }
+}
 
-    /// Capabilities for the backend that owns a graph node.
-    ///
-    /// Routing is then narrowed to what *this* node can do. A backend-wide
-    /// `connect` is a union across the resources it owns: the Windows audio
-    /// driver can rewire endpoints but not application sessions, so asking
-    /// only the backend would light up a gesture on a session pin that could
-    /// never succeed.
-    pub fn capabilities_for_node(&self, node: NodeId) -> BackendCapabilities {
-        let Some(backend) = backend_for_node(node) else {
-            return BackendCapabilities::default();
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pw_graph_backend::DemoDriver;
+    use pw_graph_core::{encode_backend_id, BackendNamespace, Direction, Port};
+
+    #[test]
+    fn direct_links_and_controls_are_owned_by_the_media_driver() {
+        let id = |n| encode_backend_id(BackendNamespace::NativeMedia, n);
+        let mut graph = Graph::default();
+        let output = PortId(id(1));
+        let input = PortId(id(2));
+        let monitor = PortId(id(3));
+        let node = NodeId(output.0);
+        for (port, name, direction) in [
+            (output, "Source", Direction::Source),
+            (input, "Sink", Direction::Sink),
+            (monitor, "Monitor", Direction::Sink),
+        ] {
+            let node = NodeId(port.0);
+            graph
+                .add_node(Node::new(node, name, NodeType::NativeMedia))
+                .unwrap();
+            graph
+                .add_port(Port::new(port, node, name, direction, PortType::Audio))
+                .unwrap();
+        }
+        let observed = LinkId(id(4));
+        graph.add_link(observed, output, monitor).unwrap();
+        let mut media = DemoDriver::new(graph);
+        media.mark_link_observed(observed);
+        let mut driver = CompositeDriver {
+            media: Some(Box::new(media)),
+            ..Default::default()
         };
-        let mut capabilities = self.capabilities_for_backend(backend);
-        if !self.child_node_supports_routing(backend, node) {
-            capabilities.connect = false;
-            capabilities.disconnect = false;
-        }
-        capabilities
-    }
-
-    pub(super) fn child_node_supports_routing(&self, backend: BackendKind, node: NodeId) -> bool {
-        // Minimal builds compile out every native backend below, leaving
-        // `node` (and `self`) unused. Bind them explicitly so
-        // `RUSTFLAGS="-D warnings"` stays green on Linux minimal checks.
-        let _ = (&self, node);
-        match backend {
-            BackendKind::PipeWire => {
-                #[cfg(all(target_os = "linux", feature = "pipewire"))]
-                {
-                    return self
-                        .pipewire
-                        .as_ref()
-                        .is_some_and(|driver| driver.node_supports_routing(node));
-                }
-            }
-            BackendKind::AlsaMidi => {
-                #[cfg(all(target_os = "linux", feature = "alsa"))]
-                {
-                    return self
-                        .alsa
-                        .as_ref()
-                        .is_some_and(|driver| driver.node_supports_routing(node));
-                }
-            }
-            BackendKind::WindowsAudio => {
-                #[cfg(target_os = "windows")]
-                {
-                    return self
-                        .windows_audio
-                        .as_ref()
-                        .is_some_and(|driver| driver.node_supports_routing(node));
-                }
-            }
-            BackendKind::WindowsMidi => {
-                #[cfg(target_os = "windows")]
-                {
-                    return self
-                        .windows_midi
-                        .as_ref()
-                        .is_some_and(|driver| driver.node_supports_routing(node));
-                }
-            }
-            // A node whose child backend is not compiled in, or the demo
-            // resources, which are not part of the live composite.
-            _ => {}
-        }
-        false
-    }
-
-    /// Return whether a projected link can be persisted and mutated by the
-    /// native child backend.
-    pub fn is_link_mutable(&self, link: LinkId) -> bool {
-        self.route_is_link_mutable(link)
-    }
-    pub(super) fn route_connect(&mut self, src: PortId, dst: PortId) -> BackendResult<Link> {
-        match route_for_ports(src, dst) {
-            Ok(CompositeRoute::AlsaMidi) => {
-                #[cfg(all(target_os = "linux", feature = "alsa"))]
-                {
-                    let link = self.alsa_mut()?.connect(src, dst)?;
-                    self.refresh()?;
-                    Ok(link)
-                }
-                #[cfg(not(all(target_os = "linux", feature = "alsa")))]
-                Err(Self::unsupported("ALSA MIDI backend is disabled"))
-            }
-            Ok(CompositeRoute::PipeWire) => {
-                #[cfg(all(target_os = "linux", feature = "pipewire"))]
-                {
-                    let link = self.pipewire_mut()?.connect(src, dst)?;
-                    self.refresh()?;
-                    Ok(link)
-                }
-                #[cfg(not(all(target_os = "linux", feature = "pipewire")))]
-                Err(Self::unsupported("PipeWire backend is disabled"))
-            }
-            Ok(CompositeRoute::WindowsAudio) => {
-                #[cfg(target_os = "windows")]
-                {
-                    let link = self
-                        .windows_audio
-                        .as_mut()
-                        .ok_or_else(|| Self::unsupported("Windows audio backend is unavailable"))?
-                        .connect(src, dst)?;
-                    self.refresh()?;
-                    Ok(link)
-                }
-                #[cfg(not(target_os = "windows"))]
-                Err(Self::unsupported("Windows audio backend is unavailable"))
-            }
-            Ok(CompositeRoute::WindowsMidi) => {
-                #[cfg(target_os = "windows")]
-                {
-                    let link = self
-                        .windows_midi
-                        .as_mut()
-                        .ok_or_else(|| Self::unsupported("Windows MIDI backend is unavailable"))?
-                        .connect(src, dst)?;
-                    self.refresh()?;
-                    Ok(link)
-                }
-                #[cfg(not(target_os = "windows"))]
-                Err(Self::unsupported("Windows MIDI backend is unavailable"))
-            }
-            Ok(CompositeRoute::Demo) => Err(Self::unsupported(
-                "demo resources are not part of the live composite",
-            )),
-            Err(error) => Err(Self::unsupported(error)),
-        }
-    }
-
-    pub(super) fn route_disconnect(&mut self, link: LinkId) -> BackendResult<Link> {
-        let existing = self
-            .graph
-            .link(link)
-            .cloned()
-            .ok_or(GraphError::MissingLink(link))?;
-        let route = backend_for_link(link)
-            .map(CompositeRoute::from_backend)
-            .or_else(|| route_for_ports(existing.output_port, existing.input_port).ok())
-            .ok_or_else(|| Self::unsupported("link has an unknown backend namespace"))?;
-        match route {
-            CompositeRoute::AlsaMidi => {
-                #[cfg(all(target_os = "linux", feature = "alsa"))]
-                {
-                    self.alsa_mut()?.disconnect(link)?;
-                    self.refresh()?;
-                    Ok(existing)
-                }
-                #[cfg(not(all(target_os = "linux", feature = "alsa")))]
-                Err(Self::unsupported("ALSA MIDI backend is disabled"))
-            }
-            CompositeRoute::PipeWire => {
-                #[cfg(all(target_os = "linux", feature = "pipewire"))]
-                {
-                    self.pipewire_mut()?.disconnect(link)?;
-                    self.refresh()?;
-                    Ok(existing)
-                }
-                #[cfg(not(all(target_os = "linux", feature = "pipewire")))]
-                Err(Self::unsupported("PipeWire backend is disabled"))
-            }
-            CompositeRoute::WindowsAudio => {
-                #[cfg(target_os = "windows")]
-                {
-                    let removed = self
-                        .windows_audio
-                        .as_mut()
-                        .ok_or_else(|| Self::unsupported("Windows audio backend is unavailable"))?
-                        .disconnect(link)?;
-                    self.refresh()?;
-                    Ok(removed)
-                }
-                #[cfg(not(target_os = "windows"))]
-                Err(Self::unsupported("Windows audio backend is unavailable"))
-            }
-            CompositeRoute::WindowsMidi => {
-                #[cfg(target_os = "windows")]
-                {
-                    let removed = self
-                        .windows_midi
-                        .as_mut()
-                        .ok_or_else(|| Self::unsupported("Windows MIDI backend is unavailable"))?
-                        .disconnect(link)?;
-                    self.refresh()?;
-                    Ok(removed)
-                }
-                #[cfg(not(target_os = "windows"))]
-                Err(Self::unsupported("Windows MIDI backend is unavailable"))
-            }
-            CompositeRoute::Demo => Err(Self::unsupported(
-                "demo resources are not part of the live composite",
-            )),
-        }
-    }
-
-    pub(super) fn route_is_link_mutable(&self, link: LinkId) -> bool {
-        let Some(existing) = self.graph.link(link) else {
-            return false;
-        };
-        let route = backend_for_link(link)
-            .map(CompositeRoute::from_backend)
-            .or_else(|| route_for_ports(existing.output_port, existing.input_port).ok());
-        match route {
-            Some(CompositeRoute::PipeWire) => {
-                #[cfg(all(target_os = "linux", feature = "pipewire"))]
-                {
-                    return self
-                        .pipewire
-                        .as_ref()
-                        .is_some_and(|driver| driver.is_link_mutable(link));
-                }
-            }
-            Some(CompositeRoute::AlsaMidi) => {
-                #[cfg(all(target_os = "linux", feature = "alsa"))]
-                {
-                    return self
-                        .alsa
-                        .as_ref()
-                        .is_some_and(|driver| driver.is_link_mutable(link));
-                }
-            }
-            Some(CompositeRoute::WindowsAudio) => {
-                #[cfg(target_os = "windows")]
-                {
-                    return self
-                        .windows_audio
-                        .as_ref()
-                        .is_some_and(|driver| driver.is_link_mutable(link));
-                }
-            }
-            Some(CompositeRoute::WindowsMidi) => {
-                #[cfg(target_os = "windows")]
-                {
-                    return self
-                        .windows_midi
-                        .as_ref()
-                        .is_some_and(|driver| driver.is_link_mutable(link));
-                }
-            }
-            Some(CompositeRoute::Demo) | None => {}
-        }
-        false
-    }
-
-    pub(super) fn route_set_node_position(
-        &mut self,
-        node: NodeId,
-        position: [f32; 2],
-    ) -> BackendResult<()> {
-        let _ = position;
-        match backend_for_node(node) {
-            Some(BackendKind::AlsaMidi) => {
-                #[cfg(all(target_os = "linux", feature = "alsa"))]
-                {
-                    self.alsa_mut()?.set_node_position(node, position)?;
-                    if let Some(node_data) = self.graph.nodes.get_mut(&node) {
-                        node_data.position = position;
-                    }
-                    Ok(())
-                }
-                #[cfg(not(all(target_os = "linux", feature = "alsa")))]
-                Err(Self::unsupported("ALSA MIDI backend is disabled"))
-            }
-            Some(BackendKind::PipeWire) => {
-                #[cfg(all(target_os = "linux", feature = "pipewire"))]
-                {
-                    self.pipewire_mut()?.set_node_position(node, position)?;
-                    if let Some(node_data) = self.graph.nodes.get_mut(&node) {
-                        node_data.position = position;
-                    }
-                    Ok(())
-                }
-                #[cfg(not(all(target_os = "linux", feature = "pipewire")))]
-                Err(Self::unsupported("PipeWire backend is disabled"))
-            }
-            Some(BackendKind::WindowsAudio) => {
-                #[cfg(target_os = "windows")]
-                {
-                    self.windows_audio
-                        .as_mut()
-                        .ok_or_else(|| Self::unsupported("Windows audio backend is unavailable"))?
-                        .set_node_position(node, position)?;
-                    if let Some(node_data) = self.graph.nodes.get_mut(&node) {
-                        node_data.position = position;
-                    }
-                    Ok(())
-                }
-                #[cfg(not(target_os = "windows"))]
-                {
-                    Err(Self::unsupported("Windows audio backend is unavailable"))
-                }
-            }
-            Some(BackendKind::WindowsMidi) => {
-                #[cfg(target_os = "windows")]
-                {
-                    self.windows_midi
-                        .as_mut()
-                        .ok_or_else(|| Self::unsupported("Windows MIDI backend is unavailable"))?
-                        .set_node_position(node, position)?;
-                    if let Some(node_data) = self.graph.nodes.get_mut(&node) {
-                        node_data.position = position;
-                    }
-                    Ok(())
-                }
-                #[cfg(not(target_os = "windows"))]
-                {
-                    Err(Self::unsupported("Windows MIDI backend is unavailable"))
-                }
-            }
-            Some(BackendKind::Demo) => Err(Self::unsupported(
-                "demo resources are not part of the live composite",
-            )),
-            None => Err(Self::unsupported("node has an unknown backend namespace")),
-        }
-    }
-
-    /// Forwarded to the backend that owns the node.
-    ///
-    /// This must stay in sync with `set_node_volume`/`set_node_mute`: the trait
-    /// default answers `UNSUPPORTED`, so a composite that forgets to delegate
-    /// silently strips every audio control off every live card instead of
-    /// failing loudly. Covered by `composite_forwards_audio_state_to_the_owning_backend`.
-    pub(super) fn route_node_audio_state(&self, node: NodeId) -> BackendResult<NodeAudioState> {
-        match backend_for_node(node) {
-            // Real nodes with nothing to control, not errors.
-            Some(BackendKind::AlsaMidi) | Some(BackendKind::WindowsMidi) => {
-                Ok(NodeAudioState::UNSUPPORTED)
-            }
-            Some(BackendKind::PipeWire) => {
-                #[cfg(all(target_os = "linux", feature = "pipewire"))]
-                {
-                    match self.pipewire.as_ref() {
-                        Some(driver) => driver.node_audio_state(node),
-                        None => Ok(NodeAudioState::UNSUPPORTED),
-                    }
-                }
-                #[cfg(not(all(target_os = "linux", feature = "pipewire")))]
-                {
-                    let _ = node;
-                    Ok(NodeAudioState::UNSUPPORTED)
-                }
-            }
-            Some(BackendKind::WindowsAudio) => {
-                #[cfg(target_os = "windows")]
-                {
-                    match self.windows_audio.as_ref() {
-                        Some(driver) => driver.node_audio_state(node),
-                        None => Ok(NodeAudioState::UNSUPPORTED),
-                    }
-                }
-                #[cfg(not(target_os = "windows"))]
-                {
-                    let _ = node;
-                    Ok(NodeAudioState::UNSUPPORTED)
-                }
-            }
-            Some(BackendKind::Demo) => Err(Self::unsupported(
-                "demo resources are not part of the live composite",
-            )),
-            None => Err(Self::unsupported("node has an unknown backend namespace")),
-        }
-    }
-
-    pub(super) fn route_node_capabilities(&self, node: NodeId) -> NodeCapabilities {
-        match backend_for_node(node) {
-            Some(BackendKind::AlsaMidi) | Some(BackendKind::WindowsMidi) => NodeCapabilities::NONE,
-            Some(BackendKind::PipeWire) => {
-                #[cfg(all(target_os = "linux", feature = "pipewire"))]
-                {
-                    match self.pipewire.as_ref() {
-                        Some(driver) => driver.node_capabilities(node),
-                        None => NodeCapabilities::NONE,
-                    }
-                }
-                #[cfg(not(all(target_os = "linux", feature = "pipewire")))]
-                {
-                    let _ = node;
-                    NodeCapabilities::NONE
-                }
-            }
-            Some(BackendKind::WindowsAudio) => {
-                #[cfg(target_os = "windows")]
-                {
-                    match self.windows_audio.as_ref() {
-                        Some(driver) => driver.node_capabilities(node),
-                        None => NodeCapabilities::NONE,
-                    }
-                }
-                #[cfg(not(target_os = "windows"))]
-                {
-                    let _ = node;
-                    NodeCapabilities::NONE
-                }
-            }
-            Some(BackendKind::Demo) | None => NodeCapabilities::NONE,
-        }
-    }
-
-    pub(super) fn route_set_node_mute(&mut self, node: NodeId, muted: bool) -> BackendResult<()> {
-        match backend_for_node(node) {
-            Some(BackendKind::AlsaMidi) => Err(Self::unsupported(
-                "ALSA MIDI nodes do not expose audio mute",
-            )),
-            Some(BackendKind::PipeWire) => {
-                #[cfg(all(target_os = "linux", feature = "pipewire"))]
-                {
-                    self.pipewire_mut()?.set_node_mute(node, muted)
-                }
-                #[cfg(not(all(target_os = "linux", feature = "pipewire")))]
-                {
-                    let _ = (node, muted);
-                    Err(Self::unsupported("PipeWire backend is disabled"))
-                }
-            }
-            Some(BackendKind::WindowsAudio) => {
-                #[cfg(target_os = "windows")]
-                {
-                    self.windows_audio
-                        .as_mut()
-                        .ok_or_else(|| Self::unsupported("Windows audio backend is unavailable"))?
-                        .set_node_mute(node, muted)
-                }
-                #[cfg(not(target_os = "windows"))]
-                {
-                    let _ = (node, muted);
-                    Err(Self::unsupported("Windows audio backend is unavailable"))
-                }
-            }
-            Some(BackendKind::WindowsMidi) => Err(Self::unsupported(
-                "Windows MIDI nodes do not expose audio mute",
-            )),
-            Some(BackendKind::Demo) => Err(Self::unsupported(
-                "demo resources are not part of the live composite",
-            )),
-            None => Err(Self::unsupported("node has an unknown backend namespace")),
-        }
-    }
-
-    pub(super) fn route_set_node_volume(&mut self, node: NodeId, volume: f32) -> BackendResult<()> {
-        match backend_for_node(node) {
-            Some(BackendKind::AlsaMidi) => Err(Self::unsupported(
-                "ALSA MIDI nodes do not expose audio volume",
-            )),
-            Some(BackendKind::PipeWire) => {
-                #[cfg(all(target_os = "linux", feature = "pipewire"))]
-                {
-                    self.pipewire_mut()?.set_node_volume(node, volume)
-                }
-                #[cfg(not(all(target_os = "linux", feature = "pipewire")))]
-                {
-                    let _ = (node, volume);
-                    Err(Self::unsupported("PipeWire backend is disabled"))
-                }
-            }
-            Some(BackendKind::WindowsAudio) => {
-                #[cfg(target_os = "windows")]
-                {
-                    self.windows_audio
-                        .as_mut()
-                        .ok_or_else(|| Self::unsupported("Windows audio backend is unavailable"))?
-                        .set_node_volume(node, volume)
-                }
-                #[cfg(not(target_os = "windows"))]
-                {
-                    let _ = (node, volume);
-                    Err(Self::unsupported("Windows audio backend is unavailable"))
-                }
-            }
-            Some(BackendKind::WindowsMidi) => Err(Self::unsupported(
-                "Windows MIDI nodes do not expose audio volume",
-            )),
-            Some(BackendKind::Demo) => Err(Self::unsupported(
-                "demo resources are not part of the live composite",
-            )),
-            None => Err(Self::unsupported("node has an unknown backend namespace")),
-        }
+        driver.refresh().unwrap();
+        assert!(!driver.is_link_mutable(observed));
+        assert!(!driver.supports_recorders());
+        let output_key = driver.graph().port_key(output).unwrap();
+        let mut input_key = driver.graph().port_key(input).unwrap();
+        assert!(driver.key_driver_mut(&output_key, &input_key).is_some());
+        input_key.port_type = PortType::MidiAlsa;
+        assert!(driver.key_driver_mut(&output_key, &input_key).is_none());
+        assert_eq!(
+            driver.connection_support(output, input),
+            ConnectionSupport::Route
+        );
+        let link = driver.connect(output, input).unwrap();
+        assert!(driver.is_link_mutable(link.id));
+        assert!(driver.node_capabilities(node).has_any_control());
+        driver.set_node_volume(node, 0.25).unwrap();
+        driver.set_node_mute(node, true).unwrap();
+        driver.set_node_position(node, [20., 30.]).unwrap();
+        assert_eq!(
+            driver.node_audio_state(node).unwrap(),
+            NodeAudioState::readable(0.25, true)
+        );
+        assert_eq!(driver.graph().nodes[&node].position, [20., 30.]);
+        driver.disconnect(link.id).unwrap();
+        assert!(!driver.is_link_mutable(link.id));
+        assert_eq!(driver.graph().nodes[&node].position, [20., 30.]);
+        assert_eq!(driver.graph().links.len(), 1);
+        assert!(driver.graph().link(observed).is_some());
     }
 }

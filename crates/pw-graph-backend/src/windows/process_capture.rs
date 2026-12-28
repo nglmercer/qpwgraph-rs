@@ -679,14 +679,12 @@ impl ProcessCaptureManager {
                     .format()
                     .channels as usize;
             let block = &capture.scratch[..samples.min(capture.scratch.len())];
-            let sum = block.iter().map(|sample| sample * sample).sum::<f32>();
-            let peak = block
-                .iter()
-                .map(|sample| sample.abs())
-                .fold(0.0f32, f32::max)
-                .clamp(0.0, 1.0);
-            let rms = (sum / block.len().max(1) as f32).sqrt().clamp(0.0, 1.0);
-            capture.last_meter = Some((rms, peak, Instant::now()));
+            let levels = qpw_audio::Meter::measure(block);
+            capture.last_meter = Some((
+                levels.rms.clamp(0.0, 1.0),
+                levels.peak.clamp(0.0, 1.0),
+                Instant::now(),
+            ));
         }
 
         let Some((rms, peak, timestamp)) = capture.last_meter else {

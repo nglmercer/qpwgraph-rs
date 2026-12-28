@@ -12,7 +12,10 @@ pub(crate) fn refresh_meters(window: &MainWindow, application: &mut Application)
         // Keep the request lifecycle explicit even when the policy is
         // disabled. This is important for a live backend that may have
         // streams left over from a previous policy selection.
-        let _ = application.source.request_meters(&BTreeSet::new());
+        let _ = application
+            .source
+            .driver_mut()
+            .request_meters(&BTreeSet::new());
         application.meters.clear();
         application.meter_error = None;
         return;
@@ -37,12 +40,16 @@ pub(crate) fn refresh_meters(window: &MainWindow, application: &mut Application)
         .map(|node| node.node_id)
         .collect();
 
-    if let Err(error) = application.source.request_meters(&visible_audio_nodes) {
+    if let Err(error) = application
+        .source
+        .driver_mut()
+        .request_meters(&visible_audio_nodes)
+    {
         record_meter_error(application, error);
         return;
     }
 
-    match application.source.audio_meters() {
+    match application.source.driver_mut().audio_meters() {
         Ok(readings) => {
             let live_state = if application.source.is_demo() {
                 MeterState::Demo
@@ -82,7 +89,8 @@ pub(crate) fn refresh_meters(window: &MainWindow, application: &mut Application)
     }
 }
 
-fn record_meter_error(application: &mut Application, error: String) {
+fn record_meter_error(application: &mut Application, error: pw_graph_backend::BackendError) {
+    let error = error.to_string();
     if application.meter_error.as_deref() != Some(error.as_str()) {
         application.status = application.tf(
             "status.audio_monitoring_unavailable",
@@ -98,7 +106,7 @@ pub(crate) fn meter_fallback(source: &ApplicationDriver) -> MeterState {
         MeterState::Disabled
     } else if source.is_demo() {
         MeterState::Demo
-    } else if source.has_meter_backend() {
+    } else if source.driver().capabilities().meters {
         MeterState::Waiting
     } else {
         MeterState::Unavailable

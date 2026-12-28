@@ -14,6 +14,7 @@ pub(crate) fn localized_node_type(i18n: &I18n, node_type: NodeType) -> String {
             "canvas.node_type_windows_audio"
         }
         NodeType::WindowsMidi => "canvas.node_type_windows_midi",
+        NodeType::NativeMedia => "canvas.node_type_native_media",
         NodeType::Unknown => "canvas.node_type_unknown",
     };
     i18n.text(key)

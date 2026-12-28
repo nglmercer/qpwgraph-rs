@@ -8,7 +8,7 @@
 
 use pw_graph_backend::{
     is_measurable_audio_node, nodes_to_meter, spa_volume_to_ui_volume, ui_volume_to_spa_volume,
-    BackendError, DemoDriver, EffectDriver, EffectInsertRequest, GraphDriver, MeterPolicy,
+    BackendError, DemoDriver, EffectCreateRequest, EffectTarget, GraphDriver, MeterPolicy,
     NodeAudioState, NodeCapabilities,
 };
 use pw_graph_core::{NodeId, NodeType, PortId};
@@ -184,16 +184,18 @@ fn an_effect_node_offers_no_audio_controls_or_meter() {
     let source = driver.graph().port_key(PortId(1)).expect("source key");
     let destination = driver.graph().port_key(PortId(3)).expect("destination key");
     let instance = driver
-        .insert_effect(EffectInsertRequest {
+        .create_demo_effect(EffectCreateRequest {
             instance_id: "parity-effect".into(),
             effect_id: pw_graph_effects::NOISE_GATE_ID.into(),
             module_path: None,
-            source,
-            destination,
             enabled: true,
             parameters: BTreeMap::new(),
             channel_policy: pw_graph_effects::ChannelPolicy::Auto,
-            position: [0.0, 0.0],
+            target: EffectTarget::Insert {
+                source,
+                destination,
+                position: [0.0, 0.0],
+            },
         })
         .expect("demo backend hosts effects");
     assert_eq!(

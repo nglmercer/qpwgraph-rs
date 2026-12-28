@@ -1,4 +1,4 @@
-//! Linux video UI actions: capture, virtual displays, filters, previews.
+//! Video UI actions: capture, virtual displays, filters, previews.
 //!
 //! Handlers run on the Slint event thread. Starting a portal capture blocks
 //! that thread until the compositor dialog resolves — the dialog is modal and
@@ -7,9 +7,10 @@
 //! previews poll the newest frame on the 50 ms pump and never touch the
 //! realtime thread.
 
+use pw_graph_app_core::video::{preview_targets, PreviewTarget, VideoFilters};
 use pw_graph_backend::video::{
-    ScreenCastRequest, ScreenCastSource, ScreenCastState, VideoFilterInstance, VideoFilterRequest,
-    VideoNodeInfo, VideoNodeState, VirtualDisplayRequest,
+    ScreenCastRequest, ScreenCastSource, ScreenCastState, VideoFilterInstance, VideoNodeInfo,
+    VideoNodeState, VirtualDisplayRequest,
 };
 use pw_graph_core::NodeId;
 use slint::{Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
@@ -22,37 +23,16 @@ use crate::source::ApplicationDriver;
 use pw_graph_i18n::I18n;
 use std::collections::BTreeMap;
 
-/// Which stream a preview dialog shows.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) enum PreviewTarget {
-    #[default]
-    None,
-    Filter(String),
-    Capture,
-}
-
-/// Runtime-only video UI state. Filter instances live in the backend; this
-/// only tracks what the canvas dialogs show.
+/// Active dialog and per-graph filter identities.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct VideoUiState {
-    pub(crate) preview: PreviewTarget,
-    preview_sequence: u64,
-    filter_sequence: u64,
-}
-
-impl VideoUiState {
-    pub(crate) fn next_instance_id(&mut self, filter_id: &str) -> String {
-        self.filter_sequence += 1;
-        format!("{filter_id}-{}", self.filter_sequence)
-    }
-}
-
-fn video_available(application: &Application) -> bool {
-    application.source.video_supported()
+    preview: Option<PreviewTarget>,
+    last_frame: Option<(u64, Option<std::time::Instant>)>,
+    filters: VideoFilters,
 }
 
 fn require_video(application: &mut Application) -> bool {
-    if video_available(application) {
+    if application.source.driver().video_supported() {
         true
     } else {
         application.status = application.t("status.video_unavailable");
@@ -66,16 +46,25 @@ pub(crate) fn start_capture(application: &mut Application, source: ScreenCastSou
     if !require_video(application) {
         return;
     }
-    if application.source.screen_cast_status().state.is_active() {
+    if application
+        .source
+        .driver()
+        .screen_cast_status()
+        .state
+        .is_active()
+    {
         application.status = application.t("status.capture_already_active");
         return;
     }
     application.status = application.t("status.capture_requesting");
-    match application.source.start_screen_cast(ScreenCastRequest {
-        source,
-        show_cursor: true,
-        multiple: false,
-    }) {
+    match application
+        .source
+        .driver_mut()
+        .start_screen_cast(ScreenCastRequest {
+            source,
+            show_cursor: true,
+            multiple: false,
+        }) {
         Ok(status) => {
             application.status = match &status.state {
                 ScreenCastState::Active => application.t("status.capture_active"),
@@ -87,12 +76,14 @@ pub(crate) fn start_capture(application: &mut Application, source: ScreenCastSou
                     application.tf("status.capture_failed", &[("error", format!("{other:?}"))])
                 }
             };
-            if let Err(error) = application.source.refresh() {
-                application.status = application.tf("status.refresh_failed", &[("error", error)]);
+            if let Err(error) = application.source.driver_mut().refresh() {
+                application.status =
+                    application.tf("status.refresh_failed", &[("error", error.to_string())]);
             }
         }
         Err(error) => {
-            application.status = application.tf("status.capture_failed", &[("error", error)]);
+            application.status =
+                application.tf("status.capture_failed", &[("error", error.to_string())]);
         }
     }
 }
@@ -101,16 +92,17 @@ pub(crate) fn stop_capture(application: &mut Application) {
     if !require_video(application) {
         return;
     }
-    match application.source.stop_screen_cast() {
+    match application.source.driver_mut().stop_screen_cast() {
         Ok(()) => {
             application.status = application.t("status.capture_stopped");
-            if application.video.preview == PreviewTarget::Capture {
-                application.video.preview = PreviewTarget::None;
+            if application.video.preview == Some(PreviewTarget::Capture) {
+                application.video.preview = None;
             }
-            let _ = application.source.refresh();
+            let _ = application.source.driver_mut().refresh();
         }
         Err(error) => {
-            application.status = application.tf("status.capture_failed", &[("error", error)]);
+            application.status =
+                application.tf("status.capture_failed", &[("error", error.to_string())]);
         }
     }
 }
@@ -132,7 +124,11 @@ pub(crate) fn create_virtual_display(application: &mut Application, geometry: Op
             ),
         )],
     );
-    match application.source.create_virtual_display(request) {
+    match application
+        .source
+        .driver_mut()
+        .create_virtual_display(request)
+    {
         Ok(status) => {
             if status.active {
                 application.status = application.t("status.virtual_active");
@@ -144,10 +140,11 @@ pub(crate) fn create_virtual_display(application: &mut Application, geometry: Op
                     &[("error", status.error.unwrap_or_else(|| "?".into()))],
                 );
             }
-            let _ = application.source.refresh();
+            let _ = application.source.driver_mut().refresh();
         }
         Err(error) => {
-            application.status = application.tf("status.virtual_failed", &[("error", error)]);
+            application.status =
+                application.tf("status.virtual_failed", &[("error", error.to_string())]);
         }
     }
 }
@@ -156,13 +153,14 @@ pub(crate) fn stop_virtual_display(application: &mut Application) {
     if !require_video(application) {
         return;
     }
-    match application.source.stop_virtual_display() {
+    match application.source.driver_mut().stop_virtual_display() {
         Ok(()) => {
             application.status = application.t("status.virtual_stopped");
-            let _ = application.source.refresh();
+            let _ = application.source.driver_mut().refresh();
         }
         Err(error) => {
-            application.status = application.tf("status.virtual_failed", &[("error", error)]);
+            application.status =
+                application.tf("status.virtual_failed", &[("error", error.to_string())]);
         }
     }
 }
@@ -196,7 +194,7 @@ pub(crate) fn add_video_filter(
     if !require_video(application) {
         return None;
     }
-    if !application.source.capabilities().connect {
+    if !application.source.driver().capabilities().connect {
         application.status = application.t("status.connections_unavailable");
         return None;
     }
@@ -208,26 +206,30 @@ pub(crate) fn add_video_filter(
             return None;
         }
     };
-    let instance_id = application.video.next_instance_id(&filter_id);
-    let position = [260.0, 180.0];
-    match application.source.create_video_filter(VideoFilterRequest {
-        instance_id: instance_id.clone(),
-        filter_id: filter_id.clone(),
+    match application.video.filters.create(
+        application.source.driver_mut(),
+        filter_id,
         params,
-        position,
-    }) {
+        [None, None],
+    ) {
         Ok(instance) => {
             application.view.selected_nodes.clear();
             application.view.selected_nodes.insert(instance.node_id);
             application.status = application.tf(
                 "status.video_filter_added",
-                &[("name", format!("{filter_id} {instance_id}"))],
+                &[(
+                    "name",
+                    format!("{} {}", instance.filter_id, instance.instance_id),
+                )],
             );
-            let _ = application.source.refresh();
+            let _ = application.source.driver_mut().refresh();
             Some(instance)
         }
         Err(error) => {
-            application.status = application.tf("status.video_filter_failed", &[("error", error)]);
+            application.status = application.tf(
+                "status.video_filter_failed",
+                &[("error", error.to_string())],
+            );
             None
         }
     }
@@ -279,37 +281,32 @@ pub(crate) fn parse_filter_spec(
     Ok((filter_id, params))
 }
 
-fn selected_video_instance(application: &Application) -> Option<String> {
-    let selected: Vec<NodeId> = application.view.selected_nodes.iter().copied().collect();
-    if selected.len() != 1 {
-        return None;
-    }
-    application
-        .source
-        .video_filters()
-        .iter()
-        .find(|filter| filter.node_id == selected[0])
-        .map(|filter| filter.instance_id.clone())
-}
-
 /// Remove one filter by instance id. Used by the effects-dialog video tab.
 pub(crate) fn remove_video_filter_by_id(application: &mut Application, instance_id: &str) {
     if !require_video(application) {
         return;
     }
-    match application.source.remove_video_filter(instance_id) {
+    match application
+        .source
+        .driver_mut()
+        .remove_video_filter(instance_id)
+    {
         Ok(()) => {
-            if application.video.preview == PreviewTarget::Filter(instance_id.to_owned()) {
-                application.video.preview = PreviewTarget::None;
+            if matches!(&application.video.preview, Some(PreviewTarget::Filter(id)) if id == instance_id)
+            {
+                application.video.preview = None;
             }
             application.status = application.tf(
                 "status.video_filter_removed",
                 &[("name", instance_id.to_owned())],
             );
-            let _ = application.source.refresh();
+            let _ = application.source.driver_mut().refresh();
         }
         Err(error) => {
-            application.status = application.tf("status.video_filter_failed", &[("error", error)]);
+            application.status = application.tf(
+                "status.video_filter_failed",
+                &[("error", error.to_string())],
+            );
         }
     }
 }
@@ -322,6 +319,7 @@ pub(crate) fn toggle_video_filter(application: &mut Application, instance_id: &s
     }
     let Some(node_id) = application
         .source
+        .driver()
         .video_filters()
         .iter()
         .find(|filter| filter.instance_id == instance_id)
@@ -335,10 +333,12 @@ pub(crate) fn toggle_video_filter(application: &mut Application, instance_id: &s
     // query node info and flip Bypassed <-> Live/Idle.
     let disable = application
         .source
+        .driver()
         .video_node_info(node_id)
         .is_none_or(|info| info.state != VideoNodeState::Bypassed);
     match application
         .source
+        .driver_mut()
         .set_video_filter_enabled(instance_id, !disable)
     {
         Ok(()) => {
@@ -349,93 +349,76 @@ pub(crate) fn toggle_video_filter(application: &mut Application, instance_id: &s
             });
         }
         Err(error) => {
-            application.status = application.tf("status.video_filter_failed", &[("error", error)]);
+            application.status = application.tf(
+                "status.video_filter_failed",
+                &[("error", error.to_string())],
+            );
         }
     }
 }
 
-/// Open the preview dialog for the selected filter, `capture`, or an
-/// explicit instance id.
-pub(crate) fn open_preview(application: &mut Application, target: Option<&str>) {
-    if !require_video(application) {
-        return;
-    }
-    let preview = match target {
-        Some("capture") | None if application.video.preview == PreviewTarget::None => {
-            // No explicit target: prefer the selected filter, else capture.
-            match selected_video_instance(application) {
-                Some(instance_id) => PreviewTarget::Filter(instance_id),
-                None => PreviewTarget::Capture,
-            }
-        }
-        Some("capture") => PreviewTarget::Capture,
-        Some(instance_id) => PreviewTarget::Filter(instance_id.to_owned()),
-        None => application.video.preview.clone(),
-    };
-    if preview == PreviewTarget::None {
-        return;
-    }
-    application.video.preview = preview;
-    application.video.preview_sequence = 0;
+fn open_preview(application: &mut Application, target: PreviewTarget) {
+    application.video.preview = Some(target);
+    application.video.last_frame = None;
 }
 
 pub(crate) fn close_preview(window: &MainWindow, application: &mut Application) {
-    application.video.preview = PreviewTarget::None;
+    application.video.preview = None;
+    application.video.last_frame = None;
     window.set_show_video_preview(false);
     window.set_video_preview_image(Image::default());
 }
 
-/// Pump tick: refresh the open preview dialog from the newest frame.
-/// Conversion runs on the UI thread at pump cadence and only when a new
-/// frame arrived; capture and processing never wait for it.
+/// Resolve the handle on each tick so disconnects and restarts are visible.
 pub(crate) fn poll_video_preview(window: &MainWindow, application: &mut Application) {
-    if application.video.preview == PreviewTarget::None {
+    let Some(target) = &application.video.preview else {
         if window.get_show_video_preview() {
-            window.set_show_video_preview(false);
+            close_preview(window, application);
         }
         return;
-    }
-    let preview = match &application.video.preview {
-        PreviewTarget::Filter(instance_id) => application.source.video_preview(instance_id),
-        PreviewTarget::Capture => application.source.screen_cast_preview(),
-        PreviewTarget::None => None,
     };
-    let Some(preview) = preview else {
-        window.set_video_preview_status(SharedString::from(
-            application.t("video.preview_unavailable"),
-        ));
-        window.set_show_video_preview(true);
-        return;
-    };
-    window.set_show_video_preview(true);
-    let title = match &application.video.preview {
+    let driver = application.source.driver();
+    let title = match target {
         PreviewTarget::Filter(instance_id) => application.tf(
             "video.preview_filter_title",
             &[("name", instance_id.clone())],
         ),
         PreviewTarget::Capture => application.t("video.preview_capture_title"),
-        PreviewTarget::None => String::new(),
+        PreviewTarget::Camera(id) => driver
+            .graph()
+            .node(*id)
+            .map(|node| node.name.clone())
+            .unwrap_or_else(|| application.t("video.preview_title")),
     };
+    window.set_show_video_preview(true);
     window.set_video_preview_title(SharedString::from(title));
-    let state_text = preview_state_text(application, &preview);
-    window.set_video_preview_status(SharedString::from(state_text));
-    let Some(frame) = preview.latest() else {
+    let preview = target.preview(driver);
+    let status = preview
+        .as_ref()
+        .map(|preview| preview_state_text(application, preview))
+        .unwrap_or_else(|| application.t("video.preview_unavailable"));
+    window.set_video_preview_status(SharedString::from(status));
+    let Some(frame) = preview.and_then(|preview| preview.latest()) else {
+        application.video.last_frame = None;
+        window.set_video_preview_image(Image::default());
         return;
     };
-    if frame.sequence() == application.video.preview_sequence && frame.sequence() != 0 {
+    // A newly connected camera starts again at sequence zero.
+    let key = (frame.sequence(), frame.captured_at());
+    if key != (0, None) && application.video.last_frame == Some(key) {
         return;
     }
-    application.video.preview_sequence = frame.sequence();
-    let Some(rgba) = pw_graph_video::preview::video_frame_to_rgba_bytes(&frame) else {
-        return;
-    };
-    let (width, height) = (frame.width(), frame.height());
-    // Cap the displayed resolution so a 4K/8K stream cannot stall the UI
-    // thread with a multi-megapixel conversion every tick.
-    let (pixels, width, height) = downscale_rgba_for_preview(&rgba, width, height);
-    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(width, height);
-    buffer.make_mut_slice().copy_from_slice(&pixels);
-    window.set_video_preview_image(Image::from_rgba8(buffer));
+    if let Some(buffer) = preview_buffer(&frame) {
+        window.set_video_preview_image(Image::from_rgba8(buffer));
+        application.video.last_frame = Some(key);
+    }
+}
+
+fn preview_buffer(frame: &pw_graph_video::VideoFrame) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
+    let preview = pw_graph_video::preview::RgbaPreview::thumbnail(frame)?;
+    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(preview.width(), preview.height());
+    preview.render_into(buffer.make_mut_bytes()).ok()?;
+    Some(buffer)
 }
 
 fn preview_state_text(
@@ -466,43 +449,6 @@ fn preview_state_text(
     }
 }
 
-/// Downscale RGBA bytes to at most 480p for dialog display. Nearest-neighbor
-/// keeps it dependency-free and fast enough for a UI tick.
-fn downscale_rgba_for_preview(rgba: &[u8], width: u32, height: u32) -> (Vec<Rgba8Pixel>, u32, u32) {
-    const MAX_DIMENSION: u32 = 640;
-    let scale = width.max(height).div_ceil(MAX_DIMENSION).max(1);
-    if scale == 1 {
-        return (
-            rgba.chunks_exact(4)
-                .map(|px| Rgba8Pixel {
-                    r: px[0],
-                    g: px[1],
-                    b: px[2],
-                    a: px[3],
-                })
-                .collect(),
-            width,
-            height,
-        );
-    }
-    let (out_w, out_h) = ((width / scale).max(1), (height / scale).max(1));
-    let mut pixels = Vec::with_capacity((out_w * out_h) as usize);
-    for out_y in 0..out_h {
-        for out_x in 0..out_w {
-            let src_x = (out_x * scale).min(width - 1) as usize;
-            let src_y = (out_y * scale).min(height - 1) as usize;
-            let offset = (src_y * width as usize + src_x) * 4;
-            pixels.push(Rgba8Pixel {
-                r: rgba[offset],
-                g: rgba[offset + 1],
-                b: rgba[offset + 2],
-                a: rgba[offset + 3],
-            });
-        }
-    }
-    (pixels, out_w, out_h)
-}
-
 /// Summaries for every node the backend tracks video state for, keyed by
 /// node id for card subtitles.
 pub(crate) fn video_summaries_by_node(
@@ -510,21 +456,19 @@ pub(crate) fn video_summaries_by_node(
 ) -> std::collections::BTreeMap<NodeId, String> {
     use std::collections::BTreeSet;
 
-    let filter_nodes: BTreeSet<NodeId> = application
-        .source
+    let driver = application.source.driver();
+    let mut node_ids: BTreeSet<NodeId> = driver
         .video_filters()
         .iter()
         .map(|filter| filter.node_id)
         .collect();
     // Filter nodes plus any external video node the backend tracks state
     // for (the screen-cast stream).
-    let mut node_ids: BTreeSet<NodeId> = filter_nodes;
-    node_ids.extend(application.source.graph().nodes.keys().copied());
+    node_ids.extend(driver.graph().nodes.keys().copied());
     node_ids
         .into_iter()
         .filter_map(|node_id| {
-            application
-                .source
+            driver
                 .video_node_info(node_id)
                 .map(|info| (node_id, video_node_summary(&info)))
         })
@@ -606,12 +550,13 @@ fn video_health_label(state: VideoNodeState) -> &'static str {
 /// Video has no runtime parameter API, so rows carry no sliders; the
 /// subtitle shows the same summary line as the canvas cards.
 pub(crate) fn video_effect_rows(source: &ApplicationDriver, i18n: &I18n) -> Vec<EffectRow> {
-    let mut filters = source.video_filters();
+    let driver = source.driver();
+    let mut filters = driver.video_filters();
     filters.sort_by(|a, b| a.instance_id.cmp(&b.instance_id));
     filters
         .into_iter()
         .map(|filter| {
-            let info = source.video_node_info(filter.node_id);
+            let info = driver.video_node_info(filter.node_id);
             let name = video_catalog_entry(&filter.filter_id)
                 .map(|entry| i18n.text(entry.name_key))
                 .unwrap_or_else(|| filter.filter_id.clone());
@@ -735,6 +680,7 @@ pub(crate) fn create_video_effect(window: &MainWindow, application: &mut Applica
         if !enabled {
             let _ = application
                 .source
+                .driver_mut()
                 .set_video_filter_enabled(&instance.instance_id, false);
         }
         super::effects::finish_effect_setup(window, application);
@@ -749,6 +695,7 @@ pub(crate) fn inspect_video_filter(application: &mut Application, instance_id: &
     }
     if !application
         .source
+        .driver()
         .video_filters()
         .iter()
         .any(|filter| filter.instance_id == instance_id)
@@ -756,7 +703,7 @@ pub(crate) fn inspect_video_filter(application: &mut Application, instance_id: &
         application.status = application.t("status.video_select_filter");
         return;
     }
-    open_preview(application, Some(instance_id));
+    open_preview(application, PreviewTarget::Filter(instance_id.to_owned()));
     application.status = application.tf(
         "video.preview_filter_title",
         &[("name", instance_id.to_owned())],
@@ -774,6 +721,7 @@ pub(crate) fn debug_video_filter(
     }
     let instance = application
         .source
+        .driver()
         .video_filters()
         .into_iter()
         .find(|filter| filter.instance_id == instance_id);
@@ -781,7 +729,10 @@ pub(crate) fn debug_video_filter(
         application.status = application.t("status.video_select_filter");
         return;
     };
-    let info = application.source.video_node_info(instance.node_id);
+    let info = application
+        .source
+        .driver()
+        .video_node_info(instance.node_id);
     let name = video_catalog_entry(&instance.filter_id)
         .map(|entry| application.t(entry.name_key))
         .unwrap_or_else(|| instance.filter_id.clone());
@@ -833,52 +784,28 @@ fn preview_word(state: &pw_graph_video::preview::PreviewState) -> &'static str {
     }
 }
 
-/// Node cards that show the video action block: filter instances get
-/// preview, the active capture gets preview plus stop.
+/// Camera and filter cards only preview. The portal capture also offers stop.
 pub(crate) fn video_panels_by_node(application: &Application) -> BTreeMap<NodeId, VideoPanel> {
-    let mut panels = BTreeMap::new();
-    if !video_available(application) {
-        return panels;
-    }
-    for filter in application.source.video_filters() {
-        panels.insert(
-            filter.node_id,
-            VideoPanel {
-                preview: true,
-                stop: false,
-            },
-        );
-    }
-    if let Some(node_id) = application.source.screen_cast_node() {
-        panels.insert(
-            node_id,
-            VideoPanel {
-                preview: true,
-                stop: true,
-            },
-        );
-    }
-    panels
+    preview_targets(application.source.driver())
+        .into_iter()
+        .map(|(node, target)| {
+            (
+                node,
+                VideoPanel {
+                    preview: true,
+                    stop: target == PreviewTarget::Capture,
+                },
+            )
+        })
+        .collect()
 }
 
-/// Card Preview button: preview a filter instance or the active capture.
 pub(crate) fn preview_node_video(application: &mut Application, rendered_id: i32) {
-    if !require_video(application) {
-        return;
-    }
-    let Some(node_id) = application.view.ids.node_id(rendered_id) else {
+    let Some(node) = application.view.ids.node_id(rendered_id) else {
         return;
     };
-    if let Some(instance_id) = application
-        .source
-        .video_filters()
-        .into_iter()
-        .find(|filter| filter.node_id == node_id)
-        .map(|filter| filter.instance_id)
-    {
-        open_preview(application, Some(&instance_id));
-    } else if application.source.screen_cast_node() == Some(node_id) {
-        open_preview(application, Some("capture"));
+    if let Some(target) = preview_targets(application.source.driver()).remove(&node) {
+        open_preview(application, target);
     }
 }
 
@@ -890,7 +817,7 @@ pub(crate) fn stop_node_video(application: &mut Application, rendered_id: i32) {
     let Some(node_id) = application.view.ids.node_id(rendered_id) else {
         return;
     };
-    if application.source.screen_cast_node() == Some(node_id) {
+    if application.source.driver().screen_cast_node() == Some(node_id) {
         stop_capture(application);
     }
 }
@@ -923,30 +850,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn preview_renders_directly_into_slints_rgba_buffer() {
+        use pw_graph_video::{VideoFrame, VideoPixelFormat, VideoSpec};
+        let spec = VideoSpec::new(641, 1, 30, 1, VideoPixelFormat::Bgrx).unwrap();
+        let mut frame = VideoFrame::allocate(spec).unwrap();
+        frame.bytes_mut()[8..12].copy_from_slice(&[3, 5, 7, 9]);
+        let buffer = preview_buffer(&frame).unwrap();
+        assert_eq!((buffer.width(), buffer.height()), (320, 1));
+        assert_eq!(&buffer.as_bytes()[4..8], &[7, 5, 3, 255]);
+    }
+
+    #[test]
     fn add_and_remove_filter_through_handlers() {
         let mut application = demo_application();
         add_video_filter(&mut application, "grayscale");
-        assert_eq!(application.source.video_filters().len(), 1);
+        assert_eq!(application.source.driver().video_filters().len(), 1);
         assert!(application.status.contains("grayscale"));
 
         // Geometry filters need parameters.
         add_video_filter(&mut application, "crop");
-        assert_eq!(application.source.video_filters().len(), 1);
+        assert_eq!(application.source.driver().video_filters().len(), 1);
         add_video_filter(&mut application, "crop;crop=0,0,64,64");
-        assert_eq!(application.source.video_filters().len(), 2);
+        assert_eq!(application.source.driver().video_filters().len(), 2);
         add_video_filter(&mut application, "scale;scale=32x32");
-        assert_eq!(application.source.video_filters().len(), 3);
+        assert_eq!(application.source.driver().video_filters().len(), 3);
         add_video_filter(&mut application, "bloom");
-        assert_eq!(application.source.video_filters().len(), 3);
+        assert_eq!(application.source.driver().video_filters().len(), 3);
 
         // Removal works by instance id.
-        let instance = application.source.video_filters()[0].instance_id.clone();
+        let instance = application.source.driver().video_filters()[0]
+            .instance_id
+            .clone();
         remove_video_filter_by_id(&mut application, &instance);
-        assert_eq!(application.source.video_filters().len(), 2);
+        assert_eq!(application.source.driver().video_filters().len(), 2);
 
         // Unknown id: a backend error, not a panic.
         remove_video_filter_by_id(&mut application, "no-such-filter");
-        assert_eq!(application.source.video_filters().len(), 2);
+        assert_eq!(application.source.driver().video_filters().len(), 2);
     }
 
     #[test]
@@ -954,9 +894,11 @@ mod tests {
         let window = super::super::tests::test_window();
         let mut application = demo_application();
         add_video_filter(&mut application, "passthrough");
-        let instance = application.source.video_filters()[0].instance_id.clone();
+        let instance = application.source.driver().video_filters()[0]
+            .instance_id
+            .clone();
 
-        open_preview(&mut application, Some(&instance));
+        open_preview(&mut application, PreviewTarget::Filter(instance.clone()));
         poll_video_preview(&window, &mut application);
         assert!(window.get_show_video_preview());
         assert!(window.get_video_preview_title().contains(&instance));
@@ -965,6 +907,38 @@ mod tests {
         assert!(!window.get_show_video_preview());
         poll_video_preview(&window, &mut application);
         assert!(!window.get_show_video_preview());
+    }
+
+    #[test]
+    fn changing_to_a_disconnected_camera_clears_the_previous_image() {
+        use pw_graph_video::{VideoFrame, VideoPixelFormat, VideoSpec};
+
+        let window = super::super::tests::test_window();
+        let mut application = demo_application();
+        let filter = add_video_filter(&mut application, "passthrough").unwrap();
+        let preview = application
+            .source
+            .driver()
+            .video_preview(&filter.instance_id)
+            .unwrap();
+        let spec = VideoSpec::new(2, 1, 30, 1, VideoPixelFormat::Rgba).unwrap();
+        let mut frame = VideoFrame::allocate(spec).unwrap();
+        let at = std::time::Instant::now();
+        frame.set_captured_at(at);
+        preview.publish_shared(std::sync::Arc::new(frame));
+
+        open_preview(&mut application, PreviewTarget::Filter(filter.instance_id));
+        poll_video_preview(&window, &mut application);
+        assert_eq!(application.video.last_frame, Some((0, Some(at))));
+        assert_eq!(window.get_video_preview_image().size().width, 2);
+        open_preview(&mut application, PreviewTarget::Camera(NodeId(u64::MAX)));
+        poll_video_preview(&window, &mut application);
+        assert_eq!(window.get_video_preview_image().size().width, 0);
+        assert_eq!(application.video.last_frame, None);
+        assert_eq!(
+            window.get_video_preview_status().as_str(),
+            application.t("video.preview_unavailable")
+        );
     }
 
     #[test]
@@ -1057,7 +1031,7 @@ mod tests {
         // Confirm: creates the filter and closes the form.
         effects::create_effect(&window, &mut application);
         assert!(!window.get_effect_configuring());
-        assert_eq!(application.source.video_filters().len(), 1);
+        assert_eq!(application.source.driver().video_filters().len(), 1);
         let rows = video_effect_rows(&application.source, &application.i18n);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name.as_str(), "Grayscale");
@@ -1078,7 +1052,7 @@ mod tests {
         effects::inspect_effect(&mut application, Some(&instance_id));
         assert_eq!(
             application.video.preview,
-            PreviewTarget::Filter(instance_id.clone())
+            Some(PreviewTarget::Filter(instance_id.clone()))
         );
 
         effects::open_effect_diagnostics(&window, &mut application, Some(&instance_id));
@@ -1086,8 +1060,8 @@ mod tests {
         assert!(application.effect_debug_report.contains("grayscale"));
 
         effects::remove_effect(&mut application, &instance_id);
-        assert!(application.source.video_filters().is_empty());
-        assert_eq!(application.video.preview, PreviewTarget::None);
+        assert!(application.source.driver().video_filters().is_empty());
+        assert_eq!(application.video.preview, None);
 
         // Back to audio: the tab and the window property follow together.
         effects::select_effect_media_tab(&window, &mut application, 0);
@@ -1143,7 +1117,9 @@ mod tests {
         );
 
         // Same membership: state flips patch the row in place.
-        let instance_id = application.source.video_filters()[0].instance_id.clone();
+        let instance_id = application.source.driver().video_filters()[0]
+            .instance_id
+            .clone();
         toggle_video_filter(&mut application, &instance_id);
         assert!(
             sync_video_effect_rows(rebuilt.clone(), &application.source, &application.i18n)
@@ -1167,7 +1143,7 @@ mod tests {
         assert!(video_panels_by_node(&application).is_empty());
 
         add_video_filter(&mut application, "grayscale");
-        let filter_node = application.source.video_filters()[0].node_id;
+        let filter_node = application.source.driver().video_filters()[0].node_id;
         let panels = video_panels_by_node(&application);
         assert_eq!(
             panels.get(&filter_node),
@@ -1179,13 +1155,14 @@ mod tests {
 
         application
             .source
+            .driver_mut()
             .start_screen_cast(ScreenCastRequest {
                 source: ScreenCastSource::Monitor,
                 show_cursor: true,
                 multiple: false,
             })
             .unwrap();
-        let capture_node = application.source.screen_cast_node().unwrap();
+        let capture_node = application.source.driver().screen_cast_node().unwrap();
         let panels = video_panels_by_node(&application);
         assert_eq!(
             panels.get(&capture_node),
@@ -1210,18 +1187,22 @@ mod tests {
 
         let mut application = demo_application();
         add_video_filter(&mut application, "grayscale");
-        let filter_node = application.source.video_filters()[0].node_id;
+        let filter_node = application.source.driver().video_filters()[0].node_id;
         application
             .source
+            .driver_mut()
             .start_screen_cast(ScreenCastRequest {
                 source: ScreenCastSource::Monitor,
                 show_cursor: true,
                 multiple: false,
             })
             .unwrap();
-        let capture_node = application.source.screen_cast_node().unwrap();
+        let capture_node = application.source.driver().screen_cast_node().unwrap();
         // Rendered ids resolve through the view map like the card callbacks.
-        application.view.ids.rebuild(application.source.graph());
+        application
+            .view
+            .ids
+            .rebuild(application.source.driver().graph());
         let filter_card = application.view.ids.node(filter_node).unwrap();
         let capture_card = application.view.ids.node(capture_node).unwrap();
 
@@ -1229,15 +1210,19 @@ mod tests {
         preview_node_video(&mut application, filter_card);
         assert_eq!(
             application.video.preview,
-            PreviewTarget::Filter(application.source.video_filters()[0].instance_id.clone())
+            Some(PreviewTarget::Filter(
+                application.source.driver().video_filters()[0]
+                    .instance_id
+                    .clone()
+            ))
         );
 
         // Capture card previews the stream, then stops the session.
         preview_node_video(&mut application, capture_card);
-        assert_eq!(application.video.preview, PreviewTarget::Capture);
+        assert_eq!(application.video.preview, Some(PreviewTarget::Capture));
         stop_node_video(&mut application, capture_card);
-        assert!(application.source.screen_cast_node().is_none());
-        assert_eq!(application.video.preview, PreviewTarget::None);
+        assert!(application.source.driver().screen_cast_node().is_none());
+        assert_eq!(application.video.preview, None);
 
         // Unknown cards and non-video cards are ignored, not fatal.
         stop_node_video(&mut application, filter_card);

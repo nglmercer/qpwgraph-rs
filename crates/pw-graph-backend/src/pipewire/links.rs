@@ -111,12 +111,56 @@ impl PipewireDriver {
             .cloned()
             .ok_or(GraphError::MissingLink(link))?;
         self.block_connection(&existing);
-        self.registry()?
-            .destroy_global(native_link_id(link))
-            .into_result()
-            .map_err(|error| native_error("PipeWire link destruction", error))?;
-        self.roundtrip_locked()?;
+        self.destroy_daemon_link_locked(native_link_id(link))?;
         self.rebuild_graph_locked()?;
         Ok(existing)
+    }
+
+    fn port_keys_equal(left: &PortKey, right: &PortKey) -> bool {
+        left.node_name == right.node_name
+            && left.node_type == right.node_type
+            && left.port_name == right.port_name
+            && (left.channel.is_none() || right.channel.is_none() || left.channel == right.channel)
+            && left.direction == right.direction
+            && left.port_type == right.port_type
+    }
+
+    pub(super) fn is_blocked_pair(&self, output: &PortKey, input: &PortKey) -> bool {
+        self.blocked_connections
+            .iter()
+            .any(|(blocked_output, blocked_input)| {
+                Self::port_keys_equal(blocked_output, output)
+                    && Self::port_keys_equal(blocked_input, input)
+            })
+    }
+
+    pub(super) fn connection_is_blocked(&self, link: &Link) -> bool {
+        let Some(output) = self.graph.port_key(link.output_port) else {
+            return false;
+        };
+        let Some(input) = self.graph.port_key(link.input_port) else {
+            return false;
+        };
+        self.is_blocked_pair(&output, &input)
+    }
+
+    pub(super) fn allow_blocked_connection(&mut self, output: &PortKey, input: &PortKey) {
+        self.blocked_connections
+            .retain(|(blocked_output, blocked_input)| {
+                !(Self::port_keys_equal(blocked_output, output)
+                    && Self::port_keys_equal(blocked_input, input))
+            });
+    }
+
+    fn block_connection(&mut self, link: &Link) {
+        let (Some(output), Some(input)) = (
+            self.graph.port_key(link.output_port),
+            self.graph.port_key(link.input_port),
+        ) else {
+            return;
+        };
+        if !self.is_blocked_pair(&output, &input) {
+            self.blocked_connections.push((output, input));
+        }
     }
 }

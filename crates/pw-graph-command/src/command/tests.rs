@@ -1,9 +1,9 @@
 use super::*;
-use pw_graph_backend::InMemoryDriver;
+use pw_graph_backend::DemoDriver;
 
 #[test]
 fn connect_undo_redo_round_trip() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let mut commands = CommandStack::new();
     commands
         .execute(
@@ -26,7 +26,7 @@ fn connect_undo_redo_round_trip() {
 
 #[test]
 fn connecting_an_existing_pair_is_a_noop_for_undo() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let mut commands = CommandStack::new();
     commands
         .execute(
@@ -49,7 +49,7 @@ fn connecting_an_existing_pair_is_a_noop_for_undo() {
 
 #[test]
 fn disconnect_undo_redo_round_trip() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let link = driver.connect(PortId(1), PortId(3)).unwrap();
     let mut commands = CommandStack::new();
     commands
@@ -64,7 +64,7 @@ fn disconnect_undo_redo_round_trip() {
 
 #[test]
 fn disconnect_all_undo_redo_round_trip() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     driver.connect(PortId(1), PortId(3)).unwrap();
     driver.connect(PortId(2), PortId(4)).unwrap();
     let mut commands = CommandStack::new();
@@ -81,7 +81,7 @@ fn disconnect_all_undo_redo_round_trip() {
 
 #[test]
 fn disconnect_commands_leave_observed_links_in_place() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let link = driver.connect(PortId(1), PortId(3)).unwrap();
     driver.mark_link_observed(link.id);
     let mut commands = CommandStack::new();
@@ -101,7 +101,7 @@ fn disconnect_commands_leave_observed_links_in_place() {
 
 #[test]
 fn disconnect_many_is_one_undoable_operation() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let first = driver.connect(PortId(1), PortId(3)).unwrap();
     let second = driver.connect(PortId(2), PortId(4)).unwrap();
     let mut commands = CommandStack::new();
@@ -121,7 +121,7 @@ fn disconnect_many_is_one_undoable_operation() {
 
 #[test]
 fn connect_many_is_one_undoable_operation() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let mut commands = CommandStack::new();
     commands
         .execute(
@@ -139,7 +139,7 @@ fn connect_many_is_one_undoable_operation() {
 
 #[test]
 fn connect_many_undo_reconnects_links_after_a_later_disconnect_failure() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let mut commands = CommandStack::new();
     commands
         .execute(
@@ -163,7 +163,7 @@ fn connect_many_undo_reconnects_links_after_a_later_disconnect_failure() {
 
 #[test]
 fn connect_many_undo_reports_a_failed_reconnect_without_clearing_undo_state() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let mut commands = CommandStack::new();
     commands
         .execute(
@@ -201,7 +201,7 @@ fn a_failed_group_disconnect_leaves_the_graph_untouched() {
     // The regression this guards: the first links were removed, the error
     // propagated, and `CommandStack::execute` then refused to record the
     // command — so the user lost connections with no undo available.
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let first = driver.connect(PortId(1), PortId(3)).unwrap();
     let second = driver.connect(PortId(2), PortId(4)).unwrap();
     driver.fail_disconnect_of(second.id);
@@ -226,7 +226,7 @@ fn a_failed_group_disconnect_leaves_the_graph_untouched() {
 fn reroute_undo_keeps_a_connection_it_did_not_create() {
     // Rerouting onto a pair that already exists must not give undo licence
     // to delete somebody else's connection.
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let moving = driver.connect(PortId(1), PortId(3)).unwrap();
     let existing = driver.connect(PortId(2), PortId(4)).unwrap();
     let mut commands = CommandStack::new();
@@ -256,7 +256,7 @@ fn reroute_undo_keeps_a_connection_it_did_not_create() {
 
 #[test]
 fn reroute_redo_uses_stable_endpoints_after_restore_renumbers_link() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let old = driver.connect(PortId(1), PortId(3)).unwrap();
     let mut commands = CommandStack::new();
 
@@ -268,7 +268,7 @@ fn reroute_redo_uses_stable_endpoints_after_restore_renumbers_link() {
         .unwrap();
     commands.undo(&mut driver).unwrap();
 
-    // InMemoryDriver allocates a fresh ID when the original route is
+    // DemoDriver allocates a fresh ID when the original route is
     // restored. Redo must therefore use the stable endpoint keys.
     let restored = driver
         .graph()
@@ -286,7 +286,7 @@ fn reroute_redo_uses_stable_endpoints_after_restore_renumbers_link() {
 
 #[test]
 fn a_failed_reroute_restores_the_original_route() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let link = driver.connect(PortId(1), PortId(3)).unwrap();
     driver.fail_connect_of(PortId(2), PortId(3));
     let mut commands = CommandStack::new();
@@ -306,7 +306,7 @@ fn a_failed_reroute_restores_the_original_route() {
 
 #[test]
 fn move_nodes_undo_redo_round_trip() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let before = driver.graph().node(NodeId(1)).unwrap().position;
     let after = [300.0, 200.0];
     let mut commands = CommandStack::new();
@@ -328,7 +328,7 @@ fn move_nodes_undo_redo_round_trip() {
 
 #[test]
 fn a_later_node_move_failure_restores_earlier_nodes() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let before_a = driver.graph().node(NodeId(1)).unwrap().position;
     let before_b = driver.graph().node(NodeId(2)).unwrap().position;
     let after_a = [300.0, 200.0];
@@ -349,7 +349,7 @@ fn a_later_node_move_failure_restores_earlier_nodes() {
 
 #[test]
 fn node_move_reports_when_restoring_an_earlier_node_fails() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let before_a = driver.graph().node(NodeId(1)).unwrap().position;
     let before_b = driver.graph().node(NodeId(2)).unwrap().position;
     let after_a = [300.0, 200.0];
@@ -379,11 +379,11 @@ fn node_move_reports_when_restoring_an_earlier_node_fails() {
 }
 
 /// The demo graph's two source ports and two sink ports, as stable keys.
-fn key(driver: &InMemoryDriver, port: PortId) -> PortKey {
+fn key(driver: &DemoDriver, port: PortId) -> PortKey {
     driver.graph().port_key(port).expect("demo port exists")
 }
 
-fn is_connected(driver: &InMemoryDriver, output: PortId, input: PortId) -> bool {
+fn is_connected(driver: &DemoDriver, output: PortId, input: PortId) -> bool {
     driver
         .graph()
         .find_link_by_keys(&key(driver, output), &key(driver, input))
@@ -392,7 +392,7 @@ fn is_connected(driver: &InMemoryDriver, output: PortId, input: PortId) -> bool 
 
 #[test]
 fn a_failed_group_connect_rolls_every_created_link_back() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     driver.fail_connect_of(PortId(2), PortId(4));
     let mut commands = CommandStack::new();
 
@@ -421,7 +421,7 @@ fn a_failed_group_connect_rolls_every_created_link_back() {
 
 #[test]
 fn a_group_connect_failing_on_a_later_pair_still_rolls_everything_back() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     driver.fail_connect_of(PortId(2), PortId(3));
     let mut commands = CommandStack::new();
 
@@ -446,7 +446,7 @@ fn a_group_connect_whose_rollback_fails_reports_the_stranded_links() {
     // command that had left links behind reported a plain backend
     // failure — and, never having completed, was not on the undo stack
     // either, so nothing offered to clean them up.
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     driver.fail_connect_of(PortId(2), PortId(4));
     driver.fail_disconnect_of_pair(PortId(1), PortId(3));
     let mut commands = CommandStack::new();
@@ -484,7 +484,7 @@ fn a_group_connect_rollback_leaves_pre_existing_links_alone() {
     // `connect_by_key_if_missing` returns `None` for a pair that already
     // exists, so it never enters the created set — and the rollback must
     // not disconnect something this command did not create.
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     driver.connect(PortId(1), PortId(3)).unwrap();
     driver.fail_connect_of(PortId(2), PortId(4));
     let mut commands = CommandStack::new();
@@ -510,7 +510,7 @@ fn a_group_connect_rollback_leaves_pre_existing_links_alone() {
 
 #[test]
 fn connect_group_rollback_only_clears_its_own_suppression_state() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let unrelated_output = key(&driver, PortId(1));
     let unrelated_input = key(&driver, PortId(4));
     driver.mark_connection_suppressed(unrelated_output.clone(), unrelated_input.clone());
@@ -536,7 +536,7 @@ fn connect_group_rollback_only_clears_its_own_suppression_state() {
 
 #[test]
 fn connect_many_noop_does_not_unsuppress_a_preexisting_pair() {
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     driver.connect(PortId(1), PortId(3)).unwrap();
     let output = key(&driver, PortId(1));
     let input = key(&driver, PortId(3));
@@ -560,7 +560,7 @@ fn a_reroute_undo_that_cannot_restore_either_route_says_so() {
     // the original, then fails to put the rerouted one back. The graph is
     // left with neither connection; reporting only the first error — as
     // this used to — described that as an ordinary backend failure.
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let link = driver.connect(PortId(1), PortId(3)).unwrap();
     let mut commands = CommandStack::new();
     commands
@@ -600,7 +600,7 @@ fn a_reroute_undo_that_can_put_the_new_route_back_reports_a_plain_error() {
     // Only the first level failed, so the graph is exactly where it was
     // before the undo started. That is an ordinary backend error, not a
     // partial application.
-    let mut driver = InMemoryDriver::demo();
+    let mut driver = DemoDriver::demo();
     let link = driver.connect(PortId(1), PortId(3)).unwrap();
     let mut commands = CommandStack::new();
     commands

@@ -11,11 +11,39 @@ https://github.com/user-attachments/assets/d7a9b1d4-d6d3-4ef2-b0d1-4cfc2de64650
 ```bash
 cargo run --release -p pw-graph-app            # native backend
 cargo run --release -p pw-graph-app -- --demo  # deterministic demo backend
+cargo run --release -p pw-graph-app -- --native-media  # direct PCM and camera routing
 ```
 
 An unoptimized debug build (`cargo run` without `--release`) is dramatically
 slower at graph projection and hit-testing; always compare performance in
 release mode.
+
+### Direct audio and video
+
+The desktop app and the WebSocket service accept `--native-media` on
+x86-64 and ARM64 Linux and Windows. In this mode, connect a capture port to
+one or more playback ports or a camera to **qpw-media Preview**. Each camera
+link gets its own window. The desktop preview and WebSocket readers of that
+graph reuse its frames. Open node diagnostics for the audio thread CPU time,
+scheduling delay and missing frame counts. Removing the last link to a device releases it.
+A saved patchbay can also create links. Use `--demo` for synthetic data only.
+
+The normal mode keeps PipeWire or Windows Core Audio for application
+sessions, effects, recorders and relay. Both modes use the
+[shared media libraries](docs/architecture.md#shared-audio-video-and-midi).
+Direct mode requires access to the selected device and a supported format.
+Linux sound servers can hold a PCM device exclusively.
+
+### MIDI routing
+
+Both audio modes use `qpw-midi` for native MIDI links. Connect a MIDI input
+shown as a source to one or more output sinks. Linux uses the kernel ALSA
+Sequencer through `/dev/snd/seq` with the `alsa` feature. The desktop app
+enables it by default. Build the WebSocket service with `--features alsa`
+to include it on Linux. Windows uses WinMM in every build.
+Pass `--no-midi` to the desktop app or service to skip native MIDI discovery.
+See [MIDI routing](docs/platform-parity.md#midi-routing) for route lifetimes
+and device identity.
 
 ### Development CLI and linkers
 
@@ -38,12 +66,17 @@ On Linux, xtask automatically uses the `mold` linker when it is available on
 without it, and `--mold`/`--no-mold` force either choice
 (`cargo xtask run --mold`, `cargo xtask test --no-mold`).
 
-On Windows, MSVC Build Tools are required and LLVM is optional. Commands
+For native Windows MSVC builds, install the MSVC Build Tools. LLVM is optional. Commands
 launched through `cargo xtask` automatically use `lld-link` when it is
 available on `PATH`; otherwise Cargo uses the normal MSVC linker. Explicit
 `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER` and
 `CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER` environment overrides always
 take precedence.
+
+Linux and Windows MSVC builds enable both Skia and Slint's software renderer.
+Windows GNU targets use the software renderer so checking the desktop from
+Linux does not require Visual C++ to build Skia. See the
+[synthetic checks](docs/architecture.md#synthetic-checks) for headless tests.
 
 ### Windows application and microphone routing
 

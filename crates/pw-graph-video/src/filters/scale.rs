@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-use crate::format::{VideoError, VideoPixelFormat, VideoSpec};
-use crate::frame::{PlanarLayout, VideoFrame};
+use crate::format::{VideoError, VideoSpec};
+use crate::frame::VideoFrame;
 use crate::processor::VideoProcessor;
 
 /// Target size for [`Scale`]. Must be a valid, bounded dimension pair.
@@ -92,152 +92,34 @@ impl VideoProcessor for Scale {
                 actual: output.spec().to_string(),
             });
         }
-        match input.format() {
-            VideoPixelFormat::Rgbx | VideoPixelFormat::Bgrx | VideoPixelFormat::Rgba => {
-                scale_packed(input, output);
-                Ok(())
-            }
-            VideoPixelFormat::I420 => scale_planar(input, output, true),
-            VideoPixelFormat::Nv12 => scale_planar(input, output, false),
-        }
+        super::apply_transform(input, output, qpw_video::Transform::default())
     }
-}
-
-fn scale_packed(input: &VideoFrame, output: &mut VideoFrame) {
-    let (in_w, in_h) = (input.width() as usize, input.height() as usize);
-    let (out_w, out_h) = (output.width() as usize, output.height() as usize);
-    let in_stride = in_w * 4;
-    let out_stride = out_w * 4;
-    for out_y in 0..out_h {
-        let in_y = (out_y * in_h / out_h).min(in_h - 1);
-        for out_x in 0..out_w {
-            let in_x = (out_x * in_w / out_w).min(in_w - 1);
-            let src = in_y * in_stride + in_x * 4;
-            let dst = out_y * out_stride + out_x * 4;
-            let px = [
-                input.bytes()[src],
-                input.bytes()[src + 1],
-                input.bytes()[src + 2],
-                input.bytes()[src + 3],
-            ];
-            output.bytes_mut()[dst..dst + 4].copy_from_slice(&px);
-        }
-    }
-}
-
-fn scale_planar(
-    input: &VideoFrame,
-    output: &mut VideoFrame,
-    separate_chroma: bool,
-) -> Result<(), VideoError> {
-    // Resample each plane independently with nearest neighbor. For NV12 the
-    // chroma "pixels" are 2-byte UV pairs.
-    struct Plane {
-        in_base: usize,
-        out_base: usize,
-        in_w: usize,
-        in_h: usize,
-        out_w: usize,
-        out_h: usize,
-        unit: usize,
-    }
-    let mut planes = Vec::new();
-    if separate_chroma {
-        let (
-            Some(PlanarLayout::I420 { y, u, v, .. }),
-            Some(PlanarLayout::I420 {
-                y: oy,
-                u: ou,
-                v: ov,
-                ..
-            }),
-        ) = (input.planar_layout(), output.planar_layout())
-        else {
-            return Err(VideoError::ProcessorFailed("bad I420 layout".into()));
-        };
-        let (iw, ih, ow, oh) = plane_dims(input, output);
-        planes.push(Plane {
-            in_base: y.start,
-            out_base: oy.start,
-            in_w: iw,
-            in_h: ih,
-            out_w: ow,
-            out_h: oh,
-            unit: 1,
-        });
-        planes.push(Plane {
-            in_base: u.start,
-            out_base: ou.start,
-            in_w: iw / 2,
-            in_h: ih / 2,
-            out_w: ow / 2,
-            out_h: oh / 2,
-            unit: 1,
-        });
-        planes.push(Plane {
-            in_base: v.start,
-            out_base: ov.start,
-            in_w: iw / 2,
-            in_h: ih / 2,
-            out_w: ow / 2,
-            out_h: oh / 2,
-            unit: 1,
-        });
-    } else {
-        let (
-            Some(PlanarLayout::Nv12 { y, uv, .. }),
-            Some(PlanarLayout::Nv12 { y: oy, uv: ouv, .. }),
-        ) = (input.planar_layout(), output.planar_layout())
-        else {
-            return Err(VideoError::ProcessorFailed("bad NV12 layout".into()));
-        };
-        let (iw, ih, ow, oh) = plane_dims(input, output);
-        planes.push(Plane {
-            in_base: y.start,
-            out_base: oy.start,
-            in_w: iw,
-            in_h: ih,
-            out_w: ow,
-            out_h: oh,
-            unit: 1,
-        });
-        planes.push(Plane {
-            in_base: uv.start,
-            out_base: ouv.start,
-            in_w: iw / 2,
-            in_h: ih / 2,
-            out_w: ow / 2,
-            out_h: oh / 2,
-            unit: 2,
-        });
-    }
-    for plane in planes {
-        for out_y in 0..plane.out_h {
-            let in_y = (out_y * plane.in_h / plane.out_h).min(plane.in_h - 1);
-            for out_x in 0..plane.out_w {
-                let in_x = (out_x * plane.in_w / plane.out_w).min(plane.in_w - 1);
-                let src = plane.in_base + in_y * plane.in_w * plane.unit + in_x * plane.unit;
-                let dst = plane.out_base + out_y * plane.out_w * plane.unit + out_x * plane.unit;
-                let tmp = input.bytes()[src..src + plane.unit].to_vec();
-                output.bytes_mut()[dst..dst + plane.unit].copy_from_slice(&tmp);
-            }
-        }
-    }
-    Ok(())
-}
-
-fn plane_dims(input: &VideoFrame, output: &VideoFrame) -> (usize, usize, usize, usize) {
-    (
-        input.width() as usize,
-        input.height() as usize,
-        output.width() as usize,
-        output.height() as usize,
-    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::format::VideoPixelFormat;
+
+    #[test]
+    fn scale_resamples_chroma_on_its_own_grid() {
+        let mut scale = Scale::new(ScaleSize {
+            width: 4,
+            height: 2,
+        })
+        .unwrap();
+        for (format, chroma) in [
+            (VideoPixelFormat::I420, [24, 25, 30, 31]),
+            (VideoPixelFormat::Nv12, [24, 25, 26, 27]),
+        ] {
+            let spec = VideoSpec::new(6, 4, 30, 1, format).unwrap();
+            let input = VideoFrame::new(spec, (0..36).collect()).unwrap();
+            let mut output = VideoFrame::allocate(scale.output_spec(&spec).unwrap()).unwrap();
+            scale.process(&input, &mut output).unwrap();
+            assert_eq!(&output.bytes()[..8], &[0, 1, 3, 4, 12, 13, 15, 16]);
+            assert_eq!(&output.bytes()[8..], &chroma);
+        }
+    }
 
     #[test]
     fn scale_down_picks_nearest_samples() {

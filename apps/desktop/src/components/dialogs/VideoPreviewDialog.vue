@@ -7,23 +7,33 @@ import { useGraphStore } from "@/stores/graph"
 const app = useAppStore()
 const graph = useGraphStore()
 let timer: ReturnType<typeof setInterval> | null = null
+let pending = false
 
 async function poll() {
+  if (pending) return
+  pending = true
+  const target = app.videoPreviewTarget
   try {
-    const response = await graph.getVideoPreview(app.videoPreviewTarget)
+    const response = await graph.getVideoPreview(target)
+    if (!timer || target !== app.videoPreviewTarget) return
     app.videoPreviewStatus = response.preview?.status || app.t("video.preview_live")
     app.videoPreviewImage = response.preview?.image || ""
   } catch (error) {
+    if (!timer || target !== app.videoPreviewTarget) return
+    app.videoPreviewImage = ""
     app.videoPreviewStatus = error instanceof Error ? error.message : String(error)
+  } finally {
+    pending = false
   }
 }
 onMounted(() => {
   if (!app.videoPreviewStatus) app.videoPreviewStatus = app.t("status.video_preview_disconnected")
-  void poll()
   timer = setInterval(() => void poll(), 100)
+  void poll()
 })
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
+  timer = null
   app.videoPreviewImage = ""
 })
 </script>

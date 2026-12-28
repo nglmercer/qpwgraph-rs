@@ -1,7 +1,7 @@
 //! SPA video format negotiation.
 //!
 //! This is the video-specific port negotiation: `EnumFormat` params offering
-//! the pixel formats in [`SUPPORTED_SPA_FORMATS`] with daemon-fixated size
+//! the pixel formats in [`SUPPORTED_PIXEL_FORMATS`] with daemon-fixated size
 //! and framerate. Nothing is assumed about resolution or fps — every value
 //! arriving from PipeWire is validated through [`VideoSpec`] before use.
 
@@ -16,13 +16,7 @@ use pw_graph_video::{
 };
 
 /// Pixel formats we negotiate, in preference order.
-pub const SUPPORTED_PIXEL_FORMATS: [VideoPixelFormat; 5] = [
-    VideoPixelFormat::Rgbx,
-    VideoPixelFormat::Bgrx,
-    VideoPixelFormat::Rgba,
-    VideoPixelFormat::Nv12,
-    VideoPixelFormat::I420,
-];
+pub const SUPPORTED_PIXEL_FORMATS: [VideoPixelFormat; 5] = VideoPixelFormat::ALL;
 
 /// Map an SPA video format to our pixel format. Anything else (YUY2, GRAY8,
 /// DMA-BUF modifiers we do not handle, ...) is rejected so the daemon picks

@@ -35,6 +35,7 @@ export interface UiPort {
 
 export interface UiNode {
   id: string
+  videoPreviewTarget?: string
   name: string
   nodeType: string
   x: number

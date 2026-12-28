@@ -1,65 +1,44 @@
-//! Sample-rate and channel conversion between a session's negotiated audio
-//! format and the engine's local format.
-//!
-//! # Why this exists
-//!
-//! Every session negotiates its own geometry: 16, 24 or 48 kHz, mono or
-//! stereo. The application on this end has exactly one geometry — whatever
-//! its capture and playback endpoints run at. Without a conversion step in
-//! between, decoded samples from a 16 kHz mono phone would be handed to a
-//! 48 kHz stereo endpoint as if they were already in its format, which plays
-//! back at three times the pitch through one channel; and two peers with
-//! different formats would interleave into each other.
-//!
-//! So each session owns a converter in each direction, and the engine mixes
-//! only after everything has been brought into one common format.
-//!
-//! Interpolation is linear. The supported rate pairs are all small integer
-//! ratios (2:1, 3:1, 3:2), the audio is speech-band, and a polyphase filter
-//! bank would cost latency on a path whose whole purpose is to stay under a
-//! human's round-trip perception threshold.
+//! Convert negotiated relay audio to or from the local stream. Each direction
+//! keeps a qpw-audio resampler across packets. Only combined channel and rate
+//! changes require an intermediate buffer.
 
-/// Interleaved-PCM converter between two geometries. One instance is stateful
-/// and belongs to exactly one direction of one session: it carries the last
-/// input frame across calls so the interpolation does not restart (and click)
-/// at every buffer boundary.
+use qpw_audio::{dsp::ChannelMap, resample::LinearResampler, AudioFormat};
+
+/// One direction of a relay session. Counts passed to the capacity methods
+/// are interleaved samples, while qpw-audio's resampler counts whole frames.
 pub struct Converter {
-    in_rate: u32,
-    out_rate: u32,
-    in_channels: usize,
-    out_channels: usize,
-    /// Fractional read position carried between calls, in input frames.
-    position: f64,
-    /// Final input frame of the previous call, per output channel.
-    previous: Vec<f32>,
-    have_previous: bool,
-    /// Channel-mapped input, reused so the realtime path does not allocate
-    /// after the first call.
+    input: AudioFormat,
+    output: AudioFormat,
+    channels: ChannelMap,
+    resampler: Option<LinearResampler>,
     mapped: Vec<f32>,
 }
 
 impl Converter {
     pub fn new(in_rate: u32, in_channels: u16, out_rate: u32, out_channels: u16) -> Self {
-        let out_channels = out_channels.max(1) as usize;
+        // Session negotiation accepts only 16/24/48 kHz mono or stereo.
+        // Keep this infallible constructor bounded even for raw callers.
+        let format = |rate: u32, channels: u16| {
+            AudioFormat::new(rate.clamp(1, 768_000), channels.clamp(1, 64))
+                .expect("bounded audio format")
+        };
+        let input = format(in_rate, in_channels);
+        let output = format(out_rate, out_channels);
+        let channels = ChannelMap::between(input.channels(), output.channels());
+        let resampler = (input.sample_rate() != output.sample_rate()).then(|| {
+            let mapped = format(input.sample_rate(), output.channels());
+            LinearResampler::new(mapped, output).expect("channel mapping precedes resampling")
+        });
         Self {
-            in_rate: in_rate.max(1),
-            out_rate: out_rate.max(1),
-            in_channels: in_channels.max(1) as usize,
-            out_channels,
-            position: 0.0,
-            previous: vec![0.0; out_channels],
-            have_previous: false,
+            input,
+            output,
+            channels,
+            resampler,
             mapped: Vec::new(),
         }
     }
 
-    /// Like [`Self::new`], but with the internal buffer already grown for an
-    /// input of `max_input_samples`.
-    ///
-    /// Use this whenever the converter will be reachable from a realtime
-    /// callback. `new` alone leaves `mapped` empty, so the first conversion —
-    /// and any conversion of a larger quantum than has been seen before —
-    /// allocates, on the one thread that must not.
+    /// Allocate the intermediate storage before entering a real-time callback.
     pub fn with_capacity(
         in_rate: u32,
         in_channels: u16,
@@ -72,188 +51,90 @@ impl Converter {
         converter
     }
 
-    /// Grow the internal buffer so [`Self::convert`] of up to
-    /// `max_input_samples` interleaved input samples cannot reallocate.
-    ///
-    /// Call it from setup code only — it allocates by design.
+    /// Grow the intermediate buffer on the control thread.
     pub fn prepare(&mut self, max_input_samples: usize) {
         let needed = self.mapped_capacity_for(max_input_samples);
-        if self.mapped.capacity() < needed {
-            let extra = needed - self.mapped.len();
-            self.mapped.reserve(extra);
+        if self.mapped.len() < needed {
+            self.mapped.resize(needed, 0.0);
         }
     }
 
-    /// Interleaved samples `mapped` must hold for an input of
-    /// `max_input_samples`: the input's frame count times the *output* channel
-    /// count, since channel mapping happens before resampling.
-    fn mapped_capacity_for(&self, max_input_samples: usize) -> usize {
-        (max_input_samples / self.in_channels + 1) * self.out_channels
+    fn mapped_capacity_for(&self, samples: usize) -> usize {
+        if self.channels == ChannelMap::Identity || self.resampler.is_none() {
+            return 0;
+        }
+        (samples / usize::from(self.input.channels()))
+            .saturating_mul(usize::from(self.output.channels()))
     }
 
-    /// Interleaved samples [`Self::convert`] can emit for an input of
-    /// `max_input_samples`, so callers can size the destination `Vec`.
-    ///
-    /// The resampler emits at most one frame per `out_rate / in_rate` step
-    /// plus the carried fractional position, so a whole extra frame of
-    /// headroom covers the boundary case.
+    /// Bound the output of any packet, including a carried fractional frame.
     pub fn output_capacity_for(&self, max_input_samples: usize) -> usize {
-        let in_frames = max_input_samples / self.in_channels + 1;
-        let out_frames =
-            (in_frames as u64 * self.out_rate as u64).div_ceil(self.in_rate as u64) as usize + 1;
-        out_frames * self.out_channels
+        let frames = (max_input_samples / usize::from(self.input.channels())) as u128 + 1;
+        let scaled = (frames * u128::from(self.output.sample_rate()))
+            .div_ceil(u128::from(self.input.sample_rate()));
+        usize::try_from((scaled + 1) * u128::from(self.output.channels())).unwrap_or(usize::MAX)
     }
 
-    /// True when input and output geometries match, so `convert` is a copy.
+    /// Matching geometries allow a direct copy, including a partial last frame.
     pub fn is_identity(&self) -> bool {
-        self.in_rate == self.out_rate && self.in_channels == self.out_channels
+        self.input == self.output
     }
 
-    /// Convert `input` (interleaved, input geometry) into `out` (interleaved,
-    /// output geometry). `out` is cleared first and grown as needed.
+    /// Convert an ordinary worker block, growing storage if necessary.
     pub fn convert(&mut self, input: &[f32], out: &mut Vec<f32>) {
         out.clear();
         if input.is_empty() {
             return;
         }
-        if self.is_identity() {
-            out.extend_from_slice(input);
-            return;
-        }
-        self.map_channels(input, true);
-        self.resample(out, true);
+        self.prepare(input.len());
+        out.reserve(self.output_capacity_for(input.len()));
+        self.convert_block(input, out);
     }
 
-    /// Convert using only storage that was prepared by [`Self::with_capacity`]
-    /// (or [`Self::prepare`]). Returns `false` instead of growing either
-    /// buffer when a caller hands over a larger-than-prepared quantum.
-    ///
-    /// The PipeWire callback uses this entry point. Keeping the growth-capable
-    /// [`Self::convert`] API for ordinary callers is useful, but it must not
-    /// be reachable from a realtime path because even a no-op `reserve` is an
-    /// unnecessary allocation-policy escape hatch there.
+    /// Convert without growing storage. A rejected block leaves the output
+    /// empty and the resampling phase unchanged.
     pub fn try_convert_prepared(&mut self, input: &[f32], out: &mut Vec<f32>) -> bool {
         out.clear();
         if input.is_empty() {
             return true;
         }
-        let output_capacity = self.output_capacity_for(input.len());
-        if out.capacity() < output_capacity {
+        if self.mapped_capacity_for(input.len()) > self.mapped.len()
+            || self.output_capacity_for(input.len()) > out.capacity()
+        {
             return false;
         }
-        if self.is_identity() {
-            out.extend_from_slice(input);
-            return true;
-        }
-        let mapped_capacity = self.mapped_capacity_for(input.len());
-        if self.mapped.capacity() < mapped_capacity {
-            return false;
-        }
-        self.map_channels(input, false);
-        self.resample(out, false);
+        self.convert_block(input, out);
         true
     }
 
-    /// Fold or spread the input's channels into the output channel count.
-    /// Only 1 and 2 are negotiable, so this is downmix, duplicate, or copy.
-    fn map_channels(&mut self, input: &[f32], allow_growth: bool) {
-        let frames = input.len() / self.in_channels;
-        self.mapped.clear();
-        if allow_growth {
-            self.mapped.reserve(frames * self.out_channels);
-        } else {
-            debug_assert!(
-                self.mapped.capacity() >= frames * self.out_channels,
-                "prepared converter received an oversized quantum"
-            );
-        }
-        if self.in_channels == self.out_channels {
-            self.mapped
-                .extend_from_slice(&input[..frames * self.in_channels]);
+    fn convert_block(&mut self, input: &[f32], out: &mut Vec<f32>) {
+        if self.is_identity() {
+            out.extend_from_slice(input);
             return;
         }
-        for frame in 0..frames {
-            let source = &input[frame * self.in_channels..(frame + 1) * self.in_channels];
-            if self.out_channels == 1 {
-                let sum: f32 = source.iter().sum();
-                self.mapped.push(sum / self.in_channels as f32);
-            } else {
-                // Spread whatever we have across the output channels; with the
-                // negotiable set this is a mono source duplicated to stereo.
-                for channel in 0..self.out_channels {
-                    self.mapped.push(source[channel.min(source.len() - 1)]);
-                }
-            }
-        }
-    }
-
-    fn resample(&mut self, out: &mut Vec<f32>, allow_growth: bool) {
-        let channels = self.out_channels;
-        let frames = self.mapped.len() / channels;
-        if frames == 0 {
+        let src = self.input.channels();
+        let dst = self.output.channels();
+        let frames = input.len() / usize::from(src);
+        let Some(resampler) = &mut self.resampler else {
+            out.resize(frames * usize::from(dst), 0.0);
+            self.channels.apply(input, src, out, dst);
             return;
-        }
-        if self.in_rate == self.out_rate {
-            if !allow_growth {
-                debug_assert!(out.len() + self.mapped.len() <= out.capacity());
-            }
-            out.extend_from_slice(&self.mapped[..frames * channels]);
-            self.remember_last(frames);
-            return;
-        }
-        let step = self.in_rate as f64 / self.out_rate as f64;
-        // Sample -1 is the previous call's final frame; before the very first
-        // call there is nothing to interpolate from, so start at frame 0.
-        let mut position = if self.have_previous {
-            self.position
-        } else {
-            self.position.max(0.0)
         };
-        let limit = (frames - 1) as f64;
-        while position <= limit {
-            if !allow_growth {
-                debug_assert!(out.len() + channels <= out.capacity());
-            }
-            let base = position.floor();
-            let fraction = (position - base) as f32;
-            let index = base as isize;
-            for channel in 0..channels {
-                let left = self.sample_at(index, channel);
-                let right = self.sample_at(index + 1, channel);
-                out.push(left + (right - left) * fraction);
-            }
-            position += step;
-        }
-        // Carry the leftover fraction into the next call, measured from the
-        // start of the next input buffer.
-        self.position = position - frames as f64;
-        self.remember_last(frames);
-    }
-
-    fn remember_last(&mut self, frames: usize) {
-        let channels = self.out_channels;
-        let last = (frames - 1) * channels;
-        self.previous.clear();
-        self.previous
-            .extend_from_slice(&self.mapped[last..last + channels]);
-        self.have_previous = true;
-    }
-
-    fn sample_at(&self, index: isize, channel: usize) -> f32 {
-        let channels = self.out_channels;
-        if index < 0 {
-            return if self.have_previous {
-                self.previous[channel]
-            } else {
-                self.mapped[channel]
-            };
-        }
-        let index = index as usize;
-        let frames = self.mapped.len() / channels;
-        // Reading one past the end happens only on the final interpolation
-        // step; holding the last sample is the right boundary behaviour.
-        let index = index.min(frames.saturating_sub(1));
-        self.mapped[index * channels + channel]
+        let count = frames * usize::from(dst);
+        let mapped = if self.channels == ChannelMap::Identity {
+            &input[..count]
+        } else {
+            self.channels
+                .apply(input, src, &mut self.mapped[..count], dst);
+            &self.mapped[..count]
+        };
+        let produced = resampler
+            .output_frames(frames)
+            .expect("bounded output capacity");
+        out.resize(produced * usize::from(dst), 0.0);
+        resampler
+            .process(mapped, out)
+            .expect("whole frames and exact output size");
     }
 }
 
@@ -360,20 +241,14 @@ mod tests {
         blocks: usize,
     ) {
         let mapped_capacity = converter.mapped.capacity();
-        let previous_capacity = converter.previous.capacity();
         let out_capacity = out.capacity();
         let input = vec![0.25f32; input_samples];
         for block in 0..blocks {
-            converter.convert(&input, out);
+            assert!(converter.try_convert_prepared(&input, out));
             assert_eq!(
                 converter.mapped.capacity(),
                 mapped_capacity,
                 "internal buffer grew on block {block}"
-            );
-            assert_eq!(
-                converter.previous.capacity(),
-                previous_capacity,
-                "carried-frame buffer grew on block {block}"
             );
             assert_eq!(
                 out.capacity(),
@@ -441,6 +316,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn rejected_callback_does_not_advance_the_rate_converter() {
+        let mut converter = Converter::with_capacity(16_000, 1, 48_000, 2, 2);
+        let mut output = Vec::with_capacity(converter.output_capacity_for(10));
+        assert!(converter.try_convert_prepared(&[0.0], &mut output));
+        assert_eq!(output, [0.0, 0.0]);
+        assert!(!converter.try_convert_prepared(&[8.0; 3], &mut output));
+        assert!(output.is_empty());
+        assert!(!converter.try_convert_prepared(&[7.0], &mut Vec::new()));
+        assert!(converter.try_convert_prepared(&[3.0], &mut output));
+        assert_eq!(output, [1.0, 1.0, 2.0, 2.0, 3.0, 3.0]);
+    }
+
+    #[test]
+    fn fractional_rate_conversion_is_independent_of_packet_boundaries() {
+        let mut whole = Converter::new(24_000, 2, 16_000, 1);
+        let mut split = Converter::new(24_000, 2, 16_000, 1);
+        let input: Vec<_> = (0..37).flat_map(|i| [i as f32, i as f32 + 2.0]).collect();
+        let mut reference = Vec::new();
+        whole.convert(&input, &mut reference);
+        let mut packet = Vec::new();
+        let mut combined = Vec::new();
+        for block in input.chunks(10) {
+            split.convert(block, &mut packet);
+            combined.extend_from_slice(&packet);
+        }
+        assert_eq!(combined, reference);
+        assert_eq!(combined.len(), 25);
+        assert_eq!(combined[24], 37.0);
     }
 
     #[test]
