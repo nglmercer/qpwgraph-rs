@@ -33,13 +33,23 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tungstenite::{Message, WebSocket};
 
-type SharedState = Arc<Mutex<ServiceState>>;
-type Peers = Arc<Mutex<Vec<Sender<String>>>>;
+// Only the owner thread borrows this state. Native drivers may contain
+// thread-affine handles, so socket workers exchange owned messages only.
+type SharedState = Mutex<ServiceState>;
+type Peers = Vec<Sender<String>>;
+
+enum ServiceCommand {
+    Subscribe(Sender<String>),
+    Request {
+        request: UiRequest,
+        reply: Sender<String>,
+    },
+}
 
 enum ServiceBackend {
     Demo(Box<DemoDriver>),
@@ -47,7 +57,7 @@ enum ServiceBackend {
 }
 
 impl ServiceBackend {
-    fn open(demo: bool, demo_nodes: usize) -> (Self, String) {
+    fn open(demo: bool, demo_nodes: usize, native_media: bool) -> (Self, String) {
         if demo {
             let mut driver = if demo_nodes > 0 {
                 DemoDriver::demo_with_node_count(demo_nodes)
@@ -57,9 +67,12 @@ impl ServiceBackend {
             let _ = driver.refresh();
             return (Self::Demo(Box::new(driver)), "demo".to_owned());
         }
-        let (mut driver, availability) = CompositeDriver::open(false);
+        let (mut driver, availability) = CompositeDriver::open_with_media(false, native_media);
         let _ = driver.refresh();
         let mut names = Vec::new();
+        if availability.native_media {
+            names.push("qpw-media");
+        }
         if availability.pipewire {
             names.push("pipewire");
         }
@@ -791,8 +804,8 @@ struct ServiceState {
 }
 
 impl ServiceState {
-    fn open(demo: bool, demo_nodes: usize) -> (Self, String) {
-        let (mut backend, backend_name) = ServiceBackend::open(demo, demo_nodes);
+    fn open(demo: bool, demo_nodes: usize, native_media: bool) -> (Self, String) {
+        let (mut backend, backend_name) = ServiceBackend::open(demo, demo_nodes, native_media);
         let (config, config_file) = if demo {
             (AppConfig::default(), None)
         } else {
@@ -849,6 +862,25 @@ impl ServiceState {
             }
         }
         (service, backend_name)
+    }
+
+    fn snapshot(&self) -> UiSnapshot {
+        snapshot_with_relay_state(
+            &self.backend,
+            &self.recorder_nodes,
+            &self.patchbay,
+            self.patchbay_activated,
+            self.patchbay_path.as_deref(),
+            self.reconciler.last_report(),
+            &self.config,
+            &self.meter_cache,
+            self.relay_discovery_active,
+            self.relay_pending_enrollment.clone(),
+            &self.relay_levels,
+            self.relay_connecting.as_ref(),
+            self.relay_reconnect_pending.as_ref(),
+            self.relay_direction_switch.as_ref(),
+        )
     }
 
     fn save_config(&self) -> Result<(), String> {
@@ -969,12 +1001,14 @@ fn meter_fingerprint(meters: &BTreeMap<NodeId, pw_graph_backend::AudioMeter>) ->
 
 fn main() {
     let mut listen = "127.0.0.1:48124".to_owned();
+    let mut native_media = false;
     let mut demo = false;
     let mut demo_nodes = 0usize;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--demo" => demo = true,
+            "--native-media" => native_media = true,
             "--listen" => {
                 let Some(value) = args.next() else {
                     eprintln!("--listen requires host:port");
@@ -993,7 +1027,7 @@ fn main() {
                 });
             }
             "--help" | "-h" => {
-                println!("Usage: qpwgraph-ui-service --demo [--demo-nodes 100] [--listen 127.0.0.1:48124]");
+                println!("Usage: qpwgraph-ui-service [--demo | --native-media] [--demo-nodes 100] [--listen 127.0.0.1:48124]");
                 return;
             }
             other => {
@@ -1009,23 +1043,21 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let (service_state, backend_name) = ServiceState::open(demo, demo_nodes);
+    let (service_state, backend_name) = ServiceState::open(demo, demo_nodes, native_media);
     println!("qpwgraph-ui-service listening on ws://{listen} ({backend_name} backend)");
 
-    let state = Arc::new(Mutex::new(service_state));
-    let peers: Peers = Arc::new(Mutex::new(Vec::new()));
-    {
-        let state = Arc::clone(&state);
-        let peers = Arc::clone(&peers);
-        std::thread::spawn(move || reconcile_loop(state, peers));
-    }
+    let (commands, incoming) = channel();
+    std::thread::spawn(move || accept_clients(listener, commands, backend_name));
+    service_loop(&Mutex::new(service_state), incoming);
+}
+
+fn accept_clients(listener: TcpListener, commands: Sender<ServiceCommand>, backend_name: String) {
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
-                let state = Arc::clone(&state);
-                let peers = Arc::clone(&peers);
+                let commands = commands.clone();
                 let backend_label = backend_name.clone();
-                std::thread::spawn(move || handle_client(stream, state, peers, backend_label));
+                std::thread::spawn(move || handle_client(stream, commands, backend_label));
             }
             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
             Err(error) => eprintln!("accept failed: {error}"),
@@ -1033,9 +1065,22 @@ fn main() {
     }
 }
 
-fn reconcile_loop(state: SharedState, peers: Peers) {
+fn service_loop(state: &SharedState, commands: Receiver<ServiceCommand>) {
+    let mut peers = Peers::new();
     loop {
-        std::thread::sleep(Duration::from_millis(75));
+        // Keep the reconciliation deadline even when clients send a steady
+        // stream of commands. Waiting for a socket never stalls this thread.
+        let deadline = Instant::now() + Duration::from_millis(75);
+        while let Some(wait) = deadline.checked_duration_since(Instant::now()) {
+            match commands.recv_timeout(wait) {
+                Ok(ServiceCommand::Subscribe(peer)) => peers.push(peer),
+                Ok(ServiceCommand::Request { request, reply }) => {
+                    respond(state, request, reply, &mut peers);
+                }
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
         let changed_text = {
             let mut state = state.lock().unwrap();
             let now = Instant::now();
@@ -1150,22 +1195,7 @@ fn reconcile_loop(state: SharedState, peers: Peers) {
                     json!({
                         "type": "event",
                         "event": "snapshot",
-                        "snapshot": snapshot_with_relay_state(
-                        &state.backend,
-                        &state.recorder_nodes,
-                        &state.patchbay,
-                        state.patchbay_activated,
-                        state.patchbay_path.as_deref(),
-                        state.reconciler.last_report(),
-                        &state.config,
-                        &state.meter_cache,
-                        state.relay_discovery_active,
-                        state.relay_pending_enrollment.clone(),
-                        &state.relay_levels,
-                        state.relay_connecting.as_ref(),
-                        state.relay_reconnect_pending.as_ref(),
-                        state.relay_direction_switch.as_ref(),
-                    ),
+                        "snapshot": state.snapshot(),
                     })
                     .to_string(),
                 )
@@ -1174,12 +1204,12 @@ fn reconcile_loop(state: SharedState, peers: Peers) {
             }
         };
         if let Some(text) = changed_text {
-            broadcast_text(text, &peers);
+            broadcast_text(text, &mut peers);
         }
     }
 }
 
-fn handle_client(stream: TcpStream, state: SharedState, peers: Peers, backend_name: String) {
+fn handle_client(stream: TcpStream, commands: Sender<ServiceCommand>, backend_name: String) {
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(Duration::from_millis(20)));
     let socket = match tungstenite::accept(stream) {
@@ -1191,7 +1221,9 @@ fn handle_client(stream: TcpStream, state: SharedState, peers: Peers, backend_na
     };
     let mut socket = socket;
     let (outgoing, incoming) = channel();
-    peers.lock().unwrap().push(outgoing);
+    if commands.send(ServiceCommand::Subscribe(outgoing)).is_err() {
+        return;
+    }
 
     let hello = json!({
         "type": "hello",
@@ -1244,125 +1276,56 @@ fn handle_client(stream: TcpStream, state: SharedState, peers: Peers, backend_na
                 continue;
             }
         };
-        let request_id = request.id();
-        if let UiRequest::GetVideoPreview { target, .. } = &request {
-            match preview_response(&state, target) {
-                Ok((image, status)) => {
-                    send(
-                        &mut socket,
-                        json!({
-                            "type": "response",
-                            "id": request_id,
-                            "ok": true,
-                            "preview": {
-                                "image": image,
-                                "status": status,
-                            },
-                        })
-                        .to_string(),
-                    );
-                }
-                Err(error) => {
-                    send(
-                        &mut socket,
-                        json!({
-                            "type": "response",
-                            "id": request_id,
-                            "ok": false,
-                            "error": error,
-                        })
-                        .to_string(),
-                    );
-                }
-            }
-            continue;
+        // One outstanding request per connection bounds its contribution to
+        // the queue. Only this worker ever reads or writes its WebSocket.
+        let (reply, response) = channel();
+        if commands
+            .send(ServiceCommand::Request { request, reply })
+            .is_err()
+        {
+            break;
         }
-        let diagnostics_result = match &request {
-            UiRequest::GetNodeDiagnostics { node, .. } => {
-                Some(node_diagnostics_response(&state, node))
-            }
-            UiRequest::GetEffectDiagnostics { instance_id, .. } => {
-                Some(effect_diagnostics_response(&state, instance_id))
-            }
-            UiRequest::GetPatchbayDiagnostics { .. } => Some(patchbay_diagnostics_response(&state)),
-            _ => None,
+        let Ok(text) = response.recv() else {
+            break;
         };
-        if let Some(result) = diagnostics_result {
-            match result {
-                Ok(report) => {
-                    send(
-                        &mut socket,
-                        json!({
-                            "type": "response",
-                            "id": request_id,
-                            "ok": true,
-                            "diagnostics": report,
-                        })
-                        .to_string(),
-                    );
-                }
-                Err(error) => {
-                    send(
-                        &mut socket,
-                        json!({
-                            "type": "response",
-                            "id": request_id,
-                            "ok": false,
-                            "error": error,
-                        })
-                        .to_string(),
-                    );
-                }
-            }
-            continue;
+        if !send(&mut socket, text) {
+            break;
         }
-        let result = process_request(request, &state);
-        match result {
-            Ok(()) => {
-                let response_snapshot = {
-                    let state = state.lock().unwrap();
-                    snapshot_with_relay_state(
-                        &state.backend,
-                        &state.recorder_nodes,
-                        &state.patchbay,
-                        state.patchbay_activated,
-                        state.patchbay_path.as_deref(),
-                        state.reconciler.last_report(),
-                        &state.config,
-                        &state.meter_cache,
-                        state.relay_discovery_active,
-                        state.relay_pending_enrollment.clone(),
-                        &state.relay_levels,
-                        state.relay_connecting.as_ref(),
-                        state.relay_reconnect_pending.as_ref(),
-                        state.relay_direction_switch.as_ref(),
-                    )
-                };
-                send(
-                    &mut socket,
-                    json!({
-                        "type": "response",
-                        "id": request_id,
-                        "ok": true,
-                        "snapshot": response_snapshot,
-                    })
-                    .to_string(),
-                );
-                broadcast_snapshot(&state, &peers);
-            }
-            Err(error) => {
-                send(
-                    &mut socket,
-                    json!({
-                        "type": "response",
-                        "id": request_id,
-                        "ok": false,
-                        "error": error,
-                    })
-                    .to_string(),
-                );
-            }
+    }
+}
+
+fn respond(state: &SharedState, request: UiRequest, reply: Sender<String>, peers: &mut Peers) {
+    let mut response = json!({"type": "response", "id": request.id(), "ok": true});
+    let result = match request {
+        UiRequest::GetVideoPreview { target, .. } => {
+            preview_response(state, &target).map(|(image, status)| {
+                response["preview"] = json!({"image": image, "status": status});
+            })
         }
+        UiRequest::GetNodeDiagnostics { node, .. } => node_diagnostics_response(state, &node)
+            .map(|report| response["diagnostics"] = report.into()),
+        UiRequest::GetEffectDiagnostics { instance_id, .. } => {
+            effect_diagnostics_response(state, &instance_id)
+                .map(|report| response["diagnostics"] = report.into())
+        }
+        UiRequest::GetPatchbayDiagnostics { .. } => patchbay_diagnostics_response(state)
+            .map(|report| response["diagnostics"] = report.into()),
+        request => process_request(request, state).map(|()| {
+            let mut state = state.lock().unwrap();
+            response["snapshot"] = json!(state.snapshot());
+            state.last_snapshot_fingerprint = Some(snapshot_fingerprint(&state.backend));
+        }),
+    };
+    if let Err(error) = result {
+        response["ok"] = false.into();
+        response["error"] = error.into();
+    }
+    let _ = reply.send(response.to_string());
+    if let Some(snapshot) = response.get("snapshot") {
+        broadcast_text(
+            json!({"type": "event", "event": "snapshot", "snapshot": snapshot}).to_string(),
+            peers,
+        );
     }
 }
 
@@ -1499,18 +1462,15 @@ fn preview_response(state: &SharedState, target: &str) -> Result<(Option<String>
         pw_graph_video::preview::PreviewState::Ended => "ended".to_owned(),
         pw_graph_video::preview::PreviewState::Error(error) => format!("error: {error}"),
     };
-    let image = preview.latest().and_then(|frame| {
-        let rgba = pw_graph_video::preview::video_frame_to_rgba_bytes(&frame)?;
-        bmp_data_url(&rgba, frame.width(), frame.height())
-    });
+    let image = preview.latest().and_then(|frame| bmp_data_url(&frame));
     Ok((image, status))
 }
 
-fn bmp_data_url(rgba: &[u8], width: u32, height: u32) -> Option<String> {
-    const MAX_DIMENSION: u32 = 640;
-    let scale = width.max(height).div_ceil(MAX_DIMENSION).max(1);
-    let out_width = (width / scale).max(1) as usize;
-    let out_height = (height / scale).max(1) as usize;
+fn bmp_data_url(frame: &pw_graph_video::VideoFrame) -> Option<String> {
+    let preview = pw_graph_video::preview::RgbaPreview::thumbnail(frame)?;
+    let rgba = preview.to_bytes()?;
+    let out_width = preview.width() as usize;
+    let out_height = preview.height() as usize;
     let row_size = out_width.checked_mul(3)?.checked_add(3)? & !3;
     let pixel_bytes = row_size.checked_mul(out_height)?;
     let file_size = 54usize.checked_add(pixel_bytes)?;
@@ -1523,16 +1483,16 @@ fn bmp_data_url(rgba: &[u8], width: u32, height: u32) -> Option<String> {
     bytes[22..26].copy_from_slice(&(out_height as i32).to_le_bytes());
     bytes[26..28].copy_from_slice(&1u16.to_le_bytes());
     bytes[28..30].copy_from_slice(&24u16.to_le_bytes());
-    for y in 0..out_height {
-        for x in 0..out_width {
-            let src_x = ((x as u32) * scale).min(width - 1) as usize;
-            let src_y = ((y as u32) * scale).min(height - 1) as usize;
-            let src = (src_y * width as usize + src_x) * 4;
-            let dst_y = out_height - 1 - y;
-            let dst = 54 + dst_y * row_size + x * 3;
-            bytes[dst] = rgba.get(src + 2).copied()?;
-            bytes[dst + 1] = rgba.get(src + 1).copied()?;
-            bytes[dst + 2] = rgba.get(src).copied()?;
+    // Positive-height BMP stores BGR rows bottom-up with zero padding.
+    let rows = bytes[54..].chunks_exact_mut(row_size);
+    for (src, dst) in rgba.chunks_exact(out_width * 4).rev().zip(rows) {
+        for (pixel, bgr) in src
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(dst.as_chunks_mut::<3>().0)
+        {
+            *bgr = [pixel[2], pixel[1], pixel[0]];
         }
     }
     Some(format!(
@@ -2466,49 +2426,8 @@ fn drain_outgoing(socket: &mut WebSocket<TcpStream>, incoming: &Receiver<String>
     }
 }
 
-fn broadcast_snapshot(state: &SharedState, peers: &Peers) {
-    let text = {
-        let mut state = state.lock().unwrap();
-        let current_snapshot = snapshot_with_relay_state(
-            &state.backend,
-            &state.recorder_nodes,
-            &state.patchbay,
-            state.patchbay_activated,
-            state.patchbay_path.as_deref(),
-            state.reconciler.last_report(),
-            &state.config,
-            &state.meter_cache,
-            state.relay_discovery_active,
-            state.relay_pending_enrollment.clone(),
-            &state.relay_levels,
-            state.relay_connecting.as_ref(),
-            state.relay_reconnect_pending.as_ref(),
-            state.relay_direction_switch.as_ref(),
-        );
-        state.last_snapshot_fingerprint = Some(snapshot_fingerprint(&state.backend));
-        json!({
-            "type": "event",
-            "event": "snapshot",
-            "snapshot": current_snapshot,
-        })
-        .to_string()
-    };
-    broadcast_text(text, peers);
-}
-
-fn broadcast_text(text: String, peers: &Peers) {
-    let mut disconnected = Vec::new();
-    for (index, peer) in peers.lock().unwrap().iter().enumerate() {
-        if peer.send(text.clone()).is_err() {
-            disconnected.push(index);
-        }
-    }
-    if !disconnected.is_empty() {
-        let mut peers = peers.lock().unwrap();
-        for index in disconnected.into_iter().rev() {
-            peers.remove(index);
-        }
-    }
+fn broadcast_text(text: String, peers: &mut Peers) {
+    peers.retain(|peer| peer.send(text.clone()).is_ok());
 }
 
 fn relay_codec(value: &str) -> pw_graph_backend::RelayCodecKind {
@@ -4381,6 +4300,29 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
 
+    #[test]
+    fn preview_bmp_uses_thumbnail_size_and_padded_bottom_up_rows() {
+        use pw_graph_video::{VideoFrame, VideoPixelFormat, VideoSpec};
+        let spec = VideoSpec::new(643, 5, 30, 1, VideoPixelFormat::Rgba).unwrap();
+        let mut frame = VideoFrame::allocate(spec).unwrap();
+        frame.bytes_mut()[..4].copy_from_slice(&[10, 20, 30, 40]);
+        let bottom = 2 * 643 * 4;
+        frame.bytes_mut()[bottom..bottom + 4].copy_from_slice(&[24, 42, 125, 55]);
+        let data = bmp_data_url(&frame).unwrap();
+        let image = base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            data.strip_prefix("data:image/bmp;base64,").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(&image[..2], b"BM");
+        assert_eq!(&image[18..22], &321u32.to_le_bytes());
+        assert_eq!(&image[22..26], &2u32.to_le_bytes());
+        assert_eq!(image.len(), 54 + 2 * 964);
+        assert_eq!(&image[54..57], &[125, 42, 24]);
+        assert_eq!(image[54 + 963], 0);
+        assert_eq!(&image[54 + 964..57 + 964], &[30, 20, 10]);
+    }
+
     fn test_state() -> SharedState {
         static NEXT_TEST_FILE: AtomicU64 = AtomicU64::new(0);
         let backend = ServiceBackend::Demo(Box::new(DemoDriver::demo()));
@@ -4389,7 +4331,7 @@ mod tests {
             std::process::id(),
             NEXT_TEST_FILE.fetch_add(1, Ordering::Relaxed)
         ));
-        Arc::new(Mutex::new(ServiceState {
+        Mutex::new(ServiceState {
             backend,
             patchbay: Patchbay::new("test"),
             patchbay_path: Some(patchbay_path),
@@ -4418,12 +4360,53 @@ mod tests {
             relay_usb_present: false,
             relay_usb_auto_attempted: false,
             last_relay_status_debug: String::new(),
-        }))
+        })
+    }
+
+    #[test]
+    fn owner_reconciles_while_idle_and_answers_client_requests() {
+        let state = test_state();
+        let (commands, incoming) = channel();
+        let (peer, events) = channel();
+        commands.send(ServiceCommand::Subscribe(peer)).unwrap();
+        let client = std::thread::spawn(move || {
+            let receive = |rx: &Receiver<String>| {
+                let text = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                serde_json::from_str::<serde_json::Value>(&text).unwrap()
+            };
+            let first = receive(&events);
+            assert_eq!(first["event"], "snapshot");
+            assert!(first["snapshot"]["nodes"].is_array());
+
+            let ask = |request| {
+                let (reply, response) = channel();
+                commands
+                    .send(ServiceCommand::Request { request, reply })
+                    .unwrap();
+                receive(&response)
+            };
+            let report = ask(UiRequest::GetPatchbayDiagnostics { id: 7 });
+            assert_eq!(report["id"], 7);
+            assert!(report["diagnostics"].is_string());
+            assert!(report.get("snapshot").is_none());
+            let invalid = ask(UiRequest::GetNodeDiagnostics {
+                id: 8,
+                node: "invalid".into(),
+            });
+            assert_eq!(invalid["ok"], false);
+            assert_eq!(invalid["error"], "invalid node id: invalid");
+            let snapshot = ask(UiRequest::GetSnapshot { id: 9 });
+            assert_eq!(snapshot["ok"], true);
+            assert_eq!(snapshot["id"], 9);
+            assert!(snapshot["snapshot"]["nodes"].is_array());
+        });
+        service_loop(&state, incoming);
+        client.join().unwrap();
     }
 
     #[test]
     fn demo_service_does_not_write_the_live_patchbay_file() {
-        let (state, _) = ServiceState::open(true, 0);
+        let (state, _) = ServiceState::open(true, 0, false);
         assert!(state.patchbay_path.is_none());
     }
 
@@ -5063,8 +5046,8 @@ mod tests {
 
     #[test]
     fn saving_a_demo_profile_derives_a_file_in_the_chosen_directory() {
-        let (service, _) = ServiceState::open(true, 0);
-        let state = Arc::new(Mutex::new(service));
+        let (service, _) = ServiceState::open(true, 0, false);
+        let state = Mutex::new(service);
         let directory =
             std::env::temp_dir().join(format!("qpwgraph-demo-profile-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();

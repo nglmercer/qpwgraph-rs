@@ -4,3 +4,7 @@
 
 pub mod audio;
 pub mod video;
+
+mod driver;
+mod worker;
+pub use driver::MediaDriver;

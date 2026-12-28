@@ -11,11 +11,26 @@ https://github.com/user-attachments/assets/d7a9b1d4-d6d3-4ef2-b0d1-4cfc2de64650
 ```bash
 cargo run --release -p pw-graph-app            # native backend
 cargo run --release -p pw-graph-app -- --demo  # deterministic demo backend
+cargo run --release -p pw-graph-app -- --native-media  # direct PCM and camera routing
 ```
 
 An unoptimized debug build (`cargo run` without `--release`) is dramatically
 slower at graph projection and hit-testing; always compare performance in
 release mode.
+
+### Direct audio and video
+
+The desktop app and the WebSocket service accept `--native-media` on
+x86-64 and ARM64 Linux and Windows. In this mode, connect a capture port to
+one or more playback ports or a camera to **qpw-media Preview**. Each camera
+link gets its own window. Removing the last link to a device releases it.
+A saved patchbay can also create links. Use `--demo` for synthetic data only.
+
+The normal mode keeps PipeWire or Windows Core Audio for application
+sessions, effects, recorders and relay. Both modes use the
+[shared media libraries](docs/architecture.md#shared-audio-and-video).
+Direct mode requires access to the selected device and a supported format.
+Linux sound servers can hold a PCM device exclusively.
 
 ### Development CLI and linkers
 

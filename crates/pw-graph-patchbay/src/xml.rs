@@ -163,6 +163,7 @@ fn node_type_text(node_type: NodeType) -> &'static str {
         | NodeType::WindowsAudioSession
         | NodeType::WindowsMidi
         | NodeType::Unknown => "pipewire",
+        NodeType::NativeMedia => "native-media",
         NodeType::Recorder => "recorder",
         NodeType::AlsaMidi => "alsa",
     }
@@ -187,6 +188,7 @@ fn node_type_from_text(value: Option<&String>) -> NodeType {
         Some("windows-audio-endpoint") => NodeType::WindowsAudioEndpoint,
         Some("windows-audio-session") => NodeType::WindowsAudioSession,
         Some("windows-midi") => NodeType::WindowsMidi,
+        Some("native-media") => NodeType::NativeMedia,
         Some("unknown") => NodeType::Unknown,
         _ => NodeType::Unknown,
     }
@@ -201,6 +203,7 @@ fn endpoint_node_type_from_text(value: Option<&String>) -> Option<NodeType> {
         Some("windows-audio-endpoint") => Some(NodeType::WindowsAudioEndpoint),
         Some("windows-audio-session") => Some(NodeType::WindowsAudioSession),
         Some("windows-midi") => Some(NodeType::WindowsMidi),
+        Some("native-media") => Some(NodeType::NativeMedia),
         Some("unknown") => Some(NodeType::Unknown),
         _ => None,
     }

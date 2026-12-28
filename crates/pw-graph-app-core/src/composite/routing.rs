@@ -19,6 +19,7 @@ pub enum CompositeRoute {
     AlsaMidi,
     WindowsAudio,
     WindowsMidi,
+    NativeMedia,
     Demo,
 }
 
@@ -29,6 +30,7 @@ impl CompositeRoute {
             BackendKind::AlsaMidi => Self::AlsaMidi,
             BackendKind::WindowsAudio => Self::WindowsAudio,
             BackendKind::WindowsMidi => Self::WindowsMidi,
+            BackendKind::NativeMedia => Self::NativeMedia,
             BackendKind::Demo => Self::Demo,
         }
     }
@@ -56,6 +58,12 @@ pub fn route_for_ports(src: PortId, dst: PortId) -> Result<CompositeRoute, &'sta
 }
 
 impl CompositeDriver {
+    fn media_mut(&mut self) -> BackendResult<&mut (dyn GraphDriver + 'static)> {
+        self.media
+            .as_deref_mut()
+            .ok_or_else(|| Self::unsupported("qpw-media is unavailable"))
+    }
+
     pub(super) fn unsupported(message: impl Into<String>) -> BackendError {
         BackendError::Unsupported(message.into())
     }
@@ -122,6 +130,11 @@ impl CompositeDriver {
                     BackendCapabilities::default()
                 }
             }
+            BackendKind::NativeMedia => self
+                .media
+                .as_ref()
+                .map(|driver| driver.capabilities())
+                .unwrap_or_default(),
             BackendKind::WindowsAudio | BackendKind::WindowsMidi | BackendKind::Demo => {
                 #[cfg(target_os = "windows")]
                 if backend == BackendKind::WindowsAudio {
@@ -205,6 +218,12 @@ impl CompositeDriver {
                         .is_some_and(|driver| driver.node_supports_routing(node));
                 }
             }
+            BackendKind::NativeMedia => {
+                return self
+                    .media
+                    .as_ref()
+                    .is_some_and(|d| d.node_supports_routing(node))
+            }
             // A node whose child backend is not compiled in, or the demo
             // resources, which are not part of the live composite.
             _ => {}
@@ -266,6 +285,11 @@ impl CompositeDriver {
                 }
                 #[cfg(not(target_os = "windows"))]
                 Err(Self::unsupported("Windows MIDI backend is unavailable"))
+            }
+            Ok(CompositeRoute::NativeMedia) => {
+                let result = self.media_mut()?.connect(src, dst)?;
+                self.rebuild_after_native_mutation();
+                Ok(result)
             }
             Ok(CompositeRoute::Demo) => Err(Self::unsupported(
                 "demo resources are not part of the live composite",
@@ -333,6 +357,11 @@ impl CompositeDriver {
                 #[cfg(not(target_os = "windows"))]
                 Err(Self::unsupported("Windows MIDI backend is unavailable"))
             }
+            CompositeRoute::NativeMedia => {
+                let result = self.media_mut()?.disconnect(link)?;
+                self.rebuild_after_native_mutation();
+                Ok(result)
+            }
             CompositeRoute::Demo => Err(Self::unsupported(
                 "demo resources are not part of the live composite",
             )),
@@ -382,6 +411,9 @@ impl CompositeDriver {
                         .as_ref()
                         .is_some_and(|driver| driver.is_link_mutable(link));
                 }
+            }
+            Some(CompositeRoute::NativeMedia) => {
+                return self.media.as_ref().is_some_and(|d| d.is_link_mutable(link))
             }
             Some(CompositeRoute::Demo) | None => {}
         }
@@ -453,6 +485,11 @@ impl CompositeDriver {
                     Err(Self::unsupported("Windows MIDI backend is unavailable"))
                 }
             }
+            Some(BackendKind::NativeMedia) => {
+                self.media_mut()?.set_node_position(node, position)?;
+                self.rebuild_after_native_mutation();
+                Ok(())
+            }
             Some(BackendKind::Demo) => Err(Self::unsupported(
                 "demo resources are not part of the live composite",
             )),
@@ -500,6 +537,11 @@ impl CompositeDriver {
                     Ok(NodeAudioState::UNSUPPORTED)
                 }
             }
+            Some(BackendKind::NativeMedia) => self
+                .media
+                .as_ref()
+                .ok_or_else(|| Self::unsupported("qpw-media is unavailable"))?
+                .node_audio_state(node),
             Some(BackendKind::Demo) => Err(Self::unsupported(
                 "demo resources are not part of the live composite",
             )),
@@ -538,6 +580,10 @@ impl CompositeDriver {
                     NodeCapabilities::NONE
                 }
             }
+            Some(BackendKind::NativeMedia) => self
+                .media
+                .as_ref()
+                .map_or(NodeCapabilities::NONE, |d| d.node_capabilities(node)),
             Some(BackendKind::Demo) | None => NodeCapabilities::NONE,
         }
     }
@@ -575,6 +621,7 @@ impl CompositeDriver {
             Some(BackendKind::WindowsMidi) => Err(Self::unsupported(
                 "Windows MIDI nodes do not expose audio mute",
             )),
+            Some(BackendKind::NativeMedia) => self.media_mut()?.set_node_mute(node, muted),
             Some(BackendKind::Demo) => Err(Self::unsupported(
                 "demo resources are not part of the live composite",
             )),
@@ -615,6 +662,7 @@ impl CompositeDriver {
             Some(BackendKind::WindowsMidi) => Err(Self::unsupported(
                 "Windows MIDI nodes do not expose audio volume",
             )),
+            Some(BackendKind::NativeMedia) => self.media_mut()?.set_node_volume(node, volume),
             Some(BackendKind::Demo) => Err(Self::unsupported(
                 "demo resources are not part of the live composite",
             )),

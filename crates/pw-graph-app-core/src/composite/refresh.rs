@@ -6,24 +6,17 @@
 //! every UI tick.
 
 use super::*;
-#[cfg(any(
-    test,
-    target_os = "windows",
-    all(target_os = "linux", any(feature = "pipewire", feature = "alsa"))
-))]
 use std::time::{Duration, Instant};
+
+const MEDIA_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 
 /// The merged graph has one refresh clock per child. Event-driven children
 /// still get an infrequent safety reconciliation, while polling-only children
 /// are checked on their own cadence instead of forcing every native backend to
 /// rebuild on every UI tick.
-#[cfg(any(
-    test,
-    target_os = "windows",
-    all(target_os = "linux", any(feature = "pipewire", feature = "alsa"))
-))]
 #[derive(Default)]
 pub(super) struct RefreshSchedule {
+    media_deadline: Option<Instant>,
     #[cfg(all(target_os = "linux", feature = "pipewire"))]
     pub(super) pipewire_deadline: Option<Instant>,
     #[cfg(all(target_os = "linux", feature = "alsa"))]
@@ -44,20 +37,10 @@ pub(super) const ALSA_REFRESH_INTERVAL: Duration = Duration::from_secs(3);
 #[cfg(target_os = "windows")]
 pub(super) const WINDOWS_MIDI_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 
-#[cfg(any(
-    test,
-    target_os = "windows",
-    all(target_os = "linux", any(feature = "pipewire", feature = "alsa"))
-))]
 pub(crate) fn refresh_due(deadline: Option<Instant>, dirty: bool, now: Instant) -> bool {
     dirty || deadline.is_none_or(|deadline| now >= deadline)
 }
 
-#[cfg(any(
-    test,
-    target_os = "windows",
-    all(target_os = "linux", any(feature = "pipewire", feature = "alsa"))
-))]
 pub(crate) fn merge_graph_into(destination: &mut Graph, source: &Graph) -> Result<(), GraphError> {
     for node in source.nodes.values().cloned() {
         destination.add_node(node)?;
@@ -72,10 +55,11 @@ pub(crate) fn merge_graph_into(destination: &mut Graph, source: &Graph) -> Resul
 }
 
 impl CompositeDriver {
-    #[allow(dead_code)]
-    #[allow(unused_mut)]
     pub(super) fn rebuild_merged_graph(&mut self) -> Result<(), GraphError> {
         let mut graph = Graph::default();
+        if let Some(media) = &self.media {
+            merge_graph_into(&mut graph, media.graph())?;
+        }
         #[cfg(all(target_os = "linux", feature = "pipewire"))]
         if let Some(driver) = self.pipewire.as_ref() {
             merge_graph_into(&mut graph, driver.graph())?;
@@ -97,11 +81,11 @@ impl CompositeDriver {
     }
 
     pub(super) fn refresh_all(&mut self) -> BackendResult<Vec<Node>> {
-        #[cfg(any(
-            target_os = "windows",
-            all(target_os = "linux", any(feature = "pipewire", feature = "alsa"))
-        ))]
         let now = Instant::now();
+        if let Some(media) = &mut self.media {
+            media.refresh()?;
+            self.refresh_schedule.media_deadline = Some(now + MEDIA_REFRESH_INTERVAL);
+        }
         #[cfg(all(target_os = "linux", feature = "pipewire"))]
         if let Some(driver) = self.pipewire.as_mut() {
             driver.refresh()?;
@@ -127,16 +111,19 @@ impl CompositeDriver {
     }
 
     pub(super) fn refresh_due_children(&mut self) -> BackendResult<Vec<Node>> {
-        #[cfg(any(
-            target_os = "windows",
-            all(target_os = "linux", any(feature = "pipewire", feature = "alsa"))
-        ))]
         let now = Instant::now();
-        #[cfg(any(
-            target_os = "windows",
-            all(target_os = "linux", any(feature = "pipewire", feature = "alsa"))
-        ))]
         let mut changed = false;
+        if let Some(media) = &mut self.media {
+            if refresh_due(
+                self.refresh_schedule.media_deadline,
+                media.graph_dirty(),
+                now,
+            ) {
+                media.refresh()?;
+                self.refresh_schedule.media_deadline = Some(now + MEDIA_REFRESH_INTERVAL);
+                changed = true;
+            }
+        }
 
         #[cfg(all(target_os = "linux", feature = "pipewire"))]
         if let Some(driver) = self.pipewire.as_mut() {
@@ -188,10 +175,6 @@ impl CompositeDriver {
             }
         }
 
-        #[cfg(any(
-            target_os = "windows",
-            all(target_os = "linux", any(feature = "pipewire", feature = "alsa"))
-        ))]
         if changed {
             self.rebuild_merged_graph()?;
         }
@@ -201,6 +184,9 @@ impl CompositeDriver {
     /// Only trustworthy when every live child reports its own changes: one
     /// child that must be polled means the composite must be polled.
     pub(super) fn children_report_graph_changes(&self) -> bool {
+        if self.media.is_some() {
+            return false;
+        }
         #[cfg(any(
             target_os = "windows",
             all(target_os = "linux", any(feature = "pipewire", feature = "alsa"))
@@ -244,6 +230,9 @@ impl CompositeDriver {
     }
 
     pub(super) fn any_child_dirty(&self) -> bool {
+        if self.media.as_ref().is_some_and(|d| d.graph_dirty()) {
+            return true;
+        }
         #[cfg(all(target_os = "linux", feature = "pipewire"))]
         if self
             .pipewire

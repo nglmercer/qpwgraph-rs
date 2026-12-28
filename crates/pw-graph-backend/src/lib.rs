@@ -92,6 +92,30 @@ pub fn existing_connections(driver: &dyn GraphDriver) -> BTreeSet<(PortId, PortI
         .collect()
 }
 
+/// Create an idle direct driver. Opening a physical stream requires a link.
+pub fn open_native_media() -> BackendResult<Box<dyn GraphDriver>> {
+    #[cfg(all(
+        feature = "native-media",
+        target_pointer_width = "64",
+        any(target_arch = "x86_64", target_arch = "aarch64"),
+        any(target_os = "linux", target_os = "windows")
+    ))]
+    {
+        Ok(Box::new(native::MediaDriver::default()))
+    }
+    #[cfg(not(all(
+        feature = "native-media",
+        target_pointer_width = "64",
+        any(target_arch = "x86_64", target_arch = "aarch64"),
+        any(target_os = "linux", target_os = "windows")
+    )))]
+    {
+        Err(BackendError::unsupported(
+            "qpw-media direct I/O is unavailable in this build",
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

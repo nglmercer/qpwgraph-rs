@@ -25,15 +25,12 @@ mod video;
 
 pub use routing::{route_for_ports, CompositeRoute};
 
-#[cfg(any(
-    target_os = "windows",
-    all(target_os = "linux", any(feature = "pipewire", feature = "alsa"))
-))]
 use refresh::RefreshSchedule;
 
-/// PipeWire + ALSA MIDI graph with disjoint ID namespaces.
+/// A session or direct media graph alongside the platform MIDI graph.
 #[derive(Default)]
 pub struct CompositeDriver {
+    media: Option<Box<dyn GraphDriver>>,
     #[cfg(all(target_os = "linux", feature = "pipewire"))]
     pub pipewire: Option<PipewireDriver>,
     #[cfg(all(target_os = "linux", feature = "alsa"))]
@@ -44,10 +41,6 @@ pub struct CompositeDriver {
     pub windows_midi: Option<WindowsMidiDriver>,
     graph: Graph,
     recorder_owners: BTreeMap<pw_graph_backend::RecorderId, CompositeRoute>,
-    #[cfg(any(
-        target_os = "windows",
-        all(target_os = "linux", any(feature = "pipewire", feature = "alsa"))
-    ))]
     refresh_schedule: RefreshSchedule,
 }
 
@@ -57,17 +50,34 @@ impl CompositeDriver {
     /// opened for the desktop application.
     #[allow(unused_mut)]
     pub fn open(no_midi: bool) -> (Self, BackendAvailability) {
+        Self::open_with_media(no_midi, false)
+    }
+
+    /// Direct device I/O replaces the session backend for this run. MIDI
+    /// remains independent. Never silently change modes after an open error.
+    pub fn open_with_media(no_midi: bool, direct: bool) -> (Self, BackendAvailability) {
         let _ = no_midi;
         let mut composite = Self::default();
         let mut availability = BackendAvailability::default();
 
-        #[cfg(all(target_os = "linux", feature = "pipewire"))]
-        match PipewireDriver::new() {
-            Ok(driver) => {
-                composite.pipewire = Some(driver);
-                availability.pipewire = true;
+        if direct {
+            match pw_graph_backend::open_native_media() {
+                Ok(media) => {
+                    composite.media = Some(media);
+                    availability.native_media = true;
+                }
+                Err(error) => availability.failures.push(error.to_string()),
             }
-            Err(error) => availability.failures.push(error.to_string()),
+        }
+        #[cfg(all(target_os = "linux", feature = "pipewire"))]
+        if !direct {
+            match PipewireDriver::new() {
+                Ok(driver) => {
+                    composite.pipewire = Some(driver);
+                    availability.pipewire = true;
+                }
+                Err(error) => availability.failures.push(error.to_string()),
+            }
         }
 
         #[cfg(all(target_os = "linux", feature = "alsa"))]
@@ -82,12 +92,14 @@ impl CompositeDriver {
         }
 
         #[cfg(target_os = "windows")]
-        match WindowsAudioDriver::new() {
-            Ok(driver) => {
-                composite.windows_audio = Some(driver);
-                availability.windows_audio = true;
+        if !direct {
+            match WindowsAudioDriver::new() {
+                Ok(driver) => {
+                    composite.windows_audio = Some(driver);
+                    availability.windows_audio = true;
+                }
+                Err(error) => availability.failures.push(error.to_string()),
             }
-            Err(error) => availability.failures.push(error.to_string()),
         }
 
         #[cfg(target_os = "windows")]
@@ -116,6 +128,7 @@ impl CompositeDriver {
             #[cfg(target_os = "windows")]
             windows_audio: None,
             refresh_schedule: RefreshSchedule::default(),
+            media: None,
             graph: Graph::default(),
             recorder_owners: BTreeMap::new(),
         }
@@ -127,6 +140,7 @@ impl CompositeDriver {
             windows_audio: Some(driver),
             windows_midi: None,
             refresh_schedule: RefreshSchedule::default(),
+            media: None,
             graph: Graph::default(),
             recorder_owners: BTreeMap::new(),
         }
@@ -138,6 +152,7 @@ impl CompositeDriver {
             windows_audio: None,
             windows_midi: Some(driver),
             refresh_schedule: RefreshSchedule::default(),
+            media: None,
             graph: Graph::default(),
             recorder_owners: BTreeMap::new(),
         }
@@ -180,7 +195,11 @@ impl CompositeDriver {
 impl GraphDriver for CompositeDriver {
     #[allow(unused_mut)]
     fn capabilities(&self) -> BackendCapabilities {
-        let mut capabilities = BackendCapabilities::default();
+        let mut capabilities = self
+            .media
+            .as_ref()
+            .map(|media| media.capabilities())
+            .unwrap_or_default();
         #[cfg(all(target_os = "linux", feature = "pipewire"))]
         if let Some(driver) = self.pipewire.as_ref() {
             capabilities = capabilities.union(driver.capabilities());
@@ -226,6 +245,11 @@ impl GraphDriver for CompositeDriver {
         input: PortId,
     ) -> pw_graph_backend::ConnectionSupport {
         match route_for_ports(output, input) {
+            Ok(CompositeRoute::NativeMedia) => {
+                if let Some(media) = &self.media {
+                    return media.connection_support(output, input);
+                }
+            }
             Ok(CompositeRoute::PipeWire) =>
             {
                 #[cfg(all(target_os = "linux", feature = "pipewire"))]
@@ -285,7 +309,13 @@ impl GraphDriver for CompositeDriver {
     }
 
     fn is_node_type(&self, node_type: NodeType) -> bool {
-        let _ = node_type;
+        if self
+            .media
+            .as_ref()
+            .is_some_and(|driver| driver.is_node_type(node_type))
+        {
+            return true;
+        }
         #[cfg(all(target_os = "linux", feature = "pipewire"))]
         if self
             .pipewire
@@ -322,7 +352,13 @@ impl GraphDriver for CompositeDriver {
     }
 
     fn is_port_type(&self, port_type: PortType) -> bool {
-        let _ = port_type;
+        if self
+            .media
+            .as_ref()
+            .is_some_and(|driver| driver.is_port_type(port_type))
+        {
+            return true;
+        }
         #[cfg(all(target_os = "linux", feature = "pipewire"))]
         if self
             .pipewire
@@ -359,6 +395,9 @@ impl GraphDriver for CompositeDriver {
     }
 
     fn audio_meters(&mut self) -> BackendResult<Vec<pw_graph_backend::AudioMeter>> {
+        if let Some(driver) = &mut self.media {
+            return driver.audio_meters();
+        }
         #[cfg(all(target_os = "linux", feature = "pipewire"))]
         if let Some(driver) = self.pipewire.as_mut() {
             return driver.audio_meters();
@@ -371,6 +410,9 @@ impl GraphDriver for CompositeDriver {
     }
 
     fn set_meter_policy(&mut self, policy: MeterPolicy) -> BackendResult<()> {
+        if let Some(driver) = &mut self.media {
+            return driver.set_meter_policy(policy);
+        }
         #[cfg(all(target_os = "linux", feature = "pipewire"))]
         if let Some(driver) = self.pipewire.as_mut() {
             return driver.set_meter_policy(policy);
@@ -384,6 +426,9 @@ impl GraphDriver for CompositeDriver {
     }
 
     fn request_meters(&mut self, nodes: &BTreeSet<NodeId>) -> BackendResult<()> {
+        if let Some(driver) = &mut self.media {
+            return driver.request_meters(nodes);
+        }
         #[cfg(all(target_os = "linux", feature = "pipewire"))]
         if let Some(driver) = self.pipewire.as_mut() {
             return driver.request_meters(nodes);
@@ -397,6 +442,9 @@ impl GraphDriver for CompositeDriver {
     }
 
     fn reset_audio_config(&mut self) -> BackendResult<()> {
+        if let Some(driver) = &mut self.media {
+            return driver.reset_audio_config();
+        }
         #[cfg(all(target_os = "linux", feature = "pipewire"))]
         if let Some(driver) = self.pipewire.as_mut() {
             return driver.reset_audio_config();

@@ -79,6 +79,10 @@ impl NativeInput {
         Ok((source, worker))
     }
 
+    pub(super) fn samples(&self) -> &[f32] {
+        &self.block.samples
+    }
+
     /// Capture one block and return the frames accepted by the router ring.
     /// Any remaining frames were dropped due to overflow.
     pub fn pump(&mut self) -> io::Result<usize> {
@@ -116,6 +120,10 @@ impl NativeOutput {
             block,
         };
         Ok((sink, worker))
+    }
+
+    pub(super) fn samples(&self) -> &[f32] {
+        &self.block.samples
     }
 
     /// Submit one block and return the number of frames pulled from the

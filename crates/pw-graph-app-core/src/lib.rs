@@ -51,6 +51,7 @@ impl<T> ApplicationDriver for T where T: GraphDriver + RecorderDriver {}
 /// from remaining usable.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BackendAvailability {
+    pub native_media: bool,
     pub pipewire: bool,
     pub alsa: bool,
     pub windows_audio: bool,
@@ -186,6 +187,38 @@ mod tests {
         merge_graph_into(&mut merged, &source).expect("merge succeeds");
 
         assert_eq!(merged.nodes[&node_id].ports, vec![port_id]);
+    }
+
+    #[cfg(all(
+        target_pointer_width = "64",
+        any(target_arch = "x86_64", target_arch = "aarch64"),
+        any(target_os = "windows", target_os = "linux")
+    ))]
+    #[test]
+    fn direct_mode_starts_idle_without_session_or_midi_drivers() {
+        let (mut driver, availability) = CompositeDriver::open_with_media(true, true);
+        assert!(availability.native_media);
+        assert!(
+            !availability.pipewire
+                && !availability.windows_audio
+                && !availability.windows_midi
+                && !availability.alsa
+        );
+        assert!(availability.failures.is_empty());
+        assert!(driver.graph().nodes.is_empty());
+        assert!(driver.capabilities().connect);
+        assert!(driver.capabilities().meters);
+        assert!(driver.is_node_type(NodeType::NativeMedia));
+        assert!(driver.is_port_type(PortType::Video));
+        let media = |value| PortId(encode_backend_id(BackendNamespace::NativeMedia, value));
+        assert_eq!(
+            route_for_ports(media(1), media(2)),
+            Ok(CompositeRoute::NativeMedia)
+        );
+        let session = PortId(encode_backend_id(BackendNamespace::WindowsAudio, 2));
+        assert!(driver.connect(media(1), session).is_err());
+        assert!(driver.connect(media(1), media(2)).is_err());
+        assert!(driver.graph().links.is_empty());
     }
 
     #[test]

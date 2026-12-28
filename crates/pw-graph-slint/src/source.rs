@@ -59,7 +59,8 @@ impl ApplicationDriver {
             return (source, i18n.text("status.demo_ready"));
         }
 
-        let (live, availability) = CompositeDriver::open(args.no_midi);
+        let (live, availability) =
+            CompositeDriver::open_with_media(args.no_midi, args.native_media);
         let backend_name = backend_name(&availability);
         let mut source = Self {
             backend: BackendKind::Live(Box::new(live)),
@@ -158,7 +159,7 @@ impl ApplicationDriver {
     pub(crate) fn has_meter_backend(&self) -> bool {
         self.is_demo()
             || match &self.backend {
-                BackendKind::Live(driver) => driver.has_pipewire() || driver.has_windows_audio(),
+                BackendKind::Live(driver) => driver.capabilities().meters,
                 BackendKind::Demo(_) => true,
             }
     }
@@ -821,6 +822,9 @@ impl ApplicationDriver {
 }
 
 fn backend_name(availability: &BackendAvailability) -> String {
+    if availability.native_media {
+        return "qpw-media".to_owned();
+    }
     #[cfg(target_os = "windows")]
     {
         match (availability.windows_audio, availability.windows_midi) {

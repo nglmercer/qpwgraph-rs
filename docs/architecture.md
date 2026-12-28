@@ -49,39 +49,59 @@ for the Slint shell belongs in `pw-graph-app`.
 
 ## Shared audio and video
 
-The workspace pins [qpw-media](https://github.com/nglmercer/qpw-media)
-to one Git revision. Update the three workspace entries together and commit
-the resulting lockfile. A sibling checkout is unnecessary.
+The workspace pins the four [qpw-media](https://github.com/nglmercer/qpw-media)
+crates to one Git revision. Update all four entries together with Cargo.lock.
+A fresh checkout builds without a local copy of the library.
 
-The router measures each PCM block with `qpw_audio::Meter`. It still owns
-the peak hold, the frame clock, route diagnostics and effect scheduling.
-The video filters call `qpw_video::Transform` for aligned crops and flips.
-The graph checks format compatibility before writing, including exact rate
-fractions. Sequence numbers and capture timestamps stay with the graph.
-Scaling, grayscale and preview conversion keep their original sampling,
-rounding and color-range rules.
+| Shared code | Responsibility in qpwgraph-rs |
+| --- | --- |
+| `qpw_audio` handles sample cleanup, gain, channel mapping, mixing, variable-rate conversion, PCM, WAV, level measurement and the sample ring | The router schedules effects, groups routes, estimates clock drift and tracks device health. The recorder owns file recovery and the write thread. |
+| `qpw_video` provides frame storage, format geometry, transforms and bounded channels | The graph carries sequence numbers and timestamps, selects the original sampling and rounding rules, and supplies thumbnail buffers to the two frontends. |
+| `qpw_devices` discovers device paths and names | The direct driver maintains graph IDs through inventory changes and removes links to departed devices. |
+| `qpw_native` opens PCM streams, cameras and display windows | Device workers own the native handles and transfer audio through three-block rings. |
 
-On 64-bit x86 and ARM Linux and Windows builds, the optional
-`pw-graph-backend/native-media` feature adds explicit worker APIs.
-Enabling the feature leaves device selection and the existing PipeWire and
-WASAPI routes unchanged. Only an explicit open starts a device.
+### Backend selection
 
-- `native::audio::NativeInput::open` returns a router source and the worker
-  that feeds it. `NativeOutput::open` returns a sink and its worker.
-  Send the endpoints to the router. Call each worker's `pump` on its own
-  device thread. The rings hold three blocks. A failed transfer marks the
-  endpoint lost. Drain playback before closing if the last blocks matter.
-- `native::video::CameraSource::read` returns a borrowed RGBA graph frame
-  with the negotiated dimensions, sequence and receipt time. Process or
-  publish the frame before the next read. `DisplaySink::show` presents
-  one graph frame and reports whether the window remains open.
+The usual session backend remains the default for system graphs, process
+audio, effect hosting, virtual devices, recording and network relay.
+Both `qpwgraph-rs` and `qpwgraph-ui-service` accept `--native-media` for
+direct device links. This selects a dedicated backend namespace. MIDI stays
+independent. Demo mode takes precedence over direct access.
 
-Run the following tests without a microphone, camera or display.
+Discovery creates no capture streams. A successful audio link joins one
+interleaved source to a playback sink. Multiple destinations share a single
+capture worker and each playback device receives the mixed signal. Gain
+and mute are software controls. The router runs at 48 kHz with 480 frames
+per block. Capture requests stereo with mono fallback and output requests
+stereo. Direct PCM uses the ALSA kernel interface on Linux and WinMM on
+Windows. A device in use by a sound server can refuse direct access.
+
+Connecting a camera to the preview sink requests 640×480 YUYV at 30 fps
+through V4L2 or Media Foundation. The worker uses the negotiated dimensions
+and presents RGBA to X11/XWayland or Win32 GDI. Closing a window retires
+its link on refresh. An unsupported format or failed open leaves the previous
+connections intact. Direct access is built on x86-64 and ARM64 Linux and
+Windows. The backend crate exposes it through its `native-media` feature.
+
+The WebSocket service keeps drivers on the owner thread. Socket threads
+exchange owned requests and responses over channels, so platform objects
+stay on their creating thread.
+
+### Synthetic checks
+
+The following tests use generated PCM, pixels, device inventories and
+simulated transfers. The native driver tests exercise the real paced
+router, open failures, fan-out, mixing, mute, meter policy, device removal
+and preview shutdown.
 
 ```sh
-cargo xtask test -p pw-graph-backend -p pw-graph-video --lib --locked
 cargo xtask test -p pw-graph-backend -p pw-graph-video --features native-media --lib --locked
+cargo xtask test -p pw-graph-app-core --no-default-features --locked direct_mode_starts_idle
+cargo xtask test -p pw-graph-ui-service --locked owner_reconciles
 ```
+
+These checks do not establish physical latency, camera compatibility,
+permissions or stability across independent hardware clocks.
 
 ## Effect lifecycle
 

@@ -55,6 +55,7 @@
   "canvas.node_type_pipewire": "PipeWire node",
   "canvas.node_type_unknown": "Unknown node type",
   "canvas.node_type_windows_audio": "Windows audio",
+  "canvas.node_type_native_media": "qpw-media",
   "canvas.node_type_windows_midi": "Windows MIDI",
   "canvas.recorder_idle": "Ready",
   "canvas.recorder_record": "Record",

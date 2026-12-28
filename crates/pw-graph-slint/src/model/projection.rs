@@ -13,6 +13,7 @@ pub(crate) fn node_type_color(node_type: NodeType) -> [u8; 4] {
         NodeType::WindowsAudioEndpoint => [49, 129, 143, 255],
         NodeType::WindowsAudioSession => [64, 157, 168, 255],
         NodeType::WindowsMidi => [155, 105, 174, 255],
+        NodeType::NativeMedia => [50, 155, 168, 255],
         NodeType::Unknown => [112, 112, 112, 255],
     }
 }

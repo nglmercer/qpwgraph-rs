@@ -426,16 +426,16 @@ pub(crate) fn poll_video_preview(window: &MainWindow, application: &mut Applicat
         return;
     }
     application.video.preview_sequence = frame.sequence();
-    let Some(rgba) = pw_graph_video::preview::video_frame_to_rgba_bytes(&frame) else {
-        return;
-    };
-    let (width, height) = (frame.width(), frame.height());
-    // Cap the displayed resolution so a 4K/8K stream cannot stall the UI
-    // thread with a multi-megapixel conversion every tick.
-    let (pixels, width, height) = downscale_rgba_for_preview(&rgba, width, height);
-    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(width, height);
-    buffer.make_mut_slice().copy_from_slice(&pixels);
-    window.set_video_preview_image(Image::from_rgba8(buffer));
+    if let Some(buffer) = preview_buffer(&frame) {
+        window.set_video_preview_image(Image::from_rgba8(buffer));
+    }
+}
+
+fn preview_buffer(frame: &pw_graph_video::VideoFrame) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
+    let preview = pw_graph_video::preview::RgbaPreview::thumbnail(frame)?;
+    let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(preview.width(), preview.height());
+    preview.render_into(buffer.make_mut_bytes()).ok()?;
+    Some(buffer)
 }
 
 fn preview_state_text(
@@ -464,43 +464,6 @@ fn preview_state_text(
             application.tf("video.preview_error", &[("error", message)])
         }
     }
-}
-
-/// Downscale RGBA bytes to at most 480p for dialog display. Nearest-neighbor
-/// keeps it dependency-free and fast enough for a UI tick.
-fn downscale_rgba_for_preview(rgba: &[u8], width: u32, height: u32) -> (Vec<Rgba8Pixel>, u32, u32) {
-    const MAX_DIMENSION: u32 = 640;
-    let scale = width.max(height).div_ceil(MAX_DIMENSION).max(1);
-    if scale == 1 {
-        return (
-            rgba.chunks_exact(4)
-                .map(|px| Rgba8Pixel {
-                    r: px[0],
-                    g: px[1],
-                    b: px[2],
-                    a: px[3],
-                })
-                .collect(),
-            width,
-            height,
-        );
-    }
-    let (out_w, out_h) = ((width / scale).max(1), (height / scale).max(1));
-    let mut pixels = Vec::with_capacity((out_w * out_h) as usize);
-    for out_y in 0..out_h {
-        for out_x in 0..out_w {
-            let src_x = (out_x * scale).min(width - 1) as usize;
-            let src_y = (out_y * scale).min(height - 1) as usize;
-            let offset = (src_y * width as usize + src_x) * 4;
-            pixels.push(Rgba8Pixel {
-                r: rgba[offset],
-                g: rgba[offset + 1],
-                b: rgba[offset + 2],
-                a: rgba[offset + 3],
-            });
-        }
-    }
-    (pixels, out_w, out_h)
 }
 
 /// Summaries for every node the backend tracks video state for, keyed by
@@ -921,6 +884,17 @@ pub(crate) fn video_node_summary(info: &VideoNodeInfo) -> String {
 mod tests {
     use super::super::tests::demo_application;
     use super::*;
+
+    #[test]
+    fn preview_renders_directly_into_slints_rgba_buffer() {
+        use pw_graph_video::{VideoFrame, VideoPixelFormat, VideoSpec};
+        let spec = VideoSpec::new(641, 1, 30, 1, VideoPixelFormat::Bgrx).unwrap();
+        let mut frame = VideoFrame::allocate(spec).unwrap();
+        frame.bytes_mut()[8..12].copy_from_slice(&[3, 5, 7, 9]);
+        let buffer = preview_buffer(&frame).unwrap();
+        assert_eq!((buffer.width(), buffer.height()), (320, 1));
+        assert_eq!(&buffer.as_bytes()[4..8], &[7, 5, 3, 255]);
+    }
 
     #[test]
     fn add_and_remove_filter_through_handlers() {

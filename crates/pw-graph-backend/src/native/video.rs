@@ -3,29 +3,15 @@
 
 use pw_graph_video::{VideoFrame, VideoPixelFormat, VideoSpec};
 use qpw_native::{camera::Camera, display::Display};
-use qpw_video::{Frame, FrameRate, PixelFormat, Transform, VideoSpec as NativeSpec};
+use qpw_video::{FrameBuffer, FrameRate, PixelFormat, Transform, VideoSpec as NativeSpec};
 use std::{ffi::OsStr, io, time::Instant};
 
 fn invalid(error: qpw_video::VideoError) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, error)
 }
 
-fn native_spec(spec: VideoSpec) -> io::Result<NativeSpec> {
-    let format = match spec.format {
-        VideoPixelFormat::Rgbx => PixelFormat::Rgbx,
-        VideoPixelFormat::Bgrx => PixelFormat::Bgrx,
-        VideoPixelFormat::Rgba => PixelFormat::Rgba,
-        VideoPixelFormat::Nv12 => PixelFormat::Nv12,
-        VideoPixelFormat::I420 => PixelFormat::I420,
-    };
-    let fps = FrameRate::new(spec.framerate_num, spec.framerate_den).map_err(invalid)?;
-    NativeSpec::new(spec.width, spec.height, format, fps).map_err(invalid)
-}
-
 struct CaptureBuffer {
-    source: NativeSpec,
-    raw: Vec<u8>,
-    target: NativeSpec,
+    raw: FrameBuffer,
     frame: VideoFrame,
     next_sequence: u64,
 }
@@ -42,18 +28,16 @@ impl CaptureBuffer {
         )
         .map_err(io::Error::other)?;
         Ok(Self {
-            source,
-            raw: vec![0; source.frame_bytes()],
-            target: native_spec(spec)?,
+            raw: FrameBuffer::allocate(source).map_err(io::Error::other)?,
             frame: VideoFrame::allocate(spec).map_err(io::Error::other)?,
             next_sequence: 0,
         })
     }
 
     fn convert(&mut self, captured_at: Instant) -> io::Result<&VideoFrame> {
-        let source = Frame::new(self.source, &self.raw).map_err(invalid)?;
+        let target = self.frame.media_frame().spec();
         Transform::default()
-            .apply(source, self.target, self.frame.bytes_mut())
+            .apply(self.raw.frame(), target, self.frame.bytes_mut())
             .map_err(invalid)?;
         self.frame.set_sequence(self.next_sequence);
         self.next_sequence = self.next_sequence.wrapping_add(1);
@@ -89,7 +73,7 @@ impl CameraSource {
     /// Wait for one frame and timestamp it on receipt, before conversion.
     /// The borrowed pixels remain valid until the next read.
     pub fn read(&mut self) -> io::Result<&VideoFrame> {
-        self.camera.read(&mut self.buffer.raw)?;
+        self.camera.read(self.buffer.raw.bytes_mut())?;
         self.buffer.convert(Instant::now())
     }
 }
@@ -99,13 +83,15 @@ pub struct DisplaySink(Display);
 
 impl DisplaySink {
     pub fn open(spec: VideoSpec) -> io::Result<Self> {
-        Display::open(native_spec(spec)?).map(Self)
+        let target = spec
+            .media_spec()
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        Display::open(target).map(Self)
     }
 
     /// Present immediately. Returns false when the window has closed.
     pub fn show(&mut self, frame: &VideoFrame) -> io::Result<bool> {
-        let view = Frame::new(native_spec(frame.spec())?, frame.bytes()).map_err(invalid)?;
-        self.0.show(view)
+        self.0.show(frame.media_frame())
     }
 }
 
@@ -119,7 +105,7 @@ mod tests {
         let source = NativeSpec::new(2, 1, PixelFormat::Yuyv, fps).unwrap();
         let mut buffer = CaptureBuffer::new(source).unwrap();
         let at = Instant::now();
-        buffer.raw.copy_from_slice(&[16, 128, 235, 128]);
+        buffer.raw.bytes_mut().copy_from_slice(&[16, 128, 235, 128]);
         let frame = buffer.convert(at).unwrap();
         assert_eq!(
             frame.spec(),
@@ -130,7 +116,7 @@ mod tests {
         let pixels = frame.bytes().as_ptr();
 
         let later = at + std::time::Duration::from_millis(34);
-        buffer.raw.copy_from_slice(&[235, 128, 16, 128]);
+        buffer.raw.bytes_mut().copy_from_slice(&[235, 128, 16, 128]);
         let frame = buffer.convert(later).unwrap();
         assert_eq!(frame.bytes().as_ptr(), pixels);
         assert_eq!(frame.bytes(), &[255, 255, 255, 255, 0, 0, 0, 255]);
@@ -147,7 +133,11 @@ mod tests {
             (VideoPixelFormat::I420, PixelFormat::I420),
         ] {
             let graph = VideoSpec::new(4, 2, 60_000, 1_001, format).unwrap();
-            let native = native_spec(graph).unwrap();
+            let frame = VideoFrame::allocate(graph).unwrap();
+            let view = frame.media_frame();
+            let native = graph.media_spec().unwrap();
+            assert_eq!(native, view.spec());
+            assert_eq!(frame.bytes().as_ptr(), view.bytes().as_ptr());
             assert_eq!(native.format(), expected);
             assert_eq!(native.fps(), FrameRate::new(60_000, 1_001).unwrap());
             assert_eq!(native.frame_bytes(), graph.frame_bytes().unwrap());
