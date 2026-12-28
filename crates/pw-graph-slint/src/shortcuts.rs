@@ -158,7 +158,13 @@ pub const SHORTCUTS: &[Shortcut] = &[
         Scope::Canvas,
         false,
     ),
-    s("select-all", "Ctrl+A", "shortcuts.select_all", Scope::Canvas, false),
+    s(
+        "select-all",
+        "Ctrl+A",
+        "shortcuts.select_all",
+        Scope::Canvas,
+        false,
+    ),
     s(
         "select-none",
         "Ctrl+Shift+A",
@@ -173,8 +179,20 @@ pub const SHORTCUTS: &[Shortcut] = &[
         Scope::Canvas,
         false,
     ),
-    s("zoom-fit", "Ctrl+0", "shortcuts.zoom_fit", Scope::Canvas, false),
-    s("zoom-reset", "Ctrl+1", "shortcuts.zoom_reset", Scope::Canvas, false),
+    s(
+        "zoom-fit",
+        "Ctrl+0",
+        "shortcuts.zoom_fit",
+        Scope::Canvas,
+        false,
+    ),
+    s(
+        "zoom-reset",
+        "Ctrl+1",
+        "shortcuts.zoom_reset",
+        Scope::Canvas,
+        false,
+    ),
     s(
         "link-selected",
         "Insert",

@@ -1308,13 +1308,14 @@ fn merger_patterns_resolve_rules_across_recreated_node_names() {
     // upstream's Merger option treats nodes sharing a prefix regex as the
     // same node during the scan.
     let mut patchbay = Patchbay::new("merger");
-    let mut connection = PatchConnection::default();
-    connection.output_node = "Capture-998".into();
-    connection.output_name = "output".into();
-    connection.input_node = "Noise Gate (gate-1)".into();
-    connection.input_name = "input".into();
-    connection.port_type = PortType::Audio;
-    patchbay.connections.push(connection);
+    patchbay.connections.push(PatchConnection {
+        output_node: "Capture-998".into(),
+        output_name: "output".into(),
+        input_node: "Noise Gate (gate-1)".into(),
+        input_name: "input".into(),
+        port_type: PortType::Audio,
+        ..PatchConnection::default()
+    });
 
     // Without merger patterns the exact node name misses.
     assert!(matches!(

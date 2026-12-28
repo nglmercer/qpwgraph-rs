@@ -562,7 +562,11 @@ pub(crate) fn link_selected_nodes(application: &mut Application) {
         pa[0]
             .partial_cmp(&pb[0])
             .unwrap_or(std::cmp::Ordering::Equal)
-            .then(pa[1].partial_cmp(&pb[1]).unwrap_or(std::cmp::Ordering::Equal))
+            .then(
+                pa[1]
+                    .partial_cmp(&pb[1])
+                    .unwrap_or(std::cmp::Ordering::Equal),
+            )
     });
     // Every ordered pair of the selection is a candidate, not just neighbors:
     // upstream's connect-selected links whatever is compatible, so a capture

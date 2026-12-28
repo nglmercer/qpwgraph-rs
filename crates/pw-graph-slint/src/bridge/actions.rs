@@ -249,10 +249,15 @@ pub(crate) fn handle_action(window: &MainWindow, application: &mut Application, 
                 if let Some(node) = application.source.graph().node(node_id) {
                     let index = window.get_node_editor_port_index();
                     let graph = application.source.graph();
-                    let ports: Vec<_> = node.ports.iter().filter_map(|id| graph.port(*id)).collect();
+                    let ports: Vec<_> =
+                        node.ports.iter().filter_map(|id| graph.port(*id)).collect();
                     if let Some(port) = ports.get(index.max(0) as usize) {
-                        let key = format!("{}
-{}", crate::model::node_layout_key(node), port.name);
+                        let key = format!(
+                            "{}
+{}",
+                            crate::model::node_layout_key(node),
+                            port.name
+                        );
                         let custom = application
                             .config
                             .port_custom_names
@@ -810,11 +815,11 @@ fn open_node_appearance(window: &MainWindow, application: &mut Application) {
         .first()
         .and_then(|id| graph.port(*id))
         .and_then(|port| {
-            application
-                .config
-                .port_custom_names
-                .get(&format!("{}
-{}", node_key, port.name))
+            application.config.port_custom_names.get(&format!(
+                "{}
+{}",
+                node_key, port.name
+            ))
         })
         .cloned()
         .unwrap_or_default();
@@ -866,14 +871,13 @@ fn save_node_appearance(window: &MainWindow, application: &mut Application) {
     if port_index >= 0 {
         let node_key = crate::model::node_layout_key(node);
         let graph = application.source.graph();
-        let ports: Vec<_> = node
-            .ports
-            .iter()
-            .filter_map(|id| graph.port(*id))
-            .collect();
+        let ports: Vec<_> = node.ports.iter().filter_map(|id| graph.port(*id)).collect();
         if let Some(port) = ports.get(port_index as usize) {
-            let key = format!("{}
-{}", node_key, port.name);
+            let key = format!(
+                "{}
+{}",
+                node_key, port.name
+            );
             let custom = window.get_node_editor_port_custom_name().trim().to_owned();
             if custom.is_empty() || custom == port.name {
                 application.config.port_custom_names.remove(&key);

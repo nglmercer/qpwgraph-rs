@@ -1128,8 +1128,10 @@ fn select_all_and_invert_cover_only_visible_nodes() {
 #[test]
 fn hidden_node_patterns_drop_matching_nodes_case_insensitively() {
     let graph = graph();
-    let mut config = AppConfig::default();
-    config.hidden_node_patterns = vec!["^sou".into()];
+    let mut config = AppConfig {
+        hidden_node_patterns: vec!["^sou".into()],
+        ..AppConfig::default()
+    };
     let mut state = UiGraphState::from_config(&config);
     let snapshot = state.snapshot(&graph, &config);
     assert_eq!(snapshot.nodes.len(), 1);
