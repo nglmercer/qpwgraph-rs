@@ -636,7 +636,7 @@ fn relay_qr_target_extracts_endpoint_and_pin() {
     assert_eq!(text, "127.0.0.1:48123");
     assert_eq!(pin.as_deref(), Some("123456"));
     let (_, _, pin) =
-        parse_relay_target("qpw-relay://127.0.0.1:48123?pin=abc%26def%3F%25").unwrap();
+        parse_relay_target("qpw-relay://127.0.0.1:48123?pinEncoded=abc%26def%3F%25").unwrap();
     assert_eq!(pin.as_deref(), Some("abc&def?%"));
 }
 

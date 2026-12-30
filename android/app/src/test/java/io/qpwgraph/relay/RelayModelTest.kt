@@ -9,9 +9,10 @@ class RelayModelTest {
     @Test
     fun scanned_pin_decodes_reserved_characters_once() {
         val target = "studio:48123"
-        assertEquals(target to "abc&def?%", parseRelayQr("qpw-relay://$target?pin=abc%26def%3F%25"))
-        assertEquals(target to "abc+def", parseRelayQr("qpw-relay://$target?pin=abc+def"))
-        assertEquals(null, parseRelayQr("qpw-relay://$target?pin=abc%XXdef"))
+        assertEquals(target to "abc&def?%é", parseRelayQr("qpw-relay://$target?pinEncoded=abc%26def%3F%25%C3%A9"))
+        assertEquals(target to "abc%26+def", parseRelayQr("qpw-relay://$target?pin=abc%26+def"))
+        assertEquals(null, parseRelayQr("qpw-relay://$target?pinEncoded=abc%XXdef"))
+        assertEquals(null, parseRelayQr("qpw-relay://$target?pinEncoded=abc%FFdef"))
     }
 
     @Test

@@ -97,7 +97,7 @@ describe("RelayPanel", () => {
       "http://host:12",
       "bad host:12",
       "qpw-relay://host:12?pin=12345",
-      "qpw-relay://host:12?pin=abc%FF123",
+      "qpw-relay://host:12?pinEncoded=abc%FF123",
     ]) {
       await address.setValue(invalid)
       expect(submit.element.disabled).toBe(true)
@@ -110,10 +110,14 @@ describe("RelayPanel", () => {
     expect(connect).toHaveBeenCalledWith("studio.local:48123", "", "emitter")
     await flushPromises()
     await pin.setValue("123456")
-    await address.setValue("qpw-relay://[::1]:48123/?pin=abc%26def%3F%25")
+    await address.setValue("qpw-relay://[::1]:48123/?pinEncoded=abc%26def%3F%25")
     await submit.trigger("click")
     expect(connect).toHaveBeenLastCalledWith("[::1]:48123", "abc&def?%", "emitter")
     expect(address.element.value).toBe("[::1]:48123")
+    await flushPromises()
+    await address.setValue("qpw-relay://studio:48123?pin=abc%26def")
+    await submit.trigger("click")
+    expect(connect).toHaveBeenLastCalledWith("studio:48123", "abc%26def", "emitter")
   })
 
   it("syncs pristine fields and protects unsubmitted edits across snapshots and tabs", async () => {

@@ -20,15 +20,15 @@ export function parseRelayTarget(input: string) {
   } catch {
     return null
   }
-  const encodedPin = qr?.[2]
-    ?.split("&")
-    .find((pair) => pair.startsWith("pin="))
-    ?.slice(4)
+  const field = qr?.[2]?.split("&").find((pair) => /^(pin|pinEncoded)=/.test(pair))
   let pin: string | undefined
-  try {
-    pin = encodedPin === undefined ? undefined : decodeURIComponent(encodedPin).trim()
-  } catch {
-    return null
+  if (field) {
+    const value = field.slice(field.indexOf("=") + 1)
+    try {
+      pin = (field.startsWith("pin=") ? value : decodeURIComponent(value)).trim()
+    } catch {
+      return null
+    }
   }
   if (pin && !validPin(pin)) return null
   return { target, pin }

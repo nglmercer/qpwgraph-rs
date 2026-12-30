@@ -262,18 +262,21 @@ fun parseRelayQr(raw: String): Pair<String, String?>? {
         val parts = rest.split('?', limit = 2)
         val target = parts[0].trimEnd('/')
         if (target.isEmpty()) return null
-        val encodedPin = parts.getOrNull(1)
-            ?.split('&')
-            ?.firstOrNull { it.startsWith("pin=") }
-            ?.removePrefix("pin=")
-        val pin = encodedPin?.let {
+        val field = parts.getOrNull(1)?.split('&')
+            ?.firstOrNull { it.startsWith("pin=") || it.startsWith("pinEncoded=") }
+        val pin = field?.let {
+            val value = it.substringAfter('=')
+            if (it.startsWith("pin=")) return@let value
             try {
-                // A literal '+' in a legacy QR is part of the PIN.
-                URLDecoder.decode(it.replace("+", "%2B"), "UTF-8").trim().ifEmpty { null }
+                val bytes = URLDecoder.decode(value.replace("+", "%2B"), "ISO-8859-1")
+                    .toByteArray(Charsets.ISO_8859_1)
+                bytes.decodeToString(throwOnInvalidSequence = true)
             } catch (_: IllegalArgumentException) {
                 return null
+            } catch (_: java.nio.charset.CharacterCodingException) {
+                return null
             }
-        }
+        }?.trim()?.ifEmpty { null }
         return target to pin
     }
     if (Regex("""^[\w.\-]+:\d+$""").matches(text)) return text to null
