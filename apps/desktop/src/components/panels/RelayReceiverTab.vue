@@ -79,7 +79,6 @@ function meter(value: number) {
           <span class="mb-1 block text-[10px] text-[var(--text-muted)]">{{ app.t("relay.pin") }}</span>
           <input
             v-model="draft.hostPin"
-            inputmode="numeric"
             :disabled="relay.hostActive"
             :aria-invalid="!validHostPin"
             :aria-describedby="validHostPin ? undefined : 'relay-host-pin-error'"

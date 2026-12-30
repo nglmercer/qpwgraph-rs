@@ -21,12 +21,12 @@ export function useConnectionHistory() {
       && link.outputPort === original.outputPort && link.inputPort === original.inputPort)
   }
 
-  async function connect(pair: PortPair) {
+  async function connect(pair: PortPair, patchbayPinned?: boolean) {
     const output = resolve(pair.output)
     const input = resolve(pair.input)
     if (!output || !input || !canConnect(output, input)) throw new Error(app.t("status.easy_connect_no_pairs"))
     if (findLink(pair)) return false
-    if (!await graph.connectPorts(output.id, input.id)) throw new Error(graph.status)
+    if (!await graph.connectPorts(output.id, input.id, patchbayPinned)) throw new Error(graph.status)
     return true
   }
 
@@ -44,14 +44,16 @@ export function useConnectionHistory() {
       return
     }
     const created: PortPair[] = []
-    let removed: PortPair | undefined
+    let removed: { pair: PortPair; patchbayPinned: boolean } | undefined
     try {
       for (const pair of pairs) {
         if (await connect(pair)) created.push(pair)
       }
-      if (original && stillPresent(original.link)) {
-        if (!await graph.disconnectLink(original.link.id)) throw new Error(graph.status)
-        removed = original.pair
+      const link = original && findLink(original.pair)
+      if (original && link?.id === original.link.id && link.mutable) {
+        const patchbayPinned = link.patchbayPinned ?? false
+        if (!await graph.disconnectLink(link.id)) throw new Error(graph.status)
+        removed = { pair: original.pair, patchbayPinned }
       } else if (!created.length) {
         app.notify(app.t("status.easy_connect_existing", { existing: pairs.length }))
       }
@@ -63,12 +65,12 @@ export function useConnectionHistory() {
     app.pushHistory({
       description: app.t("history.connect_ports"),
       undo: async () => {
-        if (removed) await connect(removed)
+        if (removed) await connect(removed.pair, removed.patchbayPinned)
         for (const pair of created) await disconnect(pair)
       },
       redo: async () => {
         for (const pair of created) await connect(pair)
-        if (removed) await disconnect(removed)
+        if (removed) await disconnect(removed.pair)
       },
     })
   }

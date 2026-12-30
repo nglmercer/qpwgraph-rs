@@ -130,12 +130,14 @@ fn demo_connect_disconnect_round_trip() {
             id: 1,
             output_port: "1".into(),
             input_port: "3".into(),
+            patchbay_pinned: None,
         },
         &mut state,
     )
     .unwrap();
     assert_eq!(state.backend.driver().graph().links.len(), 1);
     assert_eq!(state.patchbay.connections.len(), 1);
+    assert!(!state.snapshot().links[0].patchbay_pinned);
     let link = state
         .backend
         .driver()
@@ -155,6 +157,19 @@ fn demo_connect_disconnect_round_trip() {
     .unwrap();
     assert!(state.backend.driver().graph().links.is_empty());
     assert!(state.patchbay.connections.is_empty());
+    process_request(
+        UiRequest::Connect {
+            id: 3,
+            output_port: "1".into(),
+            input_port: "3".into(),
+            patchbay_pinned: Some(true),
+        },
+        &mut state,
+    )
+    .unwrap();
+    let snapshot = state.snapshot();
+    assert!(snapshot.patchbay_rules[0].pinned);
+    assert!(snapshot.links[0].patchbay_pinned);
 }
 
 fn effect_request(id: u64) -> UiRequest {
@@ -365,6 +380,7 @@ fn effect_recorder_and_patchbay_requests_update_snapshot_state() {
             id: 1,
             output_port: "1".into(),
             input_port: "3".into(),
+            patchbay_pinned: None,
         },
         &mut state,
     )
@@ -474,6 +490,7 @@ fn reconciler_recreates_a_saved_link_when_the_node_returns() {
             id: 1,
             output_port: "5".into(),
             input_port: "6".into(),
+            patchbay_pinned: None,
         },
         &mut state,
     )

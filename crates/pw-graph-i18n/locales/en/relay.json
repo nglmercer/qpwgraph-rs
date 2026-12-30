@@ -88,7 +88,7 @@
   "relay.peer_kind_other": "Other device",
   "relay.peer_lost": "Relay host disappeared: {name}",
   "relay.pin": "Pairing PIN",
-  "relay.pin_help": "Six-digit PIN shared with the peer.",
+  "relay.pin_help": "PIN shared with the peer. Use a PIN of at least six bytes.",
   "relay.pin_regenerate": "Generate new PIN",
   "relay.pin_regenerated": "New PIN: {pin}",
   "relay.playback_endpoint": "Playback destination",

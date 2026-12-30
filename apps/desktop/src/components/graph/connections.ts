@@ -9,7 +9,7 @@ export function portRef(port: UiPort): PortRef {
 
 export function canConnect(output: UiPort, input: UiPort) {
   return output.direction === "Source" && input.direction === "Sink" && output.id !== input.id
-    && output.nodeId !== input.nodeId && (output.portType === input.portType
+    && (output.portType === input.portType
       || output.portType === "Unknown" || input.portType === "Unknown")
 }
 
@@ -39,7 +39,7 @@ enum Phase {
 }
 
 function priority(output: UiPort, input: UiPort) {
-  if (!canConnect(output, input)) return -1
+  if (output.nodeId === input.nodeId || !canConnect(output, input)) return -1
   const from = channel(output)
   const to = channel(input)
   const unknown = output.portType === "Unknown" || input.portType === "Unknown"

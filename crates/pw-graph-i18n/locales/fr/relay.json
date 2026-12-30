@@ -88,7 +88,7 @@
   "relay.peer_kind_other": "Autre appareil",
   "relay.peer_lost": "Hôte du relais disparu : {name}",
   "relay.pin": "PIN d’appairage",
-  "relay.pin_help": "PIN à six chiffres partagé avec le pair.",
+  "relay.pin_help": "PIN partagé avec le pair. Utilisez un PIN d’au moins six octets.",
   "relay.pin_regenerate": "Générer nouveau PIN",
   "relay.pin_regenerated": "Nouveau PIN: {pin}",
   "relay.playback_endpoint": "Destination de lecture",

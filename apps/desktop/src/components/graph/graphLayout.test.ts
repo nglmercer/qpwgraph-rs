@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
 import { mockSnapshot } from "@/bridge/mock"
-import { canConnect, connectionPairs } from "./connections"
+import { canConnect, connectionPairs, matchPorts } from "./connections"
 import { cubicPath, distanceToCubic, nodeLayout, pointOnCubic } from "./graphGeometry"
 
 it("reserves exact channels before unlabelled outputs and Unknown types", () => {
@@ -22,12 +22,14 @@ it("reassigns wildcard sinks to keep a constrained channel connected", () => {
   expect(connectionPairs(source, sink)).toEqual([{ output: "1", input: "4" }, { output: "2", input: "3" }])
 })
 
-it("validates direction, node identity and wildcard types", () => {
+it("allows explicit same-node connections while excluding them from automatic matching", () => {
   const [source, sink] = mockSnapshot().nodes
   const output = source.ports[0]
   const input = sink.ports[0]
   expect(canConnect(input, output)).toBe(false)
-  expect(canConnect(output, { ...input, nodeId: source.id })).toBe(false)
+  const localInput = { ...input, nodeId: source.id }
+  expect(canConnect(output, localInput)).toBe(true)
+  expect(matchPorts([output], [localInput])).toEqual([])
   expect(canConnect(output, { ...input, portType: "Video" })).toBe(false)
   expect(canConnect(output, { ...input, portType: "Unknown" })).toBe(true)
 })

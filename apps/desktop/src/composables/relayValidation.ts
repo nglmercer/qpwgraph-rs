@@ -5,7 +5,7 @@ export function validPort(port: string) {
 
 export function validPin(pin: string) {
   // An empty PIN generates a host PIN or uses stored credentials on the client.
-  return pin === "" || /^\d{6}$/.test(pin)
+  return pin === "" || new TextEncoder().encode(pin).length >= 6
 }
 
 export function parseRelayTarget(input: string) {

@@ -52,6 +52,7 @@ pub(super) fn process_request(
         UiRequest::Connect {
             output_port,
             input_port,
+            patchbay_pinned,
             ..
         } => {
             let output = parse_port(&output_port)?;
@@ -66,7 +67,7 @@ pub(super) fn process_request(
                 state.backend.driver().graph(),
                 output,
                 input,
-                false,
+                patchbay_pinned.unwrap_or(false),
             );
             state.save_patchbay();
             state.reconciler.schedule_now(Instant::now());

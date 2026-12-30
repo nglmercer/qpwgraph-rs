@@ -6,7 +6,7 @@ export const requests = [
   {"type":"getNodeDiagnostics","id":2,"node":"example"},
   {"type":"getEffectDiagnostics","id":3,"instanceId":"example"},
   {"type":"getPatchbayDiagnostics","id":4},
-  {"type":"connect","id":5,"outputPort":"example","inputPort":"example"},
+  {"type":"connect","id":5,"outputPort":"example","inputPort":"example","patchbayPinned":true},
   {"type":"disconnect","id":6,"link":"example"},
   {"type":"moveNode","id":7,"node":"example","x":1.5,"y":1.5},
   {"type":"setVolume","id":8,"node":"example","value":1.5},

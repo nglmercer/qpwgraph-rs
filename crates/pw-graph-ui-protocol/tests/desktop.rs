@@ -25,7 +25,7 @@ fn desktop_contract() {
         GetNodeDiagnostics { id: 2, node: "example".into() },
         GetEffectDiagnostics { id: 3, instance_id: "example".into() },
         GetPatchbayDiagnostics { id: 4 },
-        Connect { id: 5, output_port: "example".into(), input_port: "example".into() },
+        Connect { id: 5, output_port: "example".into(), input_port: "example".into(), patchbay_pinned: Some(true) },
         Disconnect { id: 6, link: "example".into() },
         MoveNode { id: 7, node: "example".into(), x: 1.5, y: 1.5 },
         SetVolume { id: 8, node: "example".into(), value: 1.5 },

@@ -168,13 +168,41 @@ it("reroutes only mutable live links and undoes the replacement as one change", 
   await nextTick()
   expect(wrapper.find(pending).exists()).toBe(false)
   await graph.connectPorts("1", "3")
+  await graph.setPatchbayRulePinned(0, true)
   await nextTick()
   await pointer(wrapper.get("path").element, "pointerdown", atInput)
   await pointer(wrapper.get('[title="playback_FR"]').element, "pointerup")
   await flushPromises()
   expect(graph.links).toMatchObject([{ outputPort: "1", inputPort: "4" }])
   await app.undo()
-  expect(graph.links).toMatchObject([{ outputPort: "1", inputPort: "3" }])
+  expect(graph.links).toMatchObject([{ outputPort: "1", inputPort: "3", patchbayPinned: true }])
+  expect(graph.snapshot.patchbayRules).toMatchObject([{ inputPort: "playback_FL", pinned: true }])
+  await app.redo()
+  expect(graph.links).toMatchObject([{ outputPort: "1", inputPort: "4" }])
+})
+
+it("allows connecting distinct ports on the same node manually in advanced mode", async () => {
+  const { graph, app, wrapper } = await canvas()
+  await graph.createEffect(graph.snapshot.effectDescriptors[0].id)
+  await nextTick()
+  const effect = graph.snapshot.effectInstances[0]
+  const ports = graph.nodeById(effect.nodeId)!.ports
+  const output = ports.find(port => port.direction === "Source")!
+  const input = ports.find(port => port.direction === "Sink")!
+  const node = wrapper.get(`[data-graph-node="${effect.nodeId}"]`)
+  app.connectMode = "easy"
+  await nextTick()
+  await pointer(node.get(`[title="${output.name}"]`).element, "pointerdown")
+  await pointer(node.get(`[title="${input.name}"]`).element, "pointerup")
+  expect(graph.links).toHaveLength(0)
+  app.connectMode = "advanced"
+  await nextTick()
+  await pointer(node.get(`[title="${output.name}"]`).element, "pointerdown")
+  await pointer(node.get(`[title="${input.name}"]`).element, "pointerup")
+  await flushPromises()
+  expect(graph.links).toMatchObject([{ outputPort: output.id, inputPort: input.id }])
+  await app.undo()
+  expect(graph.links).toHaveLength(0)
 })
 
 it("restores the original volume and mute values on undo", async () => {

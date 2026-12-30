@@ -66,7 +66,6 @@ const invalidTarget = computed(() => Boolean(draft.target.trim()) && !parsedTarg
           <span class="mb-1 block text-[10px] text-[var(--text-muted)]">{{ app.t("relay.pin") }}</span>
           <input
             v-model="draft.clientPin"
-            inputmode="numeric"
             :aria-invalid="!validClientPin"
             :aria-describedby="validClientPin ? undefined : 'relay-client-pin-error'"
             class="h-9 w-full rounded border border-[var(--border)] bg-[var(--field)] px-3 text-[12px] text-[var(--text)]"

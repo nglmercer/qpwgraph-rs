@@ -57,6 +57,7 @@ export interface UiLink {
   outputPort: string
   inputPort: string
   mutable: boolean
+  patchbayPinned?: boolean
 }
 
 export interface UiEffectParameter {

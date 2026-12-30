@@ -91,14 +91,27 @@ impl ServiceState {
                 }
             })
             .collect();
+        let has_pinned_rules = patchbay.connections.iter().any(|rule| rule.pinned);
         let links = graph
             .links
             .values()
-            .map(|link| UiLink {
-                id: link.id.0.to_string(),
-                output_port: link.output_port.0.to_string(),
-                input_port: link.input_port.0.to_string(),
-                mutable: driver.is_link_mutable(link.id),
+            .map(|link| {
+                let mutable = driver.is_link_mutable(link.id);
+                let patchbay_pinned = mutable
+                    && has_pinned_rules
+                    && graph
+                        .port_key(link.output_port)
+                        .zip(graph.port_key(link.input_port))
+                        .is_some_and(|(output, input)| {
+                            patchbay.is_connection_pinned(&output, &input)
+                        });
+                UiLink {
+                    id: link.id.0.to_string(),
+                    output_port: link.output_port.0.to_string(),
+                    input_port: link.input_port.0.to_string(),
+                    mutable,
+                    patchbay_pinned,
+                }
             })
             .collect();
         let effect_descriptors = driver

@@ -52,9 +52,9 @@ describe("RelayPanel", () => {
     await name.setValue("   ")
     expect(host.element.disabled).toBe(true)
     await name.setValue(" Mixer ")
-    await pin.setValue("12345x")
+    await pin.setValue("12345")
     expect(host.element.disabled).toBe(true)
-    await pin.setValue("001234")
+    await pin.setValue("00123456")
     expect(port.attributes("inputmode")).toBe("numeric")
     for (const invalid of ["", " ", "-1", "0.5", "3e4", "65536", "99999"]) {
       await port.setValue(invalid)
@@ -68,7 +68,7 @@ describe("RelayPanel", () => {
     await host.trigger("click")
     expect(start).toHaveBeenCalledWith({
       deviceName: "Mixer",
-      pin: "001234",
+      pin: "00123456",
       port: 65535,
       codec: "pcm",
       frameMs: 20,
@@ -97,7 +97,6 @@ describe("RelayPanel", () => {
       "http://host:12",
       "bad host:12",
       "qpw-relay://host:12?pin=12345",
-      "qpw-relay://host:12?pin=123456?",
     ]) {
       await address.setValue(invalid)
       expect(submit.element.disabled).toBe(true)
@@ -110,9 +109,9 @@ describe("RelayPanel", () => {
     expect(connect).toHaveBeenCalledWith("studio.local:48123", "", "emitter")
     await flushPromises()
     await pin.setValue("123456")
-    await address.setValue("qpw-relay://[::1]:48123/?pin=001234")
+    await address.setValue("qpw-relay://[::1]:48123/?pin=001234abc")
     await submit.trigger("click")
-    expect(connect).toHaveBeenLastCalledWith("[::1]:48123", "001234", "emitter")
+    expect(connect).toHaveBeenLastCalledWith("[::1]:48123", "001234abc", "emitter")
     expect(address.element.value).toBe("[::1]:48123")
   })
 

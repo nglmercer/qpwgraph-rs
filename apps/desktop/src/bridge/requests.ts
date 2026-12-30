@@ -6,7 +6,7 @@ export type UiRequest =
   | { type: "getNodeDiagnostics"; id: number; node: string }
   | { type: "getEffectDiagnostics"; id: number; instanceId: string }
   | { type: "getPatchbayDiagnostics"; id: number }
-  | { type: "connect"; id: number; outputPort: string; inputPort: string }
+  | { type: "connect"; id: number; outputPort: string; inputPort: string; patchbayPinned?: boolean | null }
   | { type: "disconnect"; id: number; link: string }
   | { type: "moveNode"; id: number; node: string; x: number; y: number }
   | { type: "setVolume"; id: number; node: string; value: number }

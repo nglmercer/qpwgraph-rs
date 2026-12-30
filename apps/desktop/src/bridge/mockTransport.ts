@@ -334,10 +334,13 @@ export class MockTransport {
     switch (type) {
       case "connect": {
         const pair = { outputPort: readString(p.outputPort), inputPort: readString(p.inputPort) }
-        const rule = this.rule(pair, rules.length, graph.settings.patchbayAutoPin)
+        const pinned = readBoolean(p.patchbayPinned ?? graph.settings.patchbayAutoPin)
+        const rule = this.rule(pair, rules.length, pinned)
         check(!graph.links.some((link) => samePorts(link, pair)), "Duplicate connection")
         graph.links.push({ ...pair, id: String(this.nextId++), mutable: true })
-        if (!rules.some((item) => samePorts(this.endpoints(item), pair))) rules.push(rule)
+        const saved = rules.find((item) => samePorts(this.endpoints(item), pair))
+        if (saved) saved.pinned ||= pinned
+        else rules.push(rule)
         break
       }
       case "disconnect": {
@@ -433,6 +436,9 @@ export class MockTransport {
         rule.statusKey = "satisfied"
       }
     })
+    for (const link of graph.links) {
+      link.patchbayPinned = link.mutable && graph.patchbayRules.some((rule, index) => rule.pinned && samePorts(pairs[index], link))
+    }
     if (graph.patchbayActivated && graph.settings.patchbayExclusive && !report.warnings.length) {
       const before = graph.links.length
       graph.links = graph.links.filter((link) => !link.mutable || pairs.some((pair) => samePorts(pair, link)))

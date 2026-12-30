@@ -88,7 +88,7 @@
   "relay.peer_kind_other": "Otro dispositivo",
   "relay.peer_lost": "Host del relé desaparecido: {name}",
   "relay.pin": "PIN de emparejamiento",
-  "relay.pin_help": "PIN de seis dígitos compartido con el par.",
+  "relay.pin_help": "PIN compartido con el par. Usa un PIN de al menos seis bytes.",
   "relay.pin_regenerate": "Generar nuevo PIN",
   "relay.pin_regenerated": "Nuevo PIN: {pin}",
   "relay.playback_endpoint": "Destino de reproducción",

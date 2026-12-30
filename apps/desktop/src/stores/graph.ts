@@ -26,7 +26,7 @@ export const useGraphStore = defineStore("graph", () => {
     }
   }
 
-  async function connectPorts(outputPort: string, inputPort: string) {
+  async function connectPorts(outputPort: string, inputPort: string, patchbayPinned?: boolean) {
     if (session.links.some((link) => link.outputPort === outputPort && link.inputPort === inputPort)) return true
     const output = session.portById(outputPort)
     const input = session.portById(inputPort)
@@ -34,7 +34,7 @@ export const useGraphStore = defineStore("graph", () => {
       session.report("Cannot connect these ports")
       return false
     }
-    return attempt(() => rpc("connect", { outputPort, inputPort }))
+    return attempt(() => rpc("connect", { outputPort, inputPort, patchbayPinned }))
   }
 
   async function disconnectLink(link: string) {
