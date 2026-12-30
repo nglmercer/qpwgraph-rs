@@ -1,0 +1,220 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from "vitest"
+import { createPinia } from "pinia"
+import { nextTick } from "vue"
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils"
+import { useGraphStore } from "@/stores/graph"
+import { useAppStore } from "@/stores/app"
+import GraphCanvas from "./GraphCanvas.vue"
+import Minimap from "./Minimap.vue"
+
+enableAutoUnmount(afterEach)
+afterEach(() => {
+  vi.unstubAllGlobals()
+  document.body.replaceChildren()
+})
+
+async function canvas() {
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private callback: (entries: { contentRect: { width: number; height: number } }[]) => void) {}
+    observe() {
+      this.callback([{ contentRect: { width: 1000, height: 800 } }])
+    }
+    disconnect() {}
+  })
+  const pinia = createPinia()
+  const graph = useGraphStore(pinia)
+  const app = useAppStore(pinia)
+  const wrapper = mount(GraphCanvas, { attachTo: document.body, global: { plugins: [pinia] } })
+  await nextTick()
+  return { graph, app, wrapper }
+}
+
+async function pointer(target: EventTarget, type: string, options: MouseEventInit = {}, id = 1) {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, ...options })
+  Object.defineProperty(event, "pointerId", { value: id })
+  target.dispatchEvent(event)
+  await nextTick()
+}
+
+const source = '[title="capture_FL"]'
+const sink = '[title="playback_FL"]'
+const pending = 'path[stroke-dasharray]'
+
+it("uses snapshot appearance and moves both SVG paths to hidden header anchors", async () => {
+  const { wrapper, graph, app } = await canvas()
+  graph.snapshot.links = [{ id: "a", outputPort: "1", inputPort: "3", mutable: true }]
+  Object.assign(graph.nodes[0], { collapsed: true, customName: "Monitor", customColor: "#ffffff" })
+  await nextTick()
+  expect(wrapper.text()).toContain("Monitor")
+  expect(wrapper.find(source).exists()).toBe(false)
+  const paths = wrapper.findAll("path")
+  expect(paths).toHaveLength(2)
+  expect(paths[0].attributes("d")).toEqual(paths[1].attributes("d"))
+  expect(paths[0].attributes("d")).toMatch(/^M 313.5 121 /)
+  app.thumbnailView = true
+  await nextTick()
+  expect(wrapper.get("path").attributes("d")).toMatch(/530.5 121$/)
+  app.searchText = "monitor"
+  await nextTick()
+  expect(wrapper.find("path").exists()).toBe(false)
+})
+
+it("ignores other pointer IDs and cancels the local connection when its port disappears", async () => {
+  const { wrapper, graph } = await canvas()
+  await pointer(wrapper.get(source).element, "pointerdown")
+  await pointer(wrapper.get(sink).element, "pointerup", {}, 2)
+  expect(wrapper.find(pending).exists()).toBe(true)
+  graph.snapshot.nodes[0].ports.shift()
+  await nextTick()
+  expect(wrapper.find(pending).exists()).toBe(false)
+  expect(wrapper.classes()).not.toContain("cursor-crosshair")
+  expect(graph.links).toHaveLength(0)
+})
+
+it("connects Unknown to audio in advanced mode and retains history after failed undo", async () => {
+  const { wrapper, graph, app } = await canvas()
+  graph.nodes[0].ports[0].portType = "Unknown"
+  await pointer(wrapper.get(sink).element, "pointerdown")
+  await pointer(wrapper.get(source).element, "pointerup")
+  await flushPromises()
+  expect(graph.links).toMatchObject([{ outputPort: "1", inputPort: "3" }])
+  expect(app.undoStack).toHaveLength(1)
+  vi.spyOn(graph, "disconnectLink").mockResolvedValueOnce(false)
+  await app.undo()
+  expect(app.undoStack).toHaveLength(1)
+  await app.undo()
+  expect(graph.links).toHaveLength(0)
+  await app.redo()
+  expect(graph.links).toHaveLength(1)
+})
+
+it("records only successful links from a partial easy drop", async () => {
+  const { wrapper, graph, app } = await canvas()
+  app.connectMode = "easy"
+  await nextTick()
+  const notifyError = vi.fn()
+  Object.assign(app, { notifyError })
+  vi.spyOn(graph, "connectPorts").mockImplementation(async (outputPort, inputPort) => {
+    if (outputPort === "2") return false
+    graph.snapshot.links.push({ id: "a", outputPort, inputPort, mutable: true })
+    return true
+  })
+  await pointer(wrapper.get('[data-graph-node="1"]').element, "pointerdown")
+  await pointer(wrapper.get('[data-graph-node="2"]').element, "pointerup")
+  await flushPromises()
+  expect(notifyError).toHaveBeenCalledOnce()
+  expect(graph.links).toHaveLength(1)
+  await app.undo()
+  expect(graph.links).toHaveLength(0)
+  await app.redo()
+  expect(graph.connectPorts).toHaveBeenCalledTimes(3)
+})
+
+it("finishes node drags in capture phase over a port and cancels on blur", async () => {
+  const { wrapper, graph, app } = await canvas()
+  const header = wrapper.get("header").element
+  const record = vi.spyOn(app, "recordNodeMoves").mockResolvedValue(1)
+  await pointer(header, "pointerdown")
+  await pointer(wrapper.get(sink).element, "pointerup", { clientX: 50, clientY: 25 })
+  expect(record).toHaveBeenCalledWith([{ id: "1", x: 80, y: 100 }], [{ id: "1", x: 130, y: 125 }], expect.any(Function))
+  await pointer(header, "pointerdown")
+  window.dispatchEvent(new Event("blur"))
+  await pointer(window, "pointerup", { clientX: 80 })
+  expect(record).toHaveBeenCalledOnce()
+  expect(graph.links).toHaveLength(0)
+})
+
+it("routes wheel, additive selection and captured minimap movement through store actions", async () => {
+  const { wrapper, graph, app } = await canvas()
+  const panBy = vi.fn()
+  const setPan = vi.fn()
+  const setNodes = vi.fn()
+  Object.assign(graph, { panBy, setPan, setNodes })
+  await wrapper.trigger("wheel", { deltaX: 10, deltaY: 30 })
+  expect(panBy).toHaveBeenCalledWith(-10, -30)
+  graph.selectNode(graph.nodes[3])
+  await pointer(wrapper.element, "pointerdown", { shiftKey: true })
+  await pointer(window, "pointerup", { clientX: 180, clientY: 200 })
+  expect(setNodes).toHaveBeenCalledWith(new Set(["4", "1"]))
+  app.showMinimap = true
+  await nextTick()
+  const mini = wrapper.getComponent(Minimap).element
+  const capture = vi.fn()
+  Object.assign(mini, { setPointerCapture: capture, hasPointerCapture: () => true })
+  await pointer(mini, "pointerdown")
+  await pointer(mini, "pointermove", { buttons: 1, clientX: 200 })
+  expect(capture).toHaveBeenCalledWith(1)
+  expect(setPan).toHaveBeenCalledTimes(2)
+})
+
+it("reroutes only mutable live links and undoes the replacement as one change", async () => {
+  const { graph, app, wrapper } = await canvas()
+  const original = { id: "original", outputPort: "1", inputPort: "3", mutable: true }
+  graph.snapshot.links = [original]
+  await nextTick()
+  const atInput = { clientX: graph.panX + 531, clientY: graph.panY + 199 }
+  await pointer(wrapper.get("path").element, "pointerdown", atInput)
+  expect(wrapper.find(pending).exists()).toBe(true)
+  graph.snapshot.links = []
+  await nextTick()
+  expect(wrapper.find(pending).exists()).toBe(false)
+  graph.snapshot.links = [original]
+  await nextTick()
+  await pointer(wrapper.get("path").element, "pointerdown", atInput)
+  await pointer(wrapper.get('[title="playback_FR"]').element, "pointerup")
+  await flushPromises()
+  expect(graph.links).toMatchObject([{ outputPort: "1", inputPort: "4" }])
+  await app.undo()
+  expect(graph.links).toMatchObject([{ outputPort: "1", inputPort: "3" }])
+})
+
+it("passes volume and mute changes with their original values to withHistory", async () => {
+  const { graph, app, wrapper } = await canvas()
+  const withHistory = vi.fn(async (entry: Parameters<typeof app.pushHistory>[0]) => {
+    await entry.redo()
+    app.pushHistory(entry)
+  })
+  Object.assign(app, { withHistory })
+  await wrapper.get("input").setValue("0.5")
+  await wrapper.get('img[alt="mute"]').trigger("click")
+  await flushPromises()
+  expect(withHistory).toHaveBeenCalledTimes(2)
+  expect(graph.nodes[0].audio).toMatchObject({ volume: 0.5, muted: true })
+  await app.undo()
+  await app.undo()
+  expect(graph.nodes[0].audio).toMatchObject({ volume: 1, muted: false })
+})
+
+it("requires connect-through for advanced body drops and creates only the first pair", async () => {
+  const { graph, app, wrapper } = await canvas()
+  const target = wrapper.get('[data-graph-node="2"]').element
+  await pointer(wrapper.get(source).element, "pointerdown")
+  await pointer(target, "pointerup")
+  expect(graph.links).toHaveLength(0)
+  app.connectThrough = true
+  await pointer(wrapper.get(source).element, "pointerdown")
+  await pointer(target, "pointerup")
+  await flushPromises()
+  expect(graph.links).toMatchObject([{ outputPort: "1", inputPort: "3" }])
+})
+
+it("coalesces moves, renders the last offset and discards a cancelled frame", async () => {
+  const { wrapper, app } = await canvas()
+  const request = vi.fn((_callback: FrameRequestCallback) => 5)
+  const cancel = vi.fn()
+  vi.stubGlobal("requestAnimationFrame", request)
+  vi.stubGlobal("cancelAnimationFrame", cancel)
+  await pointer(wrapper.get("header").element, "pointerdown")
+  await pointer(window, "pointermove", { buttons: 1, clientX: 20 })
+  await pointer(window, "pointermove", { buttons: 1, clientX: 45 })
+  expect(request).toHaveBeenCalledOnce()
+  request.mock.calls[0][0](0)
+  await nextTick()
+  expect(wrapper.get("article").attributes("style")).toContain("translate(125px, 100px)")
+  await pointer(window, "pointermove", { buttons: 1, clientX: 50 })
+  await pointer(window, "pointercancel")
+  expect(cancel).toHaveBeenCalledWith(5)
+  expect(wrapper.get("article").attributes("style")).toContain("translate(80px, 100px)")
+  expect(app.undoStack).toHaveLength(0)
+})
