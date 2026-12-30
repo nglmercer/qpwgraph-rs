@@ -14,6 +14,7 @@ mod diagnostics;
 mod patchbay;
 mod relay;
 mod requests;
+mod restore;
 mod runtime;
 mod settings;
 mod snapshot;
@@ -67,6 +68,7 @@ struct RelayState {
 
 pub(crate) struct ServiceState {
     backend: DesktopBackend,
+    restoring: BTreeSet<pw_graph_backend::EffectTicket>,
     patchbay: Patchbay,
     patchbay_path: Option<std::path::PathBuf>,
     reconciler: PatchbayReconciler,
@@ -104,6 +106,7 @@ impl ServiceState {
         reconciler.schedule_now(Instant::now());
         let mut service = Self {
             backend,
+            restoring: BTreeSet::new(),
             patchbay,
             patchbay_path,
             reconciler,
@@ -120,6 +123,7 @@ impl ServiceState {
             last_meter_broadcast: Instant::now(),
             relay: RelayState::default(),
         };
+        restore::startup(&mut service);
         if service.backend.driver().relay_available() {
             if let Err(error) = relay::apply_relay_preferences(&mut service) {
                 eprintln!("could not apply relay route preferences: {error}");

@@ -803,3 +803,82 @@ fn cancel_relay_connect_clears_attempt_and_pending_retry() {
     assert!(state.relay.reconnect_pending.is_none());
     assert!(state.relay.manual_disconnects.contains(&77));
 }
+
+#[test]
+fn startup_layout_recovers_stable_keys_and_prefers_explicit_ids() {
+    let mut state = test_state();
+    let graph = state.backend.driver().graph();
+    let node = graph.nodes.values().next().unwrap();
+    let key = pw_graph_config::node_layout_key(node);
+    state
+        .config
+        .node_positions_by_name
+        .insert(key, [71.0, 42.0]);
+    assert_eq!(
+        super::restore::positions(graph, &state.config)[&node.id],
+        [71.0, 42.0]
+    );
+    state
+        .config
+        .node_positions
+        .insert(node.id.0.to_string(), [12.0, 34.0]);
+    assert_eq!(
+        super::restore::positions(graph, &state.config)[&node.id],
+        [12.0, 34.0]
+    );
+}
+
+#[test]
+fn saving_another_take_preserves_the_previous_recording() {
+    let dir = std::env::temp_dir().join(format!("qpwgraph-takes-{}", std::process::id()));
+    let config = pw_graph_config::AppConfig {
+        recording_dir: Some(dir.clone()),
+        recording_filename_template: "take".to_string(),
+        ..Default::default()
+    };
+    let first = super::requests::recording_destination(&config).unwrap();
+    assert_eq!(first.parent(), Some(dir.as_path()));
+    std::fs::write(&first, b"first take").unwrap();
+    let second = super::requests::recording_destination(&config).unwrap();
+    assert_ne!(first, second);
+    assert_eq!(std::fs::read(&first).unwrap(), b"first take");
+    std::fs::remove_file(first).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn restored_effects_finish_without_an_interactive_request() {
+    let mut state = test_state();
+    let _ = finish_demo_effect(&mut state, false);
+    let effect = state.backend.driver().effect_instances().remove(0);
+    let mut restored = test_state();
+    restored
+        .config
+        .effects
+        .push(pw_graph_config::PersistedEffect {
+            instance: effect.config.clone(),
+            source: None,
+            destination: None,
+            position: [120.0, 255.0],
+        });
+    super::restore::effects(&mut restored);
+    assert_eq!(restored.restoring.len(), 1);
+    let mut peers = Vec::new();
+    let mut pending = Default::default();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !restored.restoring.is_empty() && Instant::now() < deadline {
+        runtime::refresh(&mut restored, &mut peers, &mut pending);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(restored.restoring.is_empty());
+    let restored_effects = restored.backend.driver().effect_instances();
+    assert_eq!(restored_effects.len(), 1);
+    assert_eq!(
+        restored_effects[0].config.instance_id,
+        effect.config.instance_id
+    );
+    assert_eq!(
+        restored.backend.driver().graph().nodes[&restored_effects[0].node_id].position,
+        [120.0, 255.0]
+    );
+}

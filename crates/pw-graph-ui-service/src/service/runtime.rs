@@ -90,14 +90,19 @@ fn broadcast_snapshot(peers: &mut Peers, snapshot: &UiSnapshot) {
 
 fn poll_effects(
     driver: &mut dyn ApplicationDriver,
+    restoring: &mut BTreeSet<EffectTicket>,
     pending: &mut PendingEffects,
 ) -> Vec<(u64, Sender<String>)> {
-    if pending.is_empty() {
+    if pending.is_empty() && restoring.is_empty() {
         return Vec::new();
     }
     let events = match driver.poll_effect_events() {
         Ok(events) => events,
         Err(error) => {
+            for ticket in std::mem::take(restoring) {
+                let _ = driver.cancel_effect(ticket);
+            }
+            eprintln!("effect polling failed: {error}");
             for (ticket, (id, reply)) in std::mem::take(pending) {
                 let _ = driver.cancel_effect(ticket);
                 send_failure(id, reply, &error.to_string());
@@ -113,6 +118,12 @@ fn poll_effects(
             EffectEvent::Failed { ticket, error } => (ticket, Some(error)),
             EffectEvent::Cancelled { ticket } => (ticket, Some("effect creation cancelled".into())),
         };
+        if restoring.remove(&ticket) {
+            if let Some(error) = error {
+                eprintln!("could not restore effect: {error}");
+            }
+            continue;
+        }
         let Some((id, reply)) = pending.remove(&ticket) else {
             continue;
         };
@@ -128,7 +139,8 @@ fn poll_effects(
 pub(super) fn refresh(state: &mut ServiceState, peers: &mut Peers, pending: &mut PendingEffects) {
     let now = Instant::now();
     let before = topology_fingerprint(state.backend.driver().graph());
-    let ready = poll_effects(state.backend.driver_mut(), pending);
+    let was_restoring = !state.restoring.is_empty();
+    let ready = poll_effects(state.backend.driver_mut(), &mut state.restoring, pending);
     if let Err(error) = state.backend.driver_mut().refresh_if_needed() {
         eprintln!("backend refresh failed: {error}");
     }
@@ -138,12 +150,26 @@ pub(super) fn refresh(state: &mut ServiceState, peers: &mut Peers, pending: &mut
         state.reconciler.mark_dirty(now);
     }
 
-    let reconcile_result = if state.patchbay_activated {
+    // Startup effects publish their ports asynchronously. Reconnect only
+    // their saved routes when the full patchbay is switched off.
+    if was_restoring && state.restoring.is_empty() {
+        if state.patchbay_activated {
+            state.reconciler.schedule_now(now);
+        } else if let Err(error) =
+            state
+                .patchbay
+                .effect_connections()
+                .activate(state.backend.driver_mut(), false, false)
+        {
+            eprintln!("could not restore effect routes: {error}");
+        }
+    }
+    let reconcile_result = if state.patchbay_activated && state.restoring.is_empty() {
         state.reconciler.reconcile_if_due(
             &state.patchbay,
             state.backend.driver_mut(),
-            false,
-            false,
+            state.config.patchbay_exclusive,
+            state.config.patchbay_auto_disconnect,
             now,
             state.graph_generation,
         )

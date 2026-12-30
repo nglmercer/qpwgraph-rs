@@ -34,7 +34,7 @@ pub(super) fn load_patchbay(
         .cloned()
         .or_else(|| config.patchbay_path.clone())
         .unwrap_or(default_file);
-    let patchbay = match Patchbay::load_from(&path) {
+    let mut patchbay = match Patchbay::load_from(&path) {
         Ok(patchbay) => patchbay,
         Err(error) if path.exists() => {
             eprintln!(
@@ -45,6 +45,7 @@ pub(super) fn load_patchbay(
         }
         Err(_) => Patchbay::new("default"),
     };
+    patchbay.set_merger_patterns(config.merger_node_patterns.clone());
     (patchbay, path)
 }
 
@@ -173,6 +174,9 @@ pub(super) fn load_file(state: &mut ServiceState, path: Option<String>) -> Resul
         return Err("demo patchbay has no file backing".to_owned());
     };
     state.patchbay = Patchbay::load_from(&path).map_err(|error| error.to_string())?;
+    state
+        .patchbay
+        .set_merger_patterns(state.config.merger_node_patterns.clone());
     if explicit_path.is_some() {
         select_patchbay_path(state, path);
         state.save_config()?;
@@ -187,6 +191,9 @@ pub(super) fn load_profile(state: &mut ServiceState, name: &str) -> Result<(), S
     };
     let patchbay = Patchbay::load_from(&path).map_err(|error| error.to_string())?;
     state.patchbay = patchbay;
+    state
+        .patchbay
+        .set_merger_patterns(state.config.merger_node_patterns.clone());
     state.patchbay_path = Some(path);
     state.config.active_patchbay_profile = name.trim().to_owned();
     state.reconciler.schedule_now(Instant::now());
