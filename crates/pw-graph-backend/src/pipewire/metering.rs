@@ -50,6 +50,7 @@ pub(super) struct MeterCallbackState {
 }
 
 pub(super) struct MeterHandle {
+    channels: u32,
     pub(super) _stream: pw::stream::Stream,
     pub(super) _listener: pw::stream::StreamListener<MeterCallbackState>,
     pub(super) shared: Arc<MeterReadingState>,
@@ -180,7 +181,10 @@ impl PipewireDriver {
     }
 
     pub(super) fn apply_meter_set_locked(&mut self, wanted: BTreeSet<NodeId>) {
-        self.meters.retain(|node_id, _| wanted.contains(node_id));
+        // A device can switch profiles without changing its node ID.
+        self.meters.retain(|node_id, meter| {
+            wanted.contains(node_id) && meter.channels == meter_channels(&self.graph, *node_id)
+        });
 
         let missing: Vec<(NodeId, NodeRecord)> = {
             let state = self.state.lock().unwrap();
@@ -279,7 +283,8 @@ impl PipewireDriver {
             .register()
             .map_err(|error| native_error("PipeWire audio meter listener", error))?;
 
-        let pod_bytes = audio_format_pod(meter_channels(&self.graph, node_id))?;
+        let channels = meter_channels(&self.graph, node_id);
+        let pod_bytes = audio_format_pod(channels)?;
         let pod = Pod::from_bytes(&pod_bytes).ok_or_else(|| {
             BackendError::Native("could not serialize PipeWire audio meter format".into())
         })?;
@@ -297,6 +302,7 @@ impl PipewireDriver {
             .map_err(|error| native_error("PipeWire audio meter stream connection", error))?;
 
         Ok(MeterHandle {
+            channels,
             _stream: stream,
             _listener: listener,
             shared,
