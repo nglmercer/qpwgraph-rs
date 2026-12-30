@@ -214,6 +214,8 @@ impl PipewireDriver {
             .serial
             .map(|serial| serial.to_string())
             .unwrap_or_else(|| record.name.clone());
+        // WirePlumber 0.4 resolves node.target by global ID and ignores target.object.
+        let legacy_target = native_node_id(node_id).to_string();
         let stream_name = format!("{METER_NODE_PREFIX} {}", node_id.0);
         let description = format!("Level meter: {}", record.name);
         let mut properties = pw::properties::properties! {
@@ -235,6 +237,8 @@ impl PipewireDriver {
             "node.dont-reconnect" => "true",
             "stream.dont-remix" => "true",
             "target.object" => target.as_str(),
+            "node.target" => legacy_target.as_str(),
+            "node.dont-fallback" => "true",
         };
         // A capture stream aimed at a sink must be told to read that sink's
         // monitor ports. Otherwise the session manager treats it as an ordinary
@@ -275,7 +279,7 @@ impl PipewireDriver {
             .register()
             .map_err(|error| native_error("PipeWire audio meter listener", error))?;
 
-        let pod_bytes = audio_format_pod()?;
+        let pod_bytes = audio_format_pod(meter_channels(&self.graph, node_id))?;
         let pod = Pod::from_bytes(&pod_bytes).ok_or_else(|| {
             BackendError::Native("could not serialize PipeWire audio meter format".into())
         })?;
@@ -300,11 +304,31 @@ impl PipewireDriver {
     }
 }
 
-fn audio_format_pod() -> BackendResult<Vec<u8>> {
-    // Rate and channel count are deliberately left unset: a zeroed field is
-    // omitted from the pod, so the daemon negotiates the node's own values
-    // instead of asking it to resample or reconfigure for the meter.
+// WirePlumber needs a nonzero channel count to configure the capture adapter.
+// Count the monitor outputs once, falling back to playback inputs on sinks
+// whose monitor ports are not yet published.
+fn meter_channels(graph: &Graph, node_id: NodeId) -> u32 {
+    let mut outputs = 0;
+    let mut inputs = 0;
+    if let Some(node) = graph.node(node_id) {
+        for port in node.ports.iter().filter_map(|id| graph.port(*id)) {
+            if port.port_type != PortType::Audio {
+                continue;
+            }
+            if port.direction.is_source() {
+                outputs += 1;
+            } else {
+                inputs += 1;
+            }
+        }
+    }
+    let channels = if outputs > 0 { outputs } else { inputs };
+    channels.clamp(1, 64)
+}
+
+fn audio_format_pod(channels: u32) -> BackendResult<Vec<u8>> {
     let mut audio_info = AudioInfoRaw::new();
+    audio_info.set_channels(channels);
     audio_info.set_format(AudioFormat::F32LE);
     let object = pw::spa::pod::Object {
         type_: pw::spa::utils::SpaTypes::ObjectParamFormat.as_raw(),
@@ -346,6 +370,7 @@ mod tests {
                 PortType::Audio,
             ))
             .unwrap();
+        assert_eq!(meter_channels(&graph, id), 1);
         assert!(!can_meter(&graph, &state, id));
         state.nodes.entry(7).or_default().media_class = "Audio/Sink".into();
         assert!(can_meter(&graph, &state, id));
@@ -360,5 +385,18 @@ mod tests {
             ))
             .unwrap();
         assert!(can_meter(&graph, &state, id));
+        graph
+            .add_port(Port::new(
+                PortId(4),
+                id,
+                "right",
+                Direction::Source,
+                PortType::Audio,
+            ))
+            .unwrap();
+        let bytes = audio_format_pod(meter_channels(&graph, id)).unwrap();
+        let mut format = AudioInfoRaw::new();
+        format.parse(Pod::from_bytes(&bytes).unwrap()).unwrap();
+        assert_eq!(format.channels(), 2);
     }
 }

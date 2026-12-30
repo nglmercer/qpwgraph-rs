@@ -625,6 +625,7 @@ fn snapshot_embeds_backend_audio_meter_levels() {
         .iter()
         .find(|node| node.id == "1")
         .unwrap();
+    assert!(node.audio.meter_available);
     assert_eq!(node.audio.meter_rms, 0.25);
     assert_eq!(node.audio.meter_peak, 0.75);
 }

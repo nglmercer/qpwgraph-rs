@@ -59,14 +59,17 @@ function fallbackInitial() {
   return (node.value.applicationName || node.value.name).trim().charAt(0).toUpperCase() || "?"
 }
 
-const meterSegments = computed(() => {
-  const level = audio.value.meterPeak ?? audio.value.meterRms ?? audio.value.volume ?? 0
-  return Array.from({ length: 31 }, (_, index) => {
-    const active = audio.value.muted ? false : index / 31 < Math.min(1, level)
-    const tone = index < 22 ? (active ? "#39a6e0" : "#183443") : index < 28 ? (active ? "#dca44c" : "#46371f") : active ? "#dd4b48" : "#452423"
-    return tone
-  })
+const peakDb = computed(() => {
+  const { meterAvailable, meterPeak, meterRms, muted } = audio.value
+  const peak = meterPeak ?? meterRms
+  if (meterAvailable === false || !Number.isFinite(peak)) return null
+  return muted || peak <= 0 ? -Infinity : Math.min(0, 20 * Math.log10(peak))
 })
+const meterLabel = computed(() => {
+  if (peakDb.value === null) return props.t("meters.unavailable")
+  return peakDb.value === -Infinity ? "−∞ dBFS" : `${Math.round(peakDb.value)} dBFS`
+})
+const meterPercent = computed(() => Math.max(0, ((peakDb.value ?? -60) + 60) / 60 * 100))
 </script>
 
 <template>
@@ -113,8 +116,22 @@ const meterSegments = computed(() => {
             <img :src="audio.muted ? '/icons/volume_muted.svg' : '/icons/volume.svg'" alt="mute" class="h-4 w-4" />
           </button>
           <div class="relative h-7 flex-1 rounded-r border border-l-0 border-[#3f4b58] bg-[#1d232a]">
-            <div class="absolute bottom-[7px] left-2 right-2 top-[7px] flex items-end gap-[1px]">
-              <div v-for="(color, index) in meterSegments" :key="index" class="w-[3px] rounded-[1px]" :style="{ background: color, height: `${34 + (index % 5) * 10}%` }" />
+            <div class="absolute inset-x-2 top-0 flex h-4 items-center gap-2" :title="t('meters.peak')">
+              <div class="relative h-2 flex-1 overflow-hidden rounded-[2px] bg-[#37404b]">
+                <div
+                  v-if="peakDb !== null"
+                  role="meter"
+                  :aria-label="t('meters.peak')"
+                  aria-valuemin="-60"
+                  aria-valuemax="0"
+                  :aria-valuenow="Math.max(-60, peakDb)"
+                  :aria-valuetext="meterLabel"
+                  class="absolute inset-0"
+                  style="background: linear-gradient(to right, #37d892 70%, #ffd14a 90%, #ff5748)"
+                  :style="{ clipPath: `inset(0 ${100 - meterPercent}% 0 0)` }"
+                />
+              </div>
+              <span class="text-[10px] tabular-nums text-[#dfe9f5]">{{ meterLabel }}</span>
             </div>
             <input
               v-if="audio.volumeWritable"
@@ -123,7 +140,9 @@ const meterSegments = computed(() => {
               :max="audio.volumeMax || 1"
               step="0.01"
               :value="audio.volume ?? 1"
-              class="absolute inset-x-2 top-[10px] h-1 cursor-pointer appearance-none bg-transparent accent-[#9aa7b2] opacity-90"
+              :aria-label="t('canvas.volume')"
+              class="absolute inset-x-2 top-[19px] h-1 cursor-pointer accent-[#9aa7b2]"
+              style="width: calc(100% - 16px)"
               @input="emit('volume', node.id, Number(($event.target as HTMLInputElement).value))"
             />
           </div>

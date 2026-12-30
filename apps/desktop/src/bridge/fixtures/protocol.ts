@@ -94,7 +94,8 @@ const snapshot = {
         "muteWritable": false,
         "volumeMax": 1.0,
         "meterRms": 0.0,
-        "meterPeak": 0.0
+        "meterPeak": 0.0,
+        "meterAvailable": false
       },
       "ports": [
         {

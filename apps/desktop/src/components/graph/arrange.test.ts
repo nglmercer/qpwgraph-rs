@@ -19,3 +19,16 @@ it("places cyclic and disconnected components once without overlapping nodes", (
     }
   }
 })
+
+it("reserves every channel row when arranging automatic routes", () => {
+  const { nodes } = mockSnapshot()
+  const first = nodes[0]
+  first.ports = Array.from({ length: 8 }, (_, index) => ({
+    ...first.ports[0], id: String(index + 100),
+  }))
+  const positions = computeArrangedPositions(nodes.slice(0, 2), [])
+  const top = positions.get(first.id)!
+  const below = positions.get(nodes[1].id)!
+  expect(below.x).toBe(top.x)
+  expect(below.y).toBeGreaterThan(top.y + nodeLayout(first, "full").height)
+})

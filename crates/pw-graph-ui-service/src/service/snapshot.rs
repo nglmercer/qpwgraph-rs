@@ -43,6 +43,7 @@ impl ServiceState {
                     mute_writable: state.mute_writable,
                     volume_max,
 
+                    meter_available: meter.is_some(),
                     meter_rms: meter.map(|meter| meter.rms).unwrap_or(0.0),
                     meter_peak: meter.map(|meter| meter.peak).unwrap_or(0.0),
                 };

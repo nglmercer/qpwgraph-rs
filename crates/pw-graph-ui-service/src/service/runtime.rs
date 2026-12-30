@@ -13,7 +13,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 const RECONCILE_INTERVAL: Duration = Duration::from_millis(75);
-const METER_INTERVAL: Duration = Duration::from_millis(200);
+const METER_INTERVAL: Duration = Duration::from_millis(150);
 type Peers = Vec<Sender<String>>;
 // Request IDs are local to each socket. The backend ticket identifies the
 // operation even when two clients send the same request ID.
@@ -189,7 +189,8 @@ pub(super) fn refresh(state: &mut ServiceState, peers: &mut Peers, pending: &mut
         Err(error) => eprintln!("patchbay reconcile failed: {error}"),
     }
 
-    if now.duration_since(state.last_meter_broadcast) >= METER_INTERVAL {
+    if now.duration_since(state.last_meter_poll) >= METER_INTERVAL {
+        state.last_meter_poll = now;
         poll_meters(state);
     }
     let relay_changed = relay_changed(state);
@@ -199,11 +200,10 @@ pub(super) fn refresh(state: &mut ServiceState, peers: &mut Peers, pending: &mut
     if !ready.is_empty()
         || state.last_snapshot_fingerprint != Some(fingerprint)
         || relay_changed
-        || (meter_changed && now.duration_since(state.last_meter_broadcast) >= METER_INTERVAL)
+        || meter_changed
     {
         state.last_snapshot_fingerprint = Some(fingerprint);
         state.last_meter_fingerprint = meter_fingerprint;
-        state.last_meter_broadcast = now;
 
         let snapshot = state.snapshot();
         for (id, reply) in ready {
@@ -233,10 +233,10 @@ fn poll_meters(state: &mut ServiceState) {
         .map(|node| node.id)
         .collect();
     let _ = state.backend.driver_mut().request_meters(&meter_nodes);
+    state.meter_cache.clear();
     if let Ok(meters) = state.backend.driver_mut().audio_meters() {
-        state.meter_cache.clear();
         for meter in meters {
-            if meter.available {
+            if meter.available && meter.age_ms < 1000 {
                 state
                     .meter_cache
                     .entry(meter.node_id)
@@ -329,8 +329,8 @@ fn meter_fingerprint(meters: &BTreeMap<NodeId, pw_graph_backend::AudioMeter>) ->
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for (node, meter) in meters {
         node.0.hash(&mut hasher);
-        ((meter.rms.clamp(0.0, 1.0) * 100.0).round() as u32).hash(&mut hasher);
-        ((meter.peak.clamp(0.0, 1.0) * 100.0).round() as u32).hash(&mut hasher);
+        ((meter.rms.clamp(0.0, 1.0) * 1000.0).round() as u32).hash(&mut hasher);
+        ((meter.peak.clamp(0.0, 1.0) * 1000.0).round() as u32).hash(&mut hasher);
         meter.available.hash(&mut hasher);
     }
     hasher.finish()

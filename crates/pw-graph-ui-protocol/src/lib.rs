@@ -448,6 +448,8 @@ pub struct UiAudioState {
     pub meter_rms: f32,
     #[serde(default)]
     pub meter_peak: f32,
+    #[serde(default)]
+    pub meter_available: bool,
 }
 
 fn default_volume_max() -> f32 {

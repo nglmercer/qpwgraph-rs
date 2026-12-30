@@ -347,3 +347,23 @@ it("connects one pair on an advanced header drop with connect-through enabled", 
     Reflect.deleteProperty(document, "elementsFromPoint")
   }
 })
+
+it("distinguishes signal, silence and missing readings at full volume", async () => {
+  const { wrapper, graph, publish } = await canvas()
+  const node = wrapper.get('[data-graph-node="1"]')
+  const next = structuredClone(graph.snapshot)
+  const audio = next.nodes[0].audio
+  Object.assign(audio, { meterAvailable: true, meterPeak: 0.1, volume: 1 })
+  publish(structuredClone(next))
+  await nextTick()
+  expect(node.text()).toContain("-20 dBFS")
+  audio.meterPeak = 0
+  publish(structuredClone(next))
+  await nextTick()
+  expect(node.text()).toContain("−∞ dBFS")
+  audio.meterAvailable = false
+  publish(structuredClone(next))
+  await nextTick()
+  expect(node.text()).toContain("No data")
+  expect(node.find('[role="meter"]').exists()).toBe(false)
+})

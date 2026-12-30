@@ -1,4 +1,6 @@
 {
+  "meters.unavailable": "Sin datos",
+  "meters.peak": "Nivel de pico",
   "meters.always": "Siempre",
   "meters.always_hint": "Se mide cada nodo de audio de forma continua. Esto mantiene los dispositivos activos.",
   "meters.off": "Desactivada",

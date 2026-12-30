@@ -84,7 +84,6 @@ export const useAppStore = defineStore("app", () => {
       settings.sortOrder,
       settings.thumbnailView,
       settings.collator,
-      settings.connectMode === "easy",
     )
     const after = [...positions].map(([id, position]) => ({ id, ...position }))
     const count = await recordNodeMoves(before, after, (count) => settings.t("history.arrange_graph", { count }))

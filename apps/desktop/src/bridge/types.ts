@@ -21,6 +21,7 @@ export interface UiAudioState {
   volumeMax: number
   meterRms: number
   meterPeak: number
+  meterAvailable?: boolean
 }
 
 export interface UiPort {
