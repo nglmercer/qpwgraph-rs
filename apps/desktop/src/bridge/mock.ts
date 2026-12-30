@@ -1,5 +1,23 @@
-import type { UiSnapshot } from "./types"
+import { defaultRelayStatus } from "./relay"
+import type { UiAudioState, UiSnapshot } from "./types"
 
+export function defaultAudioState(): UiAudioState {
+  return {
+    volume: null,
+    muted: null,
+    volumeReadable: false,
+    volumeWritable: false,
+    muteReadable: false,
+    muteWritable: false,
+    volumeMax: 1,
+  }
+}
+
+function demoAudioState(): UiAudioState {
+  return { volume: 1, muted: false, volumeReadable: true, volumeWritable: true, muteReadable: true, muteWritable: true, volumeMax: 1.5, meterRms: 0.48, meterPeak: 0.72 }
+}
+
+// Rust DemoDriver exposes controls even on its synthetic MIDI nodes.
 export function mockSnapshot(): UiSnapshot {
   return {
     protocolVersion: 1,
@@ -25,7 +43,7 @@ export function mockSnapshot(): UiSnapshot {
         y: 100,
         iconName: null,
         applicationName: "Capture",
-        audio: { volume: 1, muted: false, volumeReadable: true, volumeWritable: true, muteReadable: true, muteWritable: true, volumeMax: 1.5, meterRms: 0.48, meterPeak: 0.72 },
+        audio: demoAudioState(),
         ports: [
           { id: "1", nodeId: "1", name: "capture_FL", channel: "FL", direction: "Source", portType: "Audio", color: "#57c785" },
           { id: "2", nodeId: "1", name: "capture_FR", channel: "FR", direction: "Source", portType: "Audio", color: "#57c785" },
@@ -39,7 +57,7 @@ export function mockSnapshot(): UiSnapshot {
         y: 100,
         iconName: null,
         applicationName: "Playback",
-        audio: { volume: 1, muted: false, volumeReadable: true, volumeWritable: true, muteReadable: true, muteWritable: true, volumeMax: 1.5, meterRms: 0.48, meterPeak: 0.72 },
+        audio: demoAudioState(),
         ports: [
           { id: "3", nodeId: "2", name: "playback_FL", channel: "FL", direction: "Sink", portType: "Audio", color: "#57c785" },
           { id: "4", nodeId: "2", name: "playback_FR", channel: "FR", direction: "Sink", portType: "Audio", color: "#57c785" },
@@ -53,7 +71,7 @@ export function mockSnapshot(): UiSnapshot {
         y: 360,
         iconName: null,
         applicationName: "MIDI Controller",
-        audio: { volume: 1, muted: false, volumeReadable: true, volumeWritable: true, muteReadable: true, muteWritable: true, volumeMax: 1.5, meterRms: 0.48, meterPeak: 0.72 },
+        audio: demoAudioState(),
         ports: [{ id: "5", nodeId: "3", name: "midi_out", channel: null, direction: "Source", portType: "MidiJack", color: "#e35d6a" }],
       },
       {
@@ -64,12 +82,36 @@ export function mockSnapshot(): UiSnapshot {
         y: 360,
         iconName: null,
         applicationName: "MIDI Monitor",
-        audio: { volume: 1, muted: false, volumeReadable: true, volumeWritable: true, muteReadable: true, muteWritable: true, volumeMax: 1.5, meterRms: 0.48, meterPeak: 0.72 },
+        audio: demoAudioState(),
         ports: [{ id: "6", nodeId: "4", name: "midi_in", channel: null, direction: "Sink", portType: "MidiJack", color: "#e35d6a" }],
       },
     ],
     links: [],
-    effectDescriptors: [],
+    effectDescriptors: [
+      {
+        id: "builtin.gain",
+        name: "Gain",
+        vendor: "qpw-media",
+        version: "1.0.0",
+        parameters: [
+          { id: "gain-db", name: "Gain", minimum: -60, maximum: 24, default: 0, unit: "dB" },
+          { id: "bypass", name: "Bypass", minimum: 0, maximum: 1, default: 0, unit: "boolean" },
+        ],
+      },
+      {
+        id: "builtin.noise-gate",
+        name: "Noise Gate",
+        vendor: "qpwgraph-rs",
+        version: "1.0.0",
+        parameters: [
+          { id: "threshold-db", name: "Threshold", minimum: -80, maximum: 0, default: -45, unit: "dB" },
+          { id: "attack-ms", name: "Attack", minimum: 0, maximum: 500, default: 5, unit: "ms" },
+          { id: "hold-ms", name: "Hold", minimum: 0, maximum: 2000, default: 40, unit: "ms" },
+          { id: "release-ms", name: "Release", minimum: 0, maximum: 2000, default: 120, unit: "ms" },
+          { id: "bypass", name: "Bypass", minimum: 0, maximum: 1, default: 0, unit: "boolean" },
+        ],
+      },
+    ],
     effectInstances: [],
     recorders: [],
     recoveredRecordings: [],
@@ -78,40 +120,7 @@ export function mockSnapshot(): UiSnapshot {
     patchbayProfiles: ["default"],
     patchbayRules: [],
     videoFilters: [],
-    relay: {
-      available: false,
-      devicesActive: false,
-      discoveryActive: false,
-      hostActive: false,
-      deviceName: "qpwgraph-rs",
-      autoConnectTrusted: true,
-      clientTarget: "",
-      codec: "opus",
-      frameMs: 10,
-      transport: "auto",
-      mode: "receiver",
-      localLinks: [],
-      peers: [],
-      sessions: [],
-      trustedPeers: [],
-      sendSource: "default-input",
-      receiveSink: "default-output",
-      sendSources: [{ id: "default-input", name: "Default input", description: "" }],
-      receiveSinks: [{ id: "default-output", name: "Default output", description: "" }],
-      playback: {
-        state: "disabled",
-        gain: 1,
-        muted: false,
-        enabled: false,
-        inputRms: 0,
-        inputPeak: 0,
-        outputRms: 0,
-        outputPeak: 0,
-        inputDbfs: -90,
-        outputDbfs: -90,
-        peakDbfs: -90,
-      },
-    },
+    relay: defaultRelayStatus(),
     screenCast: { state: "Idle" },
     virtualDisplay: { active: false },
     settings: {
@@ -142,4 +151,14 @@ export function mockSnapshot(): UiSnapshot {
       recordingDir: null,
     },
   }
+}
+
+// PipeWire MIDI-only nodes have no volume, mute or meter controls.
+export function realisticMidiSnapshot(): UiSnapshot {
+  const snapshot = mockSnapshot()
+  snapshot.backend = "pipewire"
+  for (const node of snapshot.nodes) {
+    if (node.ports.every((port) => port.portType.startsWith("Midi"))) node.audio = defaultAudioState()
+  }
+  return snapshot
 }
