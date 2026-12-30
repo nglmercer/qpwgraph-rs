@@ -1,11 +1,10 @@
-<script setup lang="ts">
+<script setup lang="ts" generic="T extends string">
 defineProps<{
   label: string
-  options: string[]
-  modelValue: number
+  options: { label: string; value: T }[]
   description?: string
 }>()
-const emit = defineEmits<{ "update:modelValue": [number] }>()
+const value = defineModel<T>({ required: true })
 </script>
 
 <template>
@@ -16,10 +15,9 @@ const emit = defineEmits<{ "update:modelValue": [number] }>()
     </span>
     <select
       class="h-8 min-w-36 rounded border border-[#455464] bg-[#1b222a] px-2 text-[12px] text-[#e8eef3]"
-      :value="modelValue"
-      @change="emit('update:modelValue', Number(($event.target as HTMLSelectElement).value))"
+      v-model="value"
     >
-      <option v-for="(option, index) in options" :key="option" :value="index">{{ option }}</option>
+      <option v-for="option in options" :key="option.value" :value="option.value">{{ option.label }}</option>
     </select>
   </label>
 </template>

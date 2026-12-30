@@ -5,14 +5,15 @@ import { useAppStore } from "@/stores/app"
 import { useGraphStore } from "@/stores/graph"
 import { chooseSavePath as pickSavePath } from "@/bridge/nativeDialog"
 
+const open = defineModel<boolean>("open", { required: true })
 const app = useAppStore()
 const graph = useGraphStore()
 
 function formatSeconds(recording: { frames: number; sampleRate: number }) {
-  return `${(recording.frames / Math.max(1, recording.sampleRate)).toFixed(1)}s`
+  return `${app.numberFormat(recording.frames / Math.max(1, recording.sampleRate), 1)}s`
 }
 function formatBytes(bytes: number) {
-  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MiB`
+  if (bytes >= 1024 * 1024) return `${app.numberFormat(bytes / 1024 / 1024, 1)} MiB`
   return `${Math.max(1, Math.round(bytes / 1024))} KiB`
 }
 function fileName(path: string) {
@@ -21,18 +22,18 @@ function fileName(path: string) {
 async function chooseSavePath(index: number) {
   const recording = graph.snapshot.recoveredRecordings[index]
   if (!recording) return
-  let destination = await pickSavePath({
-    title: app.t("recorder.dialog_save_recovered"),
-    defaultPath: `${app.recordingDirectory || ""}/${fileName(recording.path)}`,
-    filters: [{ name: app.t("recorder.wav_audio"), extensions: ["wav"] }],
-  }, app.t("recorder.dialog_save_recovered_as"), fileName(recording.path))
-  if (!destination) return
-  if (!destination.toLowerCase().endsWith(".wav")) destination += ".wav"
   try {
+    let destination = await pickSavePath({
+      title: app.t("recorder.dialog_save_recovered"),
+      defaultPath: `${app.recordingDirectory || ""}/${fileName(recording.path)}`,
+      filters: [{ name: app.t("recorder.wav_audio"), extensions: ["wav"] }],
+    }, app.t("recorder.dialog_save_recovered_as"), fileName(recording.path))
+    if (!destination) return
+    if (!destination.toLowerCase().endsWith(".wav")) destination += ".wav"
     await graph.saveRecoveredRecording(index, destination)
     app.notify(app.t("status.recorder_saved", { path: destination }))
   } catch (error) {
-    app.notify(error instanceof Error ? error.message : String(error), true)
+    app.notifyError(error)
   }
 }
 
@@ -41,13 +42,13 @@ async function discard(index: number) {
     await graph.discardRecoveredRecording(index)
     app.notify(app.t("status.recorder_discarded"))
   } catch (error) {
-    app.notify(error instanceof Error ? error.message : String(error), true)
+    app.notifyError(error)
   }
 }
 </script>
 
 <template>
-  <DialogShell :title="app.t('recorder.recovery_title')" width="min(720px, calc(100% - 48px))" height="min(430px, calc(100% - 48px))" @close="app.closeDialog()">
+  <DialogShell :title="app.t('recorder.recovery_title')" v-model:open="open" :close-label="app.t('app.close')" size="lg">
     <div class="flex h-full flex-col overflow-y-auto p-4">
       <div v-if="!graph.snapshot.recoveredRecordings.length" class="rounded border border-[#3f4c59] bg-[#1d242c] p-4 text-[12px] leading-5 text-[#aebdca]">
         {{ app.t("recorder.recovery_empty") }}
@@ -66,6 +67,6 @@ async function discard(index: number) {
         </div>
       </div>
     </div>
-    <template #footer><AppButton selected @click="app.closeDialog()">{{ app.t("app.close") }}</AppButton></template>
+    <template #footer><AppButton selected @click="open = false">{{ app.t("app.close") }}</AppButton></template>
   </DialogShell>
 </template>
