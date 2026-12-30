@@ -4,9 +4,9 @@ Desktop audio graph and control UI for native PipeWire and Windows Core
 Audio backends, with ALSA Sequencer/WinMM MIDI routing, effects, metering,
 patchbay persistence, and platform-specific audio relay support.
 
-Watch Audacious play through PipeWire in Easy mode. Hear the audio stop and
-resume as the stereo links are disconnected and restored, then listen for the
-volume change.
+Watch Audacious play through PipeWire in Easy mode. One Automatic connection
+carries both stereo channels. The demo shows playback, disconnecting,
+reconnecting, and adjusting the node volume.
 
 [Watch the desktop demo](demo.mp4) · [WebM](demo.webm)
 
