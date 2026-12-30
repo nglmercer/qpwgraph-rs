@@ -177,17 +177,12 @@ it("reroutes only mutable live links and undoes the replacement as one change", 
   expect(graph.links).toMatchObject([{ outputPort: "1", inputPort: "3" }])
 })
 
-it("passes volume and mute changes with their original values to withHistory", async () => {
+it("restores the original volume and mute values on undo", async () => {
   const { graph, app, wrapper } = await canvas()
-  const withHistory = vi.fn(async (entry: Parameters<typeof app.pushHistory>[0]) => {
-    await entry.redo()
-    app.pushHistory(entry)
-  })
-  Object.assign(app, { withHistory })
   await wrapper.get("input").setValue("0.5")
   await wrapper.get('img[alt="mute"]').trigger("click")
   await flushPromises()
-  expect(withHistory).toHaveBeenCalledTimes(2)
+  expect(app.undoStack).toHaveLength(2)
   expect(graph.nodes[0].audio).toMatchObject({ volume: 0.5, muted: true })
   await app.undo()
   await app.undo()
@@ -277,4 +272,20 @@ it("settles a header drop beside visible nodes only when repulsion is enabled", 
   app.repelOverlaps = false
   await drop()
   expect(graph.nodes[0]).toMatchObject({ x: 520, y: 100 })
+})
+
+it("connects one pair on an advanced header drop with connect-through enabled", async () => {
+  const { wrapper, graph, app } = await canvas()
+  app.connectThrough = true
+  const target = wrapper.get('[data-graph-node="2"]').element
+  Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => [target] })
+  try {
+    await pointer(wrapper.get("header").element, "pointerdown")
+    await pointer(window, "pointerup", { clientX: 440 })
+    await flushPromises()
+    expect(graph.links).toMatchObject([{ outputPort: "1", inputPort: "3" }])
+    expect(graph.nodes[0]).toMatchObject({ x: 80, y: 100 })
+  } finally {
+    Reflect.deleteProperty(document, "elementsFromPoint")
+  }
 })

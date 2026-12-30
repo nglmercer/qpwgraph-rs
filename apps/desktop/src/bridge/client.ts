@@ -6,6 +6,7 @@ import { GraphError } from "./errors"
 export { GraphError } from "./errors"
 
 const TIMEOUT_MS = 5000
+const PORTAL_TIMEOUT_MS = 120_000
 const MAX_QUEUED = 1024
 const RECONNECT_MS = 2000
 
@@ -23,7 +24,7 @@ interface Job {
   key?: string
   resolve: (message: Success) => void
   reject: (error: Error) => void
-  timer: ReturnType<typeof setTimeout>
+  timer?: ReturnType<typeof setTimeout>
 }
 
 function responseField(type: UiCommand) {
@@ -169,6 +170,11 @@ export class GraphClient {
     const job = this.queue.shift()
     if (!job) return
     this.active = job
+    // Portal-backed commands wait for the user to select a source or grant access.
+    const interactive = job.type === "startScreenCast" || job.type === "createVirtualDisplay"
+    job.timer = setTimeout(() => {
+      this.settle(job, new GraphError("timeout", `Graph request timed out: ${job.type}`, job.id))
+    }, interactive ? PORTAL_TIMEOUT_MS : TIMEOUT_MS)
     try {
       this.transport.send(job.data)
     } catch (error) {
@@ -199,9 +205,6 @@ export class GraphClient {
         key,
         reject,
         resolve: (message) => resolve(message as Reply<K>),
-        timer: setTimeout(() => {
-          this.settle(job, new GraphError("timeout", `Graph request timed out: ${type}`, id))
-        }, TIMEOUT_MS),
       }
       this.queue.push(job)
       this.sendNext()

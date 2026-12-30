@@ -122,7 +122,7 @@ export function useCanvasDrag({ screenToWorld, bounds }: ReturnType<typeof usePa
   function finish(active: Drag, event?: PointerEvent) {
     if (active.kind === "box") selection.applyBox()
     if (active.kind !== "node") return
-    if (event && connection.easy.value && active.origins.size === 1
+    if (event && (connection.easy.value || app.connectThrough) && active.origins.size === 1
       && Math.hypot(event.clientX - active.start.x, event.clientY - active.start.y) > 4) {
       const [id] = active.origins.keys()
       const target = document.elementsFromPoint(event.clientX, event.clientY)

@@ -49,7 +49,8 @@ it("times out lost desktop requests and rejects outstanding requests on page hid
   client.connect("ws://localhost")
 
   const timedOut = expect(client.request("moveNode", { node: "n", x: 1, y: 2 })).rejects.toThrow("Graph request timed out: moveNode")
-  await vi.advanceTimersByTimeAsync(5000)
+  // The initial snapshot times out first, then the move gets its own deadline.
+  await vi.advanceTimersByTimeAsync(10000)
   await timedOut
 
   const closed = expect(client.request("getSnapshot", {})).rejects.toThrow("service disconnected")
@@ -95,5 +96,34 @@ it("keeps only the latest adjacent unsent volume and ignores unrelated replies",
   expect(socket.sent).toMatchObject([{ type: "setVolume", value: 0.6 }])
   socket.reply("unsupported")
   await expect(latest).rejects.toThrow("unsupported")
+  client.disconnect()
+})
+
+it("gives a queued edit its full response window after transmission", async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal("WebSocket", TestSocket)
+  const client = new GraphClient("ws")
+  client.connect()
+  socket.hello()
+  const edit = client.request("moveNode", { node: "1", x: 2, y: 3 })
+  vi.advanceTimersByTime(4900)
+  socket.reply(mockSnapshot())
+  vi.advanceTimersByTime(4900)
+  socket.reply(mockSnapshot())
+  await expect(edit).resolves.toMatchObject({ ok: true })
+  client.disconnect()
+})
+
+it.each(["startScreenCast", "createVirtualDisplay"] as const)("waits for portal approval for %s", async type => {
+  vi.useFakeTimers()
+  vi.stubGlobal("WebSocket", TestSocket)
+  const client = new GraphClient("ws")
+  client.connect()
+  socket.hello()
+  socket.reply(mockSnapshot())
+  const capture = type === "startScreenCast" ? client.request(type, { source: "monitor" }) : client.request(type, {})
+  vi.advanceTimersByTime(30000)
+  socket.reply(mockSnapshot())
+  await expect(capture).resolves.toMatchObject({ ok: true })
   client.disconnect()
 })

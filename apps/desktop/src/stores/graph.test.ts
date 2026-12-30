@@ -1,3 +1,4 @@
+import { useGraphActions } from "@/composables/useGraphActions"
 import { TestSocket, socket } from "@/test/fakeSocket"
 import { createPinia } from "pinia"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
@@ -218,4 +219,26 @@ it("prevents incompatible or unsupported connections before sending", async () =
   socket.publish(next)
   expect(await graph.connectPorts(first.id, second.id)).toBe(false)
   expect(socket.sent).toHaveLength(0)
+})
+
+it("undoes coalesced volume edits to the last confirmed value", async () => {
+  const { volume } = useGraphActions()
+  const edits = [volume(a, 0.9), volume(a, 0.8), volume(a, 0.7)]
+  function confirm(value: number) {
+    expect(socket.sent).toMatchObject([{ type: "setVolume", node: a, value }])
+    const next = snapshot()
+    next.nodes[0].audio.volume = value
+    socket.reply(next)
+  }
+  confirm(0.9)
+  confirm(0.7)
+  await Promise.all(edits)
+  expect(app.undoStack).toHaveLength(2)
+  const undoLast = app.undo()
+  confirm(0.9)
+  await undoLast
+  const undoFirst = app.undo()
+  confirm(1)
+  await undoFirst
+  expect(graph.nodeById(a)?.audio.volume).toBe(1)
 })

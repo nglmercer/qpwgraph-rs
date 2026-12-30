@@ -1,4 +1,3 @@
-import { GraphError } from "@/bridge/errors"
 import { defineStore } from "pinia"
 import { computed, markRaw, ref, shallowRef } from "vue"
 import { useUiStore } from "./ui"
@@ -28,7 +27,7 @@ export const useHistoryStore = defineStore("history", () => {
       await entry.redo()
       pushHistory(entry)
     } catch (error) {
-      if (!(error instanceof GraphError && error.code === "superseded")) ui.notifyError(error)
+      ui.notifyError(error)
     }
   }
 

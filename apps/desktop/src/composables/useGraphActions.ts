@@ -1,3 +1,4 @@
+import { GraphError } from "@/bridge/errors"
 import { useGraphStore } from "@/stores/graph"
 import { useAppStore } from "@/stores/app"
 import type { NodeMotion } from "./useVisibleGraph"
@@ -6,15 +7,30 @@ export function useGraphActions() {
   const graph = useGraphStore()
   const app = useAppStore()
 
-  function volume(id: string, value: number) {
+  // Optimistic slider values can be superseded before reaching the backend.
+  // Only successful writes advance the next undo baseline for this node.
+  const volumeWrites = new Map<string, { confirmed: number; pending: number }>()
+
+  async function volume(id: string, value: number) {
     const node = graph.nodeById(id)
     if (!node) return
-    const before = node.audio?.volume ?? 1
-    return app.withHistory({
-      description: app.t("history.change_volume"),
-      undo: () => graph.setVolume(id, before),
-      redo: () => graph.setVolume(id, value),
-    })
+    const writes = volumeWrites.get(id) ?? { confirmed: node.audio?.volume ?? 1, pending: 0 }
+    volumeWrites.set(id, writes)
+    writes.pending++
+    try {
+      await graph.setVolume(id, value)
+      const before = writes.confirmed
+      writes.confirmed = value
+      app.pushHistory({
+        description: app.t("history.change_volume"),
+        undo: () => graph.setVolume(id, before),
+        redo: () => graph.setVolume(id, value),
+      })
+    } catch (error) {
+      if (!(error instanceof GraphError && error.code === "superseded")) app.notifyError(error)
+    } finally {
+      if (--writes.pending === 0) volumeWrites.delete(id)
+    }
   }
 
   function mute(id: string, muted: boolean) {

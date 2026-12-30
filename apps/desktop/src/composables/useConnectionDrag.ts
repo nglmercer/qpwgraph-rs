@@ -63,8 +63,9 @@ export function useConnectionDrag(session: Ref<ConnectionDrag | null>, visible: 
   function connectNodes(from: string, to: string, pin?: UiPort, target?: UiPort) {
     const start = graph.nodeById(from)
     const end = graph.nodeById(to)
-    if (!easy.value || !start || !end || from === to) return false
-    void connectPairs(nodePairs(start, end, pin, target))
+    if ((!easy.value && !app.connectThrough) || !start || !end || from === to) return false
+    const pairs = nodePairs(start, end, pin, target)
+    void connectPairs(easy.value ? pairs : pairs.slice(0, 1))
     return true
   }
 
