@@ -1,5 +1,5 @@
 import { computed, type Ref } from "vue"
-import type { UiLink, UiPort } from "@/bridge/types"
+import type { UiLink } from "@/bridge/types"
 import { useGraphStore } from "@/stores/graph"
 import { useAppStore } from "@/stores/app"
 import { canConnect, matchPorts, nodePairs, portRef, type PortPair, type PortRef } from "@/components/graph/connections"
@@ -47,6 +47,7 @@ export function useConnectionDrag(session: Ref<ConnectionDrag | null>, visible: 
   })
 
   function hitEndpoint(point: Point): ConnectionOrigin | undefined {
+    if (easy.value) return
     for (const { link, start, end } of visible.renderedLinks.value) {
       if (!link.mutable) continue
       const near = (p: Point) => Math.hypot(point.x - p.x, point.y - p.y) <= 12 / graph.zoom
@@ -60,11 +61,11 @@ export function useConnectionDrag(session: Ref<ConnectionDrag | null>, visible: 
     }
   }
 
-  function connectNodes(from: string, to: string, pin?: UiPort, target?: UiPort) {
+  function connectNodes(from: string, to: string) {
     const start = graph.nodeById(from)
     const end = graph.nodeById(to)
     if ((!easy.value && !app.connectThrough) || !start || !end || from === to) return false
-    const pairs = nodePairs(start, end, pin, target)
+    const pairs = nodePairs(start, end)
     void connectPairs(easy.value ? pairs : pairs.slice(0, 1))
     return true
   }
@@ -89,7 +90,13 @@ export function useConnectionDrag(session: Ref<ConnectionDrag | null>, visible: 
     const start = resolve(origin.port)
     if (!start) return
     if (easy.value) {
-      connectNodes(start.nodeId, nodeId, start, target)
+      const end = graph.nodeById(nodeId)
+      const from = graph.nodeById(start.nodeId)
+      if (!from || !end || target?.direction === start.direction) return
+      // An automatic row fixes direction only. Match all compatible channels.
+      void connectPairs(start.direction === "Source"
+        ? matchPorts(from.ports, end.ports)
+        : matchPorts(end.ports, from.ports))
       return
     }
     if (!target) {

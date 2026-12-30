@@ -1,4 +1,19 @@
-import type { UiNode, UiPort } from "@/bridge/types"
+import type { UiLink, UiNode, UiPort } from "@/bridge/types"
+
+export function groupLinks(links: UiLink[], portById: (id: string) => UiPort | undefined, easy: boolean) {
+  if (!easy) return links.map(link => [link])
+  const groups = new Map<string, UiLink[]>()
+  for (const link of links) {
+    const source = portById(link.outputPort)
+    const sink = portById(link.inputPort)
+    if (!source || !sink) continue
+    const key = JSON.stringify([source.nodeId, sink.nodeId])
+    const group = groups.get(key)
+    if (group) group.push(link)
+    else groups.set(key, [link])
+  }
+  return [...groups.values()]
+}
 
 export type PortRef = { nodeId: string; portId: string }
 export type PortPair = { output: PortRef; input: PortRef }

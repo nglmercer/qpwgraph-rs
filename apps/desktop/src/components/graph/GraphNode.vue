@@ -158,13 +158,13 @@ const meterSegments = computed(() => {
             @pointerdown.stop="emit('portStart', $event, node.id, port.id)"
             @pointerup.stop="emit('portEnd', $event, node.id, port.id)"
           >
-            <span v-if="column" class="truncate pl-1">{{ port.name }}</span>
+            <span v-if="column" class="truncate pl-1">{{ easy ? t("port.automatic") : port.name }}</span>
             <button
               class="mx-[4px] h-[11px] w-[11px] shrink-0 rounded-full border border-[#10151b] shadow-sm"
               :style="{ background: port.color }"
-              :title="port.name"
+              :title="easy ? t('port.automatic') : port.name"
             />
-            <span v-if="!column" class="truncate pr-1">{{ port.name }}</span>
+            <span v-if="!column" class="truncate pr-1">{{ easy ? t("port.automatic") : port.name }}</span>
           </div>
         </div>
       </div>

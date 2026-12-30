@@ -12,8 +12,9 @@ const status = computed(() => {
 })
 const counts = computed(() => app.t("status.graph_counts", {
   nodes: graph.snapshot.nodes.length,
-  ports: graph.snapshot.nodes.reduce((count, node) => count + node.ports.length, 0),
-  links: graph.snapshot.links.length,
+  ports: graph.nodes.reduce((count, node) => count + (app.connectMode === "easy"
+    ? new Set(node.ports.map(port => port.direction)).size : node.ports.length), 0),
+  links: app.linkGroups.length,
 }))
 </script>
 

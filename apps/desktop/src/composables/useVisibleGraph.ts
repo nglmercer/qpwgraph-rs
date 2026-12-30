@@ -42,7 +42,7 @@ export function useVisibleGraph(bounds: Ref<Rect>, motion: Ref<NodeMotion | null
       .filter(({ text, media }) => text.includes(query)
         && (app.mediaFilter === "all" || media.some(type => type.includes(app.mediaFilter))))
       .map(({ node }) => {
-        const layout = nodeLayout(node, app.thumbnailView ? "thumbnail" : node.collapsed ? "collapsed" : "full")
+        const layout = nodeLayout(node, app.thumbnailView ? "thumbnail" : node.collapsed ? "collapsed" : "full", app.connectMode === "easy")
         return {
           node, layout,
           recorder: layout.panelKind === "recorder" ? graph.recorderForNode(node.id) : undefined,
@@ -79,7 +79,8 @@ export function useVisibleGraph(bounds: Ref<Rect>, motion: Ref<NodeMotion | null
   let cache = new Map<string, RenderedLink>()
   const renderedLinks = computed(() => {
     const next = new Map<string, RenderedLink>()
-    for (const link of graph.links) {
+    for (const group of app.linkGroups) {
+      const link = group.find(item => item.id === graph.selectedLinkId) ?? group.find(item => item.mutable) ?? group[0]
       const output = graph.portById(link.outputPort)
       const input = graph.portById(link.inputPort)
       if (!output || !input) continue

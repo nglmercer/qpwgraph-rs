@@ -49,8 +49,13 @@ function panel(node: UiNode, mode: NodeMode) {
 
 const panelHeights = { recorder: RECORDER_BLOCK_HEIGHT, audio: AUDIO_BLOCK_HEIGHT, video: VIDEO_BLOCK_HEIGHT }
 
-export function nodeLayout(node: UiNode, mode: NodeMode) {
-  const parts = splitPorts(node)
+export function nodeLayout(node: UiNode, mode: NodeMode, easy = false) {
+  const ports = splitPorts(node)
+  const parts = easy ? {
+    sources: ports.sources.slice(0, 1),
+    sinks: ports.sinks.slice(0, 1),
+    rows: Math.min(1, ports.rows),
+  } : ports
   const panelKind = panel(node, mode)
   const panelH = panelKind ? panelHeights[panelKind] : PORT_LIST_TOP
   const rowTop = BORDER + BODY_TOP + panelH
@@ -58,10 +63,10 @@ export function nodeLayout(node: UiNode, mode: NodeMode) {
     : mode === "collapsed" ? COLLAPSED_NODE_HEIGHT
     : rowTop + parts.rows * PORT_ROW_PITCH + 14 + BORDER
   const anchors = new Map<string, Point>()
-  for (const ports of [parts.sources, parts.sinks]) {
-    ports.forEach((port, index) => anchors.set(port.id, {
+  for (const column of [ports.sources, ports.sinks]) {
+    column.forEach((port, index) => anchors.set(port.id, {
       x: port.direction === "Source" ? NODE_WIDTH - PIN_INSET : PIN_INSET,
-      y: mode === "full" ? rowTop + (index + 0.5) * PORT_ROW_PITCH : BORDER + HEADER_H / 2,
+      y: mode === "full" ? rowTop + ((easy ? 0 : index) + 0.5) * PORT_ROW_PITCH : BORDER + HEADER_H / 2,
     }))
   }
   return { ...parts, mode, width: NODE_WIDTH, height, headerH: HEADER_H, panelKind, panelH,

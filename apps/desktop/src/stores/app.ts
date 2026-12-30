@@ -1,3 +1,5 @@
+import { computed } from "vue"
+import { groupLinks } from "@/components/graph/connections"
 import { defineStore, storeToRefs } from "pinia"
 import { computeArrangedPositions } from "@/components/graph/arrange"
 import type { TranslationKey } from "@/i18n/catalogs"
@@ -82,24 +84,35 @@ export const useAppStore = defineStore("app", () => {
       settings.sortOrder,
       settings.thumbnailView,
       settings.collator,
+      settings.connectMode === "easy",
     )
     const after = [...positions].map(([id, position]) => ({ id, ...position }))
     const count = await recordNodeMoves(before, after, (count) => settings.t("history.arrange_graph", { count }))
     if (count === after.length) ui.notify(settings.t("status.arranged", { count }))
   }
 
+  const linkGroups = computed(() => groupLinks(graph.links, graph.portById, settings.connectMode === "easy"))
+
   async function deleteSelectedLink() {
-    const selected = graph.links.find((link) => link.id === graph.selectedLinkId)
-    if (!selected || !(await graph.disconnectLink(selected.id))) return
-    const { outputPort, inputPort } = selected
+    const group = linkGroups.value.find(links => links.some(link => link.id === graph.selectedLinkId))
+    if (!group) return
+    const removed: typeof group = []
+    for (const link of group) {
+      if (link.mutable && await graph.disconnectLink(link.id)) removed.push(link)
+    }
+    if (!removed.length) return
     history.pushHistory({
       description: settings.t("history.disconnect_ports"),
       undo: async () => {
-        if (!(await graph.connectPorts(outputPort, inputPort))) throw new Error(graph.status)
+        for (const { outputPort, inputPort, patchbayPinned } of removed) {
+          if (!(await graph.connectPorts(outputPort, inputPort, patchbayPinned ?? false))) throw new Error(graph.status)
+        }
       },
       redo: async () => {
-        const link = graph.links.find((link) => link.outputPort === outputPort && link.inputPort === inputPort)
-        if (link && !(await graph.disconnectLink(link.id))) throw new Error(graph.status)
+        for (const { outputPort, inputPort } of removed) {
+          const link = graph.links.find(item => item.outputPort === outputPort && item.inputPort === inputPort)
+          if (link && !(await graph.disconnectLink(link.id))) throw new Error(graph.status)
+        }
       },
     })
   }
@@ -193,6 +206,7 @@ export const useAppStore = defineStore("app", () => {
   }
 
   return {
+    linkGroups,
     ...storeToRefs(ui),
     ...storeToRefs(settings),
     ...storeToRefs(history),

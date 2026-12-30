@@ -8,6 +8,7 @@ export function computeArrangedPositions(
   sortOrder: "ascending" | "descending" = "ascending",
   thumbnail = false,
   collator = new Intl.Collator("en", { numeric: true }),
+  easy = false,
 ) {
   const owners = new Map(nodes.flatMap((node) => node.ports.map((port) => [port.id, node.id] as const)))
   const outgoing = new Map(nodes.map((node) => [node.id, new Set<string>()]))
@@ -49,7 +50,7 @@ export function computeArrangedPositions(
     const y = nextY.get(layer) ?? 40
     const mode = thumbnail ? "thumbnail" : node.collapsed ? "collapsed" : "full"
     positions.set(node.id, { x: 40 + layer * (NODE_WIDTH + 116), y })
-    nextY.set(layer, y + nodeLayout(node, mode).height + 32)
+    nextY.set(layer, y + nodeLayout(node, mode, easy).height + 32)
   }
   return positions
 }

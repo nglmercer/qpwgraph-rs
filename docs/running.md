@@ -60,8 +60,9 @@ Choose the UI language in Preferences.
 
 Use the connection mode button in the sidebar to switch modes.
 
-- **Easy** — drag a node header onto another node to connect matching
-  channels together. Undo removes the links created by that drop as a group.
+- **Easy** — drag an Automatic output to an Automatic input or drop a node
+  header onto another node. A single line represents all matching channels
+  in that direction. Delete disconnects the route and Undo restores it.
 - **Advanced** — drag from one port row to another to connect a single
   pair. For example, dragging FR to FL routes the right channel to the left.
   With **Connect through nodes** enabled, dropping a port on the target
