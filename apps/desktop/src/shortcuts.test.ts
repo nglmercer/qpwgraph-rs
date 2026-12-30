@@ -14,7 +14,7 @@ function key(partial: Partial<ShortcutKeyEvent> & { key: string }): ShortcutKeyE
 const canvas: ShortcutContext = { editingText: false, modalOpen: false, shortcutsOpen: false }
 
 describe("resolveShortcut", () => {
-  test("canvas actions match the Slint keyboard contract", () => {
+  test("canvas actions match the WebView keyboard contract", () => {
     expect(resolveShortcut(key({ key: "z", ctrlKey: true }), canvas)).toEqual({ kind: "action", action: "undo" })
     expect(resolveShortcut(key({ key: "z", ctrlKey: true, shiftKey: true }), canvas)).toEqual({ kind: "action", action: "redo" })
     expect(resolveShortcut(key({ key: "y", ctrlKey: true }), canvas)).toEqual({ kind: "action", action: "redo" })
@@ -64,7 +64,7 @@ describe("resolveShortcut", () => {
     expect(resolveShortcut(key({ key: "s", ctrlKey: true, repeat: true }), canvas)).toBeNull()
   })
 
-  test("arrow panning matches Slint directions and step sizes", () => {
+  test("arrow panning matches WebView directions and step sizes", () => {
     expect(resolveShortcut(key({ key: "ArrowLeft" }), canvas)).toEqual({ kind: "pan", dx: -48, dy: 0 })
     expect(resolveShortcut(key({ key: "ArrowRight", ctrlKey: true }), canvas)).toEqual({ kind: "pan", dx: 192, dy: 0 })
     expect(resolveShortcut(key({ key: "ArrowUp", shiftKey: true }), canvas)).toEqual({ kind: "pan", dx: 0, dy: -96 })

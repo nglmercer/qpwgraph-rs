@@ -1,30 +1,18 @@
-# Slint UI structure
+# Vue desktop UI
 
-The production desktop interface is defined in
-`crates/pw-graph-slint/ui/` and is driven by the framework-neutral application
-state in `crates/pw-graph-app-core/` plus the shared backend, command, config,
-patchbay, effects, relay, and metering crates.
+The browser and WebView load the same [Vue entry point](../apps/desktop/src/main.ts).
+The [application shell](../apps/desktop/src/App.vue) mounts the canvas, navigation,
+dialogs and status bar. WindRust scans Vue components during development and build.
 
-`src/bridge/` translates application models into Slint rows and translates
-callbacks into application actions. It does not mutate PipeWire, ALSA, relay,
-or patchbay state independently. `src/model/` contains the UI projection,
-selection state, stable ID mapping, geometry inputs, layout persistence, and
-node appearance projection.
+## Adding a panel
 
-`ui/node-canvas.slint` renders nodes, ports, links, minimap, and gestures.
-Rust owns world coordinates and hit testing in `src/canvas.rs`, so drawing and
-interaction share the same geometry. `ui/parity-components.slint` contains
-dialogs, settings rows, history, rules, audio controls, localization helpers,
-and the shared typography theme.
+1. Add a Vue component under `apps/desktop/src/components/panels`.
+2. Register its visibility and action in the app store, then mount it in `App.vue`.
+3. Read snapshots through the graph store and route graph mutations through its
+   actions. The [client](../apps/desktop/src/bridge/client.ts) handles transport.
+4. Test in the browser with the demo service and run `bun run dev:native` from
+   `apps/desktop` to exercise the embedded version.
 
-The bridge updates `UiTheme` from the shared configuration for UI, panel, and
-node text scales. `UiI18n` resolves all user-visible application messages
-through `pw-graph-i18n`.
-
-Effects use typed callbacks for selection, creation, toggles, and parameter
-changes. Rust owns the selected descriptor ID and projects its index only into
-the ComboBox; the ComboBox's explicit `selected` callback is the only user
-selection event. Effect rows and their parameter `VecModel`s are retained and
-updated in place while values change, so a periodic graph sync cannot replace
-an active slider component or lose pointer capture. Rapid parameter events are
-coalesced by `(instance_id, parameter_id)` before they reach the backend.
+The desktop [host](../crates/pw-graph-ui-service/src/desktop.rs) serves embedded
+assets and limits IPC to the application document. Browser sessions use the
+standalone service. Both transports share the graph service and protocol.

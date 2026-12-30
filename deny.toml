@@ -8,13 +8,7 @@
 all-features = true
 
 [advisories]
-# Security vulnerabilities and yanked crates fail the build (cargo-deny's
-# defaults). "Unmaintained" notices are scoped to crates this workspace
-# actually chose: the ones in the tree today (`ttf-parser`, `rustybuzz`,
-# `paste`) all arrive through Slint's font stack, where the project has no
-# way to act on the notice short of dropping the UI toolkit. Letting those
-# fail CI would train everyone to ignore the job, which is how a real
-# advisory gets missed.
+# Scope maintenance advisories to workspace packages.
 unmaintained = "workspace"
 # Add a specific advisory id here, with a comment saying why it does not
 # apply, rather than relaxing the settings above.
@@ -39,13 +33,9 @@ allow = [
     "BSD-3-Clause",
     "BSL-1.0",
     "CC0-1.0",
-    # Slint is dual-licensed; the GPL arm is the one this GPL-3.0-or-later
-    # workspace takes.
     "GPL-3.0",
     "GPL-3.0-only",
     "GPL-3.0-or-later",
-    "LicenseRef-Slint-Royalty-free-2.0",
-    "LicenseRef-Slint-Software-3.0",
     "ISC",
     "MIT",
     "MIT-0",
@@ -62,6 +52,7 @@ unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 required-git-spec = "rev"
 allow-git = [
+    "https://github.com/RemakeLive/host-runtime",
     "https://github.com/nglmercer/qpw-media.git",
     # Existing pinned model implementation used by vendor/nnnoiseless.
     "https://github.com/Rikorose/DeepFilterNet.git",

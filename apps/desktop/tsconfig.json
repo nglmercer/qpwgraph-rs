@@ -6,7 +6,7 @@
     "strict": true,
     "skipLibCheck": true,
     "baseUrl": ".",
-    "paths": { "@gpuijs/core/vue": ["./src/types/gpuijs-vue.d.ts"], "@/*": ["./src/*"] },
+    "paths": { "@/*": ["./src/*"] },
     "resolveJsonModule": true
   },
   "include": ["src/**/*.ts", "src/**/*.vue"]

@@ -1,4 +1,19 @@
-@import "tailwindcss";
+button, input, select, textarea {
+  margin: 0;
+  padding: 0;
+  border: 0 solid;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+}
+
+button:enabled {
+  cursor: pointer;
+}
+
+img, svg, video, canvas {
+  display: block;
+}
 
 :root {
   color-scheme: dark;

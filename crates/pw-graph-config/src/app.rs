@@ -365,7 +365,7 @@ impl Default for AppConfig {
     }
 }
 /// Stable backend-independent layout key shared by positional and visual
-/// node overrides. Keep this exactly aligned with the Slint migration's
+/// node overrides. Keep this exactly aligned with the original migration's
 /// legacy matching rules: durable effect/application/process identity first,
 /// object path as a hardware fallback, then type+name.
 pub fn node_layout_key(node: &pw_graph_core::Node) -> String {

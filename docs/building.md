@@ -3,9 +3,16 @@
 Native builds per platform, the feature flags that select a backend, Nix, and
 the checks that have to pass before a change lands.
 
+## Embedded assets
+
+Install Bun, then run `bun install --frozen-lockfile` and `bun run build:web`
+inside `apps/desktop` before building the desktop executable or testing the
+workspace with all features. Rebuild after changing Vue sources. Linux requires
+WebKitGTK 4.1 development headers. Windows requires WebView2 at runtime.
+
 ## Feature defaults
 
-On Linux, the default desktop build enables PipeWire, ALSA MIDI, relay, tray,
+On Linux, the default desktop build enables PipeWire, ALSA MIDI, relay,
 screencast and Wasm support. The `alsa` feature enables the `qpw-midi` driver
 for the kernel sequencer. It requires no ALSA development headers or C shim.
 The WebSocket service opts into this feature separately with
@@ -21,13 +28,7 @@ cargo build --release -p pw-graph-app --no-default-features --features pipewire
 cargo build --release -p pw-graph-app --no-default-features --features alsa
 ```
 
-The relay is enabled by the default `relay` feature and can be selected
-explicitly:
-
-```bash
-cargo run -p pw-graph-app --features relay
-cargo run -p pw-graph-app --no-default-features --features pipewire,relay
-```
+The UI service includes relay support in all builds.
 
 ### Which combinations are real
 
@@ -41,12 +42,8 @@ builds exactly these, and each one is a state a user can ship:
 | Linux | `pipewire` | native audio graph |
 | Linux | `alsa` | native MIDI graph |
 | Linux | `pipewire,alsa` | both native graphs |
-| Linux | `pipewire,relay` | native audio plus the relay |
-| Linux | default (`pipewire,alsa,relay,tray,screencast,wasm`) | everything |
+| Linux | default (`pipewire,alsa,screencast,wasm`) | everything |
 | Windows | none | Core Audio and WinMM MIDI, demo and direct media modes |
-| Windows | `relay` | relay over WASAPI endpoints |
-| Windows | `tray` | notification-area icon |
-| Windows | `relay,tray` | both |
 | Windows | default | everything; `pipewire` and `alsa` are inert here |
 
 The `--no-midi` runtime flag skips native MIDI discovery on either system.
@@ -73,7 +70,7 @@ harness:
 ```bash
 cargo xtask run -p pw-graph-app -- --help
 cargo xtask build --release -p pw-graph-app
-cargo xtask run -p pw-graph-app --features pipewire,relay
+cargo xtask run -p pw-graph-app --features pipewire
 cargo xtask build --all-features
 ```
 
@@ -177,7 +174,7 @@ nix run
 nix flake check
 ```
 
-`nix run` launches the Slint application and the default package installs the
+`nix run` launches the WebView application and the default package installs the
 `qpwgraph-rs` executable.
 
 ## Development checks

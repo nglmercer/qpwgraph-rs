@@ -655,7 +655,7 @@ fn relay_commands_report_unavailable_in_demo_without_generating_state() {
 }
 
 #[test]
-fn relay_endpoint_selectors_match_slint_selector_encoding() {
+fn relay_endpoint_selectors_match_legacy_selector_encoding() {
     assert_eq!(
         relay_send_source("default-input"),
         RelaySendSource::DefaultInput

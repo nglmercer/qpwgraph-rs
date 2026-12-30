@@ -1,0 +1,21 @@
+[package]
+name = "pw-graph-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[[bin]]
+name = "qpwgraph-rs"
+path = "src/main.rs"
+
+[features]
+default = ["pipewire", "alsa", "screencast", "wasm"]
+pipewire = ["pw-graph-ui-service/pipewire"]
+alsa = ["pw-graph-ui-service/alsa"]
+screencast = ["pw-graph-ui-service/screencast"]
+wasm = ["pw-graph-ui-service/wasm"]
+
+[dependencies]
+pw-graph-ui-service = { path = "../pw-graph-ui-service", features = ["desktop"] }

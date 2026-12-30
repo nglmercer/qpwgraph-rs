@@ -13,7 +13,7 @@ const emit = defineEmits<{ close: [] }>()
 <template>
   <div class="absolute inset-0 z-40 flex items-center justify-center bg-[#05070a99]" @pointerdown.self="emit('close')">
     <section
-      class="relative flex max-h-[calc(100%-48px)] max-w-[calc(100%-48px)] flex-col overflow-hidden rounded-lg border border-[#617080] bg-[#222a33fa] shadow-2xl shadow-black/60"
+      class="relative flex max-h-[calc(100%_-_48px)] max-w-[calc(100%_-_48px)] flex-col overflow-hidden rounded-lg border border-[#617080] bg-[#222a33fa] shadow-2xl shadow-black/60"
       :style="{ width: width ?? 'min(720px, calc(100% - 48px))', height: height ?? 'min(520px, calc(100% - 48px))' }"
       @pointerdown.stop
     >

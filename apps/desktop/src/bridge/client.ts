@@ -59,7 +59,13 @@ function normalizeSnapshot(snapshot: UiSnapshot): UiSnapshot {
   return snapshot
 }
 
+type DesktopWindow = Window & {
+  ipc?: { postMessage(message: string): void }
+  receiveGraph?: (batch: string[]) => void
+}
+
 export class GraphClient {
+  private desktopSend?: (data: string) => void
   private socket: WebSocket | null = null
   private nextId = 1
   private pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
@@ -69,6 +75,24 @@ export class GraphClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
 
   connect(url: string) {
+    const desktop = typeof window === "undefined" ? undefined : window as DesktopWindow
+    const ipc = desktop?.ipc
+    if (desktop && ipc && (location.protocol === "remake-qpwgraph:" || location.hostname === "remake-qpwgraph.app")) {
+      if (this.desktopSend) return
+      this.desktopSend = (data) => {
+        const params = JSON.parse(data)
+        ipc.postMessage(JSON.stringify({ jsonrpc: "2.0", method: "graph", id: params.id, params }))
+      }
+      desktop.receiveGraph = (batch) => {
+        for (const message of batch) this.receive(message)
+        window.setTimeout(() => ipc.postMessage("poll"), 32)
+      }
+      this.onStatus?.("connected")
+      this.onConnection?.(true)
+      void this.request("getSnapshot", {})
+      ipc.postMessage("poll")
+      return
+    }
     if (this.socket?.readyState === WebSocket.OPEN || this.socket?.readyState === WebSocket.CONNECTING) return
     this.onStatus?.(`connecting to ${url}`)
     const socket = new WebSocket(url)
@@ -91,29 +115,33 @@ export class GraphClient {
       }
     }
     socket.onerror = () => this.onStatus?.("connection error")
-    socket.onmessage = (event) => {
-      const message = JSON.parse(String(event.data))
-      if (message.type === "response") {
-        const pending = this.pending.get(message.id)
-        if (!pending) return
-        this.pending.delete(message.id)
-        if (message.ok) {
-          if (message.snapshot) this.onSnapshot?.(normalizeSnapshot(message.snapshot))
-          pending.resolve(message)
-        } else pending.reject(new Error(message.error ?? "request failed"))
-      } else if (message.type === "event" && message.event === "snapshot") {
-        this.onSnapshot?.(normalizeSnapshot(message.snapshot))
-      }
+    socket.onmessage = (event) => this.receive(String(event.data))
+  }
+
+  private receive(data: string) {
+    const message = JSON.parse(data)
+    if (message.type === "response") {
+      const pending = this.pending.get(message.id)
+      if (!pending) return
+      this.pending.delete(message.id)
+      if (message.ok) {
+        if (message.snapshot) this.onSnapshot?.(normalizeSnapshot(message.snapshot))
+        pending.resolve(message)
+      } else pending.reject(new Error(message.error ?? "request failed"))
+    } else if (message.type === "event" && message.event === "snapshot") {
+      this.onSnapshot?.(normalizeSnapshot(message.snapshot))
     }
   }
 
   request<T = void>(type: string, payload: CommandPayload): Promise<T> {
     const socket = this.socket
-    if (!socket || socket.readyState !== WebSocket.OPEN) {
+    if (!this.desktopSend && (!socket || socket.readyState !== WebSocket.OPEN)) {
       return Promise.reject(new Error("service is not connected"))
     }
     const id = this.nextId++
-    socket.send(JSON.stringify({ id, type, ...payload }))
+    const data = JSON.stringify({ id, type, ...payload })
+    if (this.desktopSend) this.desktopSend(data)
+    else socket?.send(data)
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject })
     })

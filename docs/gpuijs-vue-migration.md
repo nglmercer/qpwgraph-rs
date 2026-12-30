@@ -1,3 +1,5 @@
+> Archivo histórico. La aplicación actual usa [Vue y WebView](ui-components.md).
+
 # Plan de migración a Vue + Tailwind + gpuijs
 
 Estado: el slice Vue ya cubre el shell visual, canvas avanzado, efectos,

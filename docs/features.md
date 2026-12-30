@@ -68,5 +68,5 @@ See [Packaging and releases](packaging.md).
 
 ## One canonical binary
 
-The production UI is Slint and the canonical executable is always
+The production UI uses Vue, WindRust and RemakeLive WebView and the canonical executable is always
 `qpwgraph-rs`.

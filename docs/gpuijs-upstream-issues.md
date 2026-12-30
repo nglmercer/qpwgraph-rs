@@ -1,3 +1,5 @@
+> Archivo histórico. La aplicación actual usa [Vue y WebView](ui-components.md).
+
 # gpuijs blockers found during the qpwgraph-rs migration
 
 These blockers are filed in `nglmercer/gpuijs`. The verification notes below

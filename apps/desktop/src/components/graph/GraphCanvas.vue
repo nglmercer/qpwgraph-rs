@@ -506,7 +506,6 @@ onMounted(() => {
     size.width = entry.contentRect.width
     size.height = entry.contentRect.height
   })
-  // GPUiJS dispatches ResizeObserver updates with the original DOM node.
   resizeObserver.observe(viewport.value)
   size.width = viewport.value.clientWidth
   size.height = viewport.value.clientHeight

@@ -12,6 +12,9 @@ path = "src/main.rs"
 
 [features]
 default = []
+screencast = ["pw-graph-backend/screencast"]
+wasm = ["pw-graph-backend/wasm"]
+desktop = ["dep:remakelive-host", "dep:tokio", "dep:include_dir"]
 pipewire = ["pw-graph-app-core/pipewire"]
 alsa = ["pw-graph-app-core/alsa"]
 
@@ -29,3 +32,6 @@ pw-graph-ui-protocol = { path = "../pw-graph-ui-protocol" }
 serde.workspace = true
 serde_json.workspace = true
 tungstenite = "0.26"
+remakelive-host = { git = "https://github.com/RemakeLive/host-runtime", rev = "31c3ef46f0f8dc793c39c7f757d88f0d63119035", features = ["webview"], optional = true }
+tokio = { version = "1", features = ["rt"], optional = true }
+include_dir = { version = "0.7", optional = true }

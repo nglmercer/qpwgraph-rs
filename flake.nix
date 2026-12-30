@@ -1,5 +1,5 @@
 {
-  description = "Slint PipeWire patchbay with optional ALSA MIDI support";
+  description = "WebView PipeWire patchbay with optional ALSA MIDI support";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -40,6 +40,7 @@
 
             buildInputs = with pkgs; [
               gtk3
+              webkitgtk_4_1
               libxkbcommon
               opus
               pipewire
@@ -96,6 +97,7 @@
 
             buildInputs = with pkgs; [
               gtk3
+              webkitgtk_4_1
               libxkbcommon
               opus
               pipewire

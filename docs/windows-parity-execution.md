@@ -26,7 +26,7 @@ changed. The staged manifest's product version 0.1.0 is not the installed INF ve
 - OBSERVATION: `package/release-audit.ps1 -Json`; preparation/toolchain checks do
   not close external gates. Audit reports missing HLK and disabled Secure Boot.
 - FAIL (pre-existing): `cargo fmt --all -- --check` in
-  `crates/pw-graph-slint/src/bridge/icons.rs` test formatting.
+  `crates/pw-graph-ui-service/src/icons.rs` test formatting.
 - NOT RUN: physical no-driver portable smoke (the optional driver is installed).
   The environment-gated test returning early is not live portable acceptance.
 
