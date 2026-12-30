@@ -329,9 +329,27 @@ fn meter_fingerprint(meters: &BTreeMap<NodeId, pw_graph_backend::AudioMeter>) ->
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for (node, meter) in meters {
         node.0.hash(&mut hasher);
-        ((meter.rms.clamp(0.0, 1.0) * 1000.0).round() as u32).hash(&mut hasher);
-        ((meter.peak.clamp(0.0, 1.0) * 1000.0).round() as u32).hash(&mut hasher);
+        meter.rms.to_bits().hash(&mut hasher);
+        meter.peak.to_bits().hash(&mut hasher);
         meter.available.hash(&mut hasher);
     }
     hasher.finish()
+}
+
+#[test]
+fn quiet_signal_changes_the_silence_fingerprint() {
+    let mut readings = BTreeMap::from([(
+        NodeId(1),
+        pw_graph_backend::AudioMeter {
+            node_id: NodeId(1),
+            port_id: None,
+            rms: 0.0,
+            peak: 0.0,
+            age_ms: 0,
+            available: true,
+        },
+    )]);
+    let silence = meter_fingerprint(&readings);
+    readings.get_mut(&NodeId(1)).unwrap().peak = 0.0001;
+    assert_ne!(silence, meter_fingerprint(&readings));
 }
