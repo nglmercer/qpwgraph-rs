@@ -4,7 +4,9 @@ Desktop audio graph and control UI for native PipeWire and Windows Core
 Audio backends, with ALSA Sequencer/WinMM MIDI routing, effects, metering,
 patchbay persistence, and platform-specific audio relay support.
 
-Hear mpv and ffplay mixed through the Studio output in a live PipeWire graph.
+Watch Audacious play through PipeWire in Easy mode. Hear the audio stop and
+resume as the stereo links are disconnected and restored, then listen for the
+volume change.
 
 [Watch the desktop demo](demo.mp4) · [WebM](demo.webm)
 
