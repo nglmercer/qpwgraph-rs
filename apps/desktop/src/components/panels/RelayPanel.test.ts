@@ -97,6 +97,7 @@ describe("RelayPanel", () => {
       "http://host:12",
       "bad host:12",
       "qpw-relay://host:12?pin=12345",
+      "qpw-relay://host:12?pin=abc%FF123",
     ]) {
       await address.setValue(invalid)
       expect(submit.element.disabled).toBe(true)
@@ -109,9 +110,9 @@ describe("RelayPanel", () => {
     expect(connect).toHaveBeenCalledWith("studio.local:48123", "", "emitter")
     await flushPromises()
     await pin.setValue("123456")
-    await address.setValue("qpw-relay://[::1]:48123/?pin=001234abc")
+    await address.setValue("qpw-relay://[::1]:48123/?pin=abc%26def%3F%25")
     await submit.trigger("click")
-    expect(connect).toHaveBeenLastCalledWith("[::1]:48123", "001234abc", "emitter")
+    expect(connect).toHaveBeenLastCalledWith("[::1]:48123", "abc&def?%", "emitter")
     expect(address.element.value).toBe("[::1]:48123")
   })
 

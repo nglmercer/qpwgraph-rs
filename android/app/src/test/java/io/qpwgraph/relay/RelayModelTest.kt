@@ -7,6 +7,14 @@ import org.junit.Test
 
 class RelayModelTest {
     @Test
+    fun scanned_pin_decodes_reserved_characters_once() {
+        val target = "studio:48123"
+        assertEquals(target to "abc&def?%", parseRelayQr("qpw-relay://$target?pin=abc%26def%3F%25"))
+        assertEquals(target to "abc+def", parseRelayQr("qpw-relay://$target?pin=abc+def"))
+        assertEquals(null, parseRelayQr("qpw-relay://$target?pin=abc%XXdef"))
+    }
+
+    @Test
     fun direction_maps_to_one_way_android_roles() {
         assertEquals(EffectiveAudioRole.Emitter, AudioDirection.MobileToDesktop.androidRole())
         assertEquals(EffectiveAudioRole.Host, AudioDirection.DesktopToMobile.androidRole())

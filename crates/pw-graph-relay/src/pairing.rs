@@ -6,6 +6,7 @@
 //! six digits remains a defensible length here: guessing is an online-only
 //! game, and [`crate::PAIRING_ATTEMPT_LIMIT`] makes each round of it costly.
 
+use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
 use rand::Rng;
 
 pub const PIN_LENGTH: usize = 6;
@@ -27,7 +28,7 @@ pub fn build_qr_payload(addr: impl std::fmt::Display, port: u16, pin: &str) -> S
     let pin = pin.trim();
     if !pin.is_empty() {
         payload.push_str("?pin=");
-        payload.push_str(pin);
+        payload.push_str(&utf8_percent_encode(pin, NON_ALPHANUMERIC).to_string());
     }
     payload
 }
@@ -46,12 +47,15 @@ pub fn parse_qr_payload(text: &str) -> Option<QrPayload> {
         let (target, query) = rest.split_once('?').unwrap_or((rest, ""));
         let target = target.trim_end_matches('/');
         split_host_port(target)?;
-        let pin = query
-            .split('&')
-            .find_map(|pair| pair.strip_prefix("pin="))
-            .map(str::trim)
-            .filter(|pin| !pin.is_empty())
-            .map(str::to_owned);
+        let encoded = query.split('&').find_map(|pair| pair.strip_prefix("pin="));
+        let pin = match encoded {
+            Some(value) => {
+                let decoded = percent_decode_str(value).decode_utf8().ok()?;
+                let pin = decoded.trim();
+                (!pin.is_empty()).then(|| pin.to_owned())
+            }
+            None => None,
+        };
         return Some(QrPayload {
             target: target.to_owned(),
             pin,
@@ -112,6 +116,21 @@ mod tests {
         let parsed = parse_qr_payload(&payload).unwrap();
         assert_eq!(parsed.target, "10.0.0.1:1234");
         assert_eq!(parsed.pin, None);
+    }
+
+    #[test]
+    fn payload_encodes_reserved_characters_in_pin() {
+        let pin = "abc&?%é#";
+        let payload = build_qr_payload("10.0.0.1", 48123, pin);
+        assert_eq!(
+            payload,
+            "qpw-relay://10.0.0.1:48123?pin=abc%26%3F%25%C3%A9%23"
+        );
+        assert_eq!(
+            parse_qr_payload(&payload).unwrap().pin.as_deref(),
+            Some(pin)
+        );
+        assert!(parse_qr_payload("qpw-relay://10.0.0.1:48123?pin=abc%FF").is_none());
     }
 
     #[test]

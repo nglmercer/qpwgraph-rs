@@ -1,5 +1,6 @@
 package io.qpwgraph.relay
 
+import java.net.URLDecoder
 import java.util.LinkedHashMap
 
 /** The only user-selectable relay state: the local end of the audio flow. */
@@ -261,11 +262,18 @@ fun parseRelayQr(raw: String): Pair<String, String?>? {
         val parts = rest.split('?', limit = 2)
         val target = parts[0].trimEnd('/')
         if (target.isEmpty()) return null
-        val pin = parts.getOrNull(1)
+        val encodedPin = parts.getOrNull(1)
             ?.split('&')
             ?.firstOrNull { it.startsWith("pin=") }
             ?.removePrefix("pin=")
-            ?.takeIf { it.isNotBlank() }
+        val pin = encodedPin?.let {
+            try {
+                // A literal '+' in a legacy QR is part of the PIN.
+                URLDecoder.decode(it.replace("+", "%2B"), "UTF-8").trim().ifEmpty { null }
+            } catch (_: IllegalArgumentException) {
+                return null
+            }
+        }
         return target to pin
     }
     if (Regex("""^[\w.\-]+:\d+$""").matches(text)) return text to null
