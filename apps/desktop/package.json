@@ -6,7 +6,8 @@
   "scripts": {
     "dev:web": "vite",
     "build:web": "vite build",
-    "dev:native": "bun run build:web && cargo run -p pw-graph-app --no-default-features -- --demo",
+    "dev:native": "bun run build:web && cargo run -p pw-graph-app --",
+    "dev:demo": "bun run build:web && cargo run -p pw-graph-app --no-default-features -- --demo",
     "build:native": "bun run build:web && cargo build -p pw-graph-app",
     "test": "vitest run",
     "typecheck": "vue-tsc --noEmit"

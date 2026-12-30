@@ -19,6 +19,10 @@ bun install --frozen-lockfile
 bun run dev:native
 ```
 
+`bun run dev:native` starts the live backend with the default Cargo features,
+including PipeWire and ALSA MIDI on Linux. Use `bun run dev:demo` for a
+synthetic graph without hardware.
+
 For browser development, start `cargo run -p pw-graph-ui-service -- --demo`
 from the repository root and `bun run dev:web` from `apps/desktop`. Open the
 local URL printed by Vite. Both modes use the same Vue components and stores.
@@ -26,7 +30,7 @@ For a new guide or plugin panel, place the Vue component under `src/components`
 so WindRust scans its classes. Use the graph store for graph commands.
 
 Run `bun run build:native` to build the embedded application, then launch
-`target/debug/qpwgraph-rs --demo` from the repository root.
+`target/debug/qpwgraph-rs` from the repository root.
 Rebuild the web assets before compiling Rust with the `desktop` feature.
 For Linux audio and MIDI, run the default `qpwgraph-rs` build without the demo flag.
 
