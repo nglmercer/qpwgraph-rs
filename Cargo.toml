@@ -11,7 +11,7 @@ members = [
     "crates/pw-graph-patchbay",
     "crates/pw-graph-config",
     "crates/pw-graph-i18n",
-    "crates/pw-graph-slint",
+    "crates/pw-graph-app",
     "crates/pw-graph-relay",
     "crates/pw-graph-relay-sdk",
     "crates/pw-graph-relay-android",
@@ -26,13 +26,6 @@ exclude = ["drivers/windows-audio"]
 [patch.crates-io]
 audiopus_sys = { path = "vendor/audiopus_sys" }
 libspa = { path = "vendor/libspa" }
-# The upstream menu crate enables the entire Windows globalization API module
-# for one UTF-16 length helper. That module also exposes raw ICU imports in
-# windows-sys 0.61, which conflicts with Slint's bundled ICU when lld-link is
-# used. Keep the menu implementation, but use its small local compatibility
-# patch instead.
-muda = { path = "vendor/muda" }
-
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
@@ -57,9 +50,6 @@ qpw-recording = { git = "https://github.com/nglmercer/qpw-media.git", rev = "43e
 qpw-dsp = { git = "https://github.com/nglmercer/qpw-media.git", rev = "43e5a553c40304711a54569fac7d42a984830647" }
 qpw-effects = { git = "https://github.com/nglmercer/qpw-media.git", rev = "43e5a553c40304711a54569fac7d42a984830647" }
 base64 = "0.22"
-slint = { version = "=1.17.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software"] }
-slint-build = "=1.17.1"
-rfd = "0.15"
 quick-xml = "0.41"
 regex = "1.10"
 serde = { version = "1.0", features = ["derive"] }

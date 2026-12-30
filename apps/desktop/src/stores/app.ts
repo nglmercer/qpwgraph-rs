@@ -166,7 +166,7 @@ export const useAppStore = defineStore("app", {
     },
     zoomAtCenter(factor: number) {
       const graph = useGraphStore()
-      graph.zoom = clamp(graph.zoom * factor, 0.35, 2.5)
+      graph.zoomAt(factor)
     },
     panBy(dx: number, dy: number) {
       const graph = useGraphStore()

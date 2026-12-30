@@ -102,3 +102,16 @@ it("does not recreate a removed node or apply its failed move to a replacement",
   socket.publish(snapshot(45))
   expect(graph.nodeById(a)?.x).toBe(45)
 })
+
+it("keeps the zoom anchor fixed at the pointer or viewport center and respects limits", () => {
+  graph.viewportWidth = 1000
+  graph.viewportHeight = 600
+  graph.panX = 80
+  graph.panY = -20
+  graph.zoomAt(2)
+  expect([graph.panX, graph.panY, graph.zoom]).toEqual([-340, -340, 2])
+  graph.zoomAt(4, 100, 200)
+  expect([graph.panX, graph.panY, graph.zoom]).toEqual([-450, -475, 2.5])
+  graph.zoomAt(0.01)
+  expect(graph.zoom).toBe(0.35)
+})

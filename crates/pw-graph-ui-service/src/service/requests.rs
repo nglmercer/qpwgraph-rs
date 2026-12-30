@@ -195,9 +195,10 @@ pub(super) fn process_request(
         }
         UiRequest::SaveRecording { recorder, path, .. } => {
             let recorder = parse_recorder(&recorder)?;
-            let path = path.map(std::path::PathBuf::from).unwrap_or_else(|| {
-                std::env::temp_dir().join(format!("qpwgraph-recording-{recorder}.wav"))
-            });
+            let path = match path {
+                Some(path) => std::path::PathBuf::from(path),
+                None => recording_destination(&state.config)?,
+            };
             state
                 .backend
                 .driver_mut()
@@ -561,4 +562,20 @@ fn parse_link(value: &str) -> Result<LinkId, String> {
         .parse::<u64>()
         .map(LinkId)
         .map_err(|_| format!("invalid link id: {value}"))
+}
+
+pub(super) fn recording_destination(
+    config: &pw_graph_config::AppConfig,
+) -> Result<std::path::PathBuf, String> {
+    let directory = config
+        .recording_dir
+        .clone()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| pw_graph_config::config_dir("qpwgraph-rs").join("recordings"));
+    let stem = pw_graph_backend::router::render_recording_filename(
+        &config.recording_filename_template,
+        std::time::SystemTime::now(),
+    );
+    pw_graph_backend::router::unique_recording_path(directory, &stem, "wav")
+        .map_err(|error| error.to_string())
 }

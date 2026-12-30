@@ -61,7 +61,7 @@
   "effects.no_active_effects": "Aucun nœud d’effet actif. Choisissez un effet ci-dessous et cliquez sur Ajouter.",
   "effects.no_video_filters": "Aucun nœud de filtre vidéo. Choisissez un filtre ci-dessous et cliquez sur Ajouter.",
   "effects.initial_settings_backend_defaults": "Ces paramètres utilisent les valeurs par défaut du backend jusqu’à l’ajout d’options de création.",
-  "effects.video_geometry_defaults": "Les filtres géométriques utilisent les mêmes valeurs 640×480 que l’UI Slint.",
+  "effects.video_geometry_defaults": "Les filtres géométriques utilisent les mêmes valeurs 640×480 que l’interface.",
   "effects.audio_summary": "{types} types d’effet · {active} actifs",
   "effects.video_summary": "{types} filtres vidéo · {active} actifs",
   "effects.state_label": "État : {health} · {lifecycle}",

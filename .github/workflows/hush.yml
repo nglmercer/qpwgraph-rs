@@ -8,7 +8,9 @@ on:
       - "vendor/nnnoiseless/**"
       - "crates/pw-graph-effects/**"
       - "crates/pw-graph-backend/**"
-      - "crates/pw-graph-slint/**"
+      - "crates/pw-graph-app/**"
+      - "crates/pw-graph-ui-service/**"
+      - "apps/desktop/**"
       - ".github/workflows/hush.yml"
       - "Cargo.lock"
   pull_request:
@@ -16,7 +18,9 @@ on:
       - "vendor/nnnoiseless/**"
       - "crates/pw-graph-effects/**"
       - "crates/pw-graph-backend/**"
-      - "crates/pw-graph-slint/**"
+      - "crates/pw-graph-app/**"
+      - "crates/pw-graph-ui-service/**"
+      - "apps/desktop/**"
       - ".github/workflows/hush.yml"
       - "Cargo.lock"
 

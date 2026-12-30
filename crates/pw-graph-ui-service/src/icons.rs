@@ -1,6 +1,6 @@
 //! Resolve backend-provided icon references for WebSocket UI clients.
 //!
-//! The browser/gpuijs renderer cannot load arbitrary files from the user's
+//! The browser/WebView renderer cannot load arbitrary files from the user's
 //! icon theme, so the local service resolves the XDG reference once and sends
 //! a small data URL in the snapshot. This is presentation cache data only;
 //! routing identity continues to use `Node::icon_name` and `NodeIdentity`.

@@ -23,7 +23,7 @@ The code is split into focused crates:
 - `pw-graph-ui-protocol` defines WebSocket requests and snapshots.
 - `pw-graph-ui-service` runs the graph for WebSocket clients.
 - `pw-graph-video` associates frames with graph timing, effects and previews.
-- `pw-graph-app`: canonical Slint application shell and UI bridge.
+- `pw-graph-app`: WebView entry point for the embedded Vue application.
 - `pw-graph-utils`: shared helpers — atomic file writes, hex, string-enum
   macros — depended on across the workspace.
 
@@ -39,13 +39,13 @@ builds and never replaces the user-mode router.
 
 ## Layering
 
-Both frontends call [`DesktopBackend::open`](../crates/pw-graph-app-core/src/desktop.rs)
+The shared service calls [`DesktopBackend::open`](../crates/pw-graph-app-core/src/desktop.rs)
 with the same `BackendOptions`. The returned `ApplicationDriver` gives
 commands and patchbay reconciliation direct access to the selected driver.
-Slint keeps window state, localization and user preferences in its bridge.
-The WebSocket [service](../crates/pw-graph-ui-service/src/service.rs) keeps
+Vue stores manage window state, localization and user preferences.
+The [service](../crates/pw-graph-ui-service/src/service.rs) keeps
 request handling, reconciliation, snapshots and relay events on one owner
-thread. Socket threads exchange owned messages with that thread.
+thread. WebView IPC and WebSocket workers send owned messages to that thread.
 
 | Change | Implementation |
 | --- | --- |
@@ -77,7 +77,7 @@ A fresh checkout builds without a local copy of the library.
 | `qpw_effects` runs guarded blocks with caller-provided dry buffers | The host owns the plugin ABI, Wasmi instruction limits and Hush inference. |
 | `qpw_recording` drains a bounded queue to WAV and repairs unfinished files | The host chooses when to start, resume, save and offer recovery. |
 
-Slint and the WebSocket service use the same [video commands](../crates/pw-graph-app-core/src/video.rs),
+The desktop and browser clients use the same [video commands](../crates/pw-graph-app-core/src/video.rs),
 [relay policy](../crates/pw-graph-app-core/src/relay.rs) and [node reports](../crates/pw-graph-app-core/src/diagnostics.rs).
 The frontends retain their presentation, translation and persistence code.
 Relay handover tracks offers by generation and session so a late reply cannot
@@ -142,7 +142,7 @@ cargo xtask test -p pw-graph-backend -p pw-graph-video --features native-media -
 cargo xtask test -p pw-graph-backend --test parity_contract --test effect_nodes --locked
 cargo xtask test -p pw-graph-app-core --no-default-features --lib --locked
 cargo xtask test -p pw-graph-ui-service --locked -- --test-threads=1
-cargo xtask test -p pw-graph-app --bin qpwgraph-rs --locked -- source::tests:: bridge::tests:: --test-threads=1
+cargo xtask test -p pw-graph-ui-service --lib --locked -- --test-threads=1
 ```
 
 These checks do not establish physical latency, camera or MIDI device
@@ -158,7 +158,7 @@ override its non-realtime `prepare_instance` hook for model or module-backed
 resources. `EffectComponentManager` runs those hooks on a small bounded loader
 pool and emits ticketed progress/ready/failure events.
 
-Slint, the service and the demo backend use `EffectCreateRequest` for both
+The service and the demo backend use `EffectCreateRequest` for both
 standalone nodes and insertions. `begin_create_effect` returns a ticket.
 The service associates each ticket with the requesting socket and request
 ID so it can handle other clients while preparation runs. A driver activates
@@ -194,7 +194,7 @@ metadata before building graph nodes. `NodeIdentity` deliberately separates
 durable application hints (`application.id`, process binary/name, effect
 instance) from current-session diagnostics (`object.serial`, client/global
 IDs). `EndpointSelector` and `EndpointResolution` live in `pw-graph-core`, so
-matching never depends on Slint or on a numeric-ID tie breaker. The resolver
+matching never depends on the renderer or on a numeric-ID tie breaker. The resolver
 returns `Exact`, `UniqueFallback`, `Ambiguous`, or `Missing`; equal candidates
 are therefore safe to inspect rather than unsafe to guess.
 
@@ -207,18 +207,9 @@ pending, ambiguous matches remain untouched, and backend failures retry with a
 bounded backoff. Manual deletion updates desired state so the reconciler does
 not fight the user.
 
-The Slint bridge requests compact Hush snapshots during ordinary synchronization
-and asks the effect driver for a full report only for the diagnostics dialog.
-The reusable `DiagnosticsView` and `DiagnosticsDialog` components in
-`ui/components/` provide the selectable report, copy action, optional summary,
-and close behavior for effects, PipeWire identity, patchbay reconciliation, or
-any future support/debug surface. Feature-specific dialogs only adapt their
-data and callbacks. None of these control-plane operations enter the Hush
-realtime callback; model loading, inference, filesystem I/O, locks, waits, and
-joins remain worker/control-plane work.
+The Vue diagnostics dialogs use the shared graph service.
 
 ## Further reading
 
-- [Slint UI structure](ui-components.md) — how `src/bridge/` translates
-  application models into Slint rows.
+- [Vue UI structure](ui-components.md)
 - [Platform parity](platform-parity.md) — what each backend can and cannot do.

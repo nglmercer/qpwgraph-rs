@@ -61,7 +61,7 @@
   "effects.no_active_effects": "No active effect nodes. Choose an effect below and press Add.",
   "effects.no_video_filters": "No video filter nodes. Choose a filter below and press Add.",
   "effects.initial_settings_backend_defaults": "These parameters use backend defaults until draft creation options are added.",
-  "effects.video_geometry_defaults": "Geometry filters use the same 640×480 defaults as the Slint UI.",
+  "effects.video_geometry_defaults": "Geometry filters use the same 640×480 defaults as the graph.",
   "effects.audio_summary": "{types} effect types · {active} active",
   "effects.video_summary": "{types} video filters · {active} active",
   "effects.state_label": "State: {health} · {lifecycle}",

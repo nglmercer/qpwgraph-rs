@@ -111,7 +111,7 @@ function updatePlaybackGain(event: Event) {
 </script>
 
 <template>
-  <aside class="absolute inset-y-0 right-0 z-30 flex w-1/2 min-w-[430px] flex-col border-l border-[#42505e] bg-[#202833fa] shadow-2xl shadow-black/50">
+  <aside class="absolute inset-y-0 right-0 z-30 flex w-[50%] min-w-[430px] flex-col border-l border-[#42505e] bg-[#202833fa] shadow-2xl shadow-black/50">
     <header class="flex h-11 shrink-0 items-center justify-between border-b border-[#42505e] bg-[#29323c] px-4">
       <div>
         <h2 class="text-[13px] font-semibold text-[#f0f4f7]">{{ app.t("relay.title") }}</h2>

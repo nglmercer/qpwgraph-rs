@@ -1,5 +1,5 @@
 {
-  description = "Slint PipeWire patchbay with optional ALSA MIDI support";
+  description = "WebView PipeWire patchbay with optional ALSA MIDI support";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -19,6 +19,17 @@
         let
           pkgs = import nixpkgs { inherit system; };
           inherit (pkgs) lib;
+          frontend = pkgs.buildNpmPackage {
+            pname = "qpwgraph-desktop-assets";
+            inherit version;
+            src = ./apps/desktop;
+            npmDeps = pkgs.importNpmLock { npmRoot = ./apps/desktop; };
+            npmConfigHook = pkgs.importNpmLock.npmConfigHook;
+            npmBuildScript = "build:web";
+            installPhase = ''
+              cp -r dist "$out"
+            '';
+          };
         in
         {
           default = pkgs.rustPlatform.buildRustPackage {
@@ -26,7 +37,13 @@
             inherit version;
             src = ./.;
 
-            cargoLock.lockFile = ./Cargo.lock;
+            cargoLock = {
+              lockFile = ./Cargo.lock;
+              allowBuiltinFetchGit = true;
+            };
+            preBuild = ''
+              cp -r ${frontend} apps/desktop/dist
+            '';
             cargoBuildFlags = [ "--package" "pw-graph-app" ];
             cargoTestFlags = [ "--workspace" "--all-features" ];
 
@@ -40,6 +57,7 @@
 
             buildInputs = with pkgs; [
               gtk3
+              webkitgtk_4_1
               libxkbcommon
               opus
               pipewire
@@ -96,6 +114,7 @@
 
             buildInputs = with pkgs; [
               gtk3
+              webkitgtk_4_1
               libxkbcommon
               opus
               pipewire

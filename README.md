@@ -1,12 +1,40 @@
 # qpwgraph-rs
 
-Slint desktop audio graph and control UI for native PipeWire and Windows Core
+Desktop audio graph and control UI for native PipeWire and Windows Core
 Audio backends, with ALSA Sequencer/WinMM MIDI routing, effects, metering,
 patchbay persistence, and platform-specific audio relay support.
 
 https://github.com/user-attachments/assets/d7a9b1d4-d6d3-4ef2-b0d1-4cfc2de64650
 
-## Quick start
+## Vue desktop and browser demo
+
+The Vue application in `apps/desktop` uses WindRust for CSS. The desktop build
+embeds the Vite output in RemakeLive Host Runtime and exchanges graph commands
+and snapshots over the WebView IPC bridge. On Linux install GTK 3 and WebKitGTK
+4.1 development packages alongside the Rust backend dependencies.
+
+```bash
+cd apps/desktop
+bun install --frozen-lockfile
+bun run dev:native
+```
+
+`bun run dev:native` starts the live backend with the default Cargo features,
+including PipeWire and ALSA MIDI on Linux. Use `bun run dev:demo` for a
+synthetic graph without hardware.
+
+For browser development, start `cargo run -p pw-graph-ui-service -- --demo`
+from the repository root and `bun run dev:web` from `apps/desktop`. Open the
+local URL printed by Vite. Both modes use the same Vue components and stores.
+For a new guide or plugin panel, place the Vue component under `src/components`
+so WindRust scans its classes. Use the graph store for graph commands.
+
+Run `bun run build:native` to build the embedded application, then launch
+`target/debug/qpwgraph-rs` from the repository root.
+Rebuild the web assets before compiling Rust with the `desktop` feature.
+For Linux audio and MIDI, run the default `qpwgraph-rs` build without the demo flag.
+
+## WebView application
 
 ```bash
 cargo run --release -p pw-graph-app            # native backend
@@ -73,9 +101,7 @@ available on `PATH`; otherwise Cargo uses the normal MSVC linker. Explicit
 `CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER` environment overrides always
 take precedence.
 
-Linux and Windows MSVC builds enable both Skia and Slint's software renderer.
-Windows GNU targets use the software renderer so checking the desktop from
-Linux does not require Visual C++ to build Skia. See the
+Linux uses WebKitGTK 4.1 and Windows uses WebView2. See the
 [synthetic checks](docs/architecture.md#synthetic-checks) for headless tests.
 
 ### Windows application and microphone routing
@@ -125,8 +151,6 @@ Every article lives in [`docs/`](docs). This page is the index.
 | --- | --- |
 | [Workspace architecture](docs/architecture.md) | Crate layout, layering, backend namespacing |
 | [The user-mode audio router](docs/audio-router.md) | The PCM routing engine: routes, mixing, conversion, meters |
-| [Slint UI structure](docs/ui-components.md) | How the bridge feeds the Slint shell |
-| [Vue/gpuijs migration plan](docs/gpuijs-vue-migration.md) | Incremental migration away from the Slint shell |
 | [The keyboard contract](docs/keyboard.md) | Shortcut table, focus routing, Escape precedence |
 | [Relay wire protocol, version 3](docs/relay-protocol.md) | Control and audio channels, pairing, crypto |
 | [Adaptive noise reduction report](docs/adaptive-noise-reduction.md) | Why the four-band suppressor was removed |

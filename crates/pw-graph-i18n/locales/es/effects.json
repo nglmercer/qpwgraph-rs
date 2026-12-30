@@ -61,7 +61,7 @@
   "effects.no_active_effects": "No hay nodos de efecto activos. Elige un efecto abajo y pulsa Añadir.",
   "effects.no_video_filters": "No hay nodos de filtro de vídeo. Elige un filtro abajo y pulsa Añadir.",
   "effects.initial_settings_backend_defaults": "Estos parámetros usan los valores predeterminados del backend hasta que se añadan opciones de creación.",
-  "effects.video_geometry_defaults": "Los filtros de geometría usan los mismos valores predeterminados de 640×480 que la UI Slint.",
+  "effects.video_geometry_defaults": "Los filtros de geometría usan los mismos valores predeterminados de 640×480 que la interfaz.",
   "effects.audio_summary": "{types} tipos de efecto · {active} activos",
   "effects.video_summary": "{types} filtros de vídeo · {active} activos",
   "effects.state_label": "Estado: {health} · {lifecycle}",
