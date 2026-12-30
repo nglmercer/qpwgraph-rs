@@ -576,11 +576,14 @@ onBeforeUnmount(() => {
     @contextmenu.prevent
     :style="gridStyle"
   >
-    <svg
-      class="absolute left-0 top-0 overflow-hidden"
-      :style="{ width: `${size.width}px`, height: `${size.height}px`, pointerEvents: 'none' }"
+    <div
+      class="pointer-events-none absolute inset-0"
+      :style="{ transformOrigin: '0 0', transform: `translate(${store.panX}px, ${store.panY}px) scale(${store.zoom})` }"
     >
-      <g :transform="`translate(${store.panX} ${store.panY}) scale(${store.zoom})`">
+      <svg
+        class="absolute left-0 top-0"
+        :style="{ width: `${size.width}px`, height: `${size.height}px`, pointerEvents: 'none', overflow: 'visible' }"
+      >
         <path
           v-for="link in renderedLinks"
           :key="`hit-${link.id}`"
@@ -610,12 +613,7 @@ onBeforeUnmount(() => {
           stroke-dasharray="7 5"
           stroke-linecap="round"
         />
-      </g>
-    </svg>
-    <div
-      class="pointer-events-none absolute inset-0 origin-top-left"
-      :style="{ transform: `translate(${store.panX}px, ${store.panY}px) scale(${store.zoom})` }"
-    >
+      </svg>
       <div
         v-if="drag.current?.kind === 'box' && drag.current.active"
         class="pointer-events-none absolute z-30 border border-[#62a8ff] bg-[#62a8ff20]"
