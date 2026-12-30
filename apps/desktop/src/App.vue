@@ -42,8 +42,8 @@ function onKeydown(event: KeyboardEvent) {
   if (result.kind === "action") {
     app.action(result.action)
   } else if (result.kind === "pan") {
-    graph.panX += result.dx
-    graph.panY += result.dy
+    graph.panX -= result.dx
+    graph.panY -= result.dy
   } else {
     (document.querySelector(".shortcut-search-input") as { focus?: () => void } | null)?.focus?.()
   }
@@ -55,7 +55,7 @@ watch(() => graph.snapshot.settings, (settings) => {
 })
 watch(() => graph.snapshot.nodes, () => {
   if (graph.connected) app.syncNodeAppearance(graph.snapshot)
-}, { deep: true })
+})
 watch(() => graph.snapshot.recoveredRecordings?.length ?? 0, (count) => {
   if (count > 0 && graph.connected && !app.recoveryAutoOpened) {
     app.recoveryAutoOpened = true

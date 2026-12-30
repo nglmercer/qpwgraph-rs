@@ -4,6 +4,7 @@ import { useGraphStore } from "@/stores/graph"
 import { useAppStore } from "@/stores/app"
 import type { UiLink, UiNode, UiPort } from "@/bridge/types"
 import { NODE_WIDTH, cubicPath, distanceToCubic, nodeAccent, nodeHeight, portPosition as nodePortPosition } from "./graphGeometry"
+import { connectionPairs, type PortPair } from "./connections"
 import GraphNode from "./GraphNode.vue"
 
 const store = useGraphStore()
@@ -117,7 +118,7 @@ function pendingPath() {
 }
 
 function hitRerouteEndpoint(point: { x: number; y: number }) {
-  for (const link of visibleLinks.value) {
+  for (const link of renderedLinks.value) {
     if (!link.mutable) continue
     const endpoints = linkEndpoints(link)
     if (Math.hypot(point.x - endpoints.start.x, point.y - endpoints.start.y) <= 12 / store.zoom) return { link, end: "output" as const }
@@ -161,6 +162,9 @@ function beginWindowDrag() {
 }
 
 function clearWindowDrag() {
+  if (moveFrame) cancelAnimationFrame(moveFrame)
+  moveFrame = 0
+  pendingMove = null
   drag.current = null
   store.pendingPortId = null
   pendingNode.id = null
@@ -175,6 +179,21 @@ function clearWindowDrag() {
 function onDragPointerUp(event: PointerEvent) {
   const active = drag.current
   if (active?.pointerId !== event.pointerId || active.button !== event.button) return
+  if (active.kind === "node" && (app.connectMode === "easy" || app.connectThrough)
+    && active.origins.size === 1 && Math.hypot(event.clientX - active.startX, event.clientY - active.startY) > 4) {
+    const [id] = active.origins.keys()
+    const target = document.elementsFromPoint(event.clientX, event.clientY)
+      .find(element => element instanceof HTMLElement && element.dataset.graphNode && element.dataset.graphNode !== id)
+    const targetId = target?.getAttribute("data-graph-node")
+    const start = store.nodeById(id)
+    const end = targetId ? store.nodeById(targetId) : undefined
+    if (start && end) {
+      clearWindowDrag()
+      const pairs = connectionPairs(start, end)
+      void connectPairs(app.connectMode === "easy" ? pairs : pairs.slice(0, 1))
+      return
+    }
+  }
   updateDragPosition(event)
   endDrag()
 }
@@ -266,8 +285,16 @@ function onPointerMove(event: PointerEvent) {
     endDrag()
     return
   }
-  updateDragPosition(event)
+  pendingMove = event
+  if (!moveFrame) moveFrame = requestAnimationFrame(() => {
+    moveFrame = 0
+    if (pendingMove) updateDragPosition(pendingMove)
+    pendingMove = null
+  })
 }
+
+let pendingMove: PointerEvent | null = null
+let moveFrame = 0
 
 function updateDragPosition(event: PointerEvent) {
   if (!drag.current) return
@@ -316,32 +343,54 @@ function endDrag() {
 
 function onWheel(event: WheelEvent) {
   if (drag.current) return
-  if (event.ctrlKey && Math.abs(event.deltaX) < 1) {
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? size.height : 1
+  const dx = event.deltaX * unit
+  const dy = event.deltaY * unit
+  if (event.ctrlKey || event.metaKey) {
     const rect = viewport.value?.getBoundingClientRect()
     if (!rect) return
     const atX = event.clientX - rect.left
     const atY = event.clientY - rect.top
-    const before = screenToWorld(event.clientX, event.clientY)
-    const target = Math.min(2.5, Math.max(0.35, store.zoom * (1 + event.deltaY * 0.002)))
-    store.zoom = target
-    store.panX = atX - before.x * target
-    store.panY = atY - before.y * target
+    store.zoomAt(Math.exp(-dy * 0.002), atX, atY)
   } else if (event.shiftKey) {
-    store.panX += Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
+    store.panX -= Math.abs(dx) > Math.abs(dy) ? dx : dy
   } else {
-    store.panX += event.deltaX
-    store.panY += event.deltaY
+    store.panX -= dx
+    store.panY -= dy
   }
 }
 
-function pushConnectHistory(output: string, input: string) {
+async function connectPairs(pairs: PortPair[]) {
+  if (!pairs.length) {
+    app.notify(app.t("status.easy_connect_no_pairs"), true)
+    return
+  }
+  const created: PortPair[] = []
+  let existing = 0
+  for (const pair of pairs) {
+    if (store.links.some(link => link.outputPort === pair.output && link.inputPort === pair.input)) {
+      existing++
+      continue
+    }
+    if (!await store.connectPorts(pair.output, pair.input)) {
+      app.notify(store.status, true)
+      break
+    }
+    created.push(pair)
+  }
+  if (existing === pairs.length) app.notify(app.t("status.easy_connect_existing", { existing }))
+  if (!created.length) return
   app.pushHistory({
     description: app.t("history.connect_ports"),
     undo: async () => {
-      const link = store.snapshot.links.find((candidate) => candidate.outputPort === output && candidate.inputPort === input)
-      if (link) await store.disconnectLink(link.id)
+      for (const { output, input } of created) {
+        const link = store.links.find(link => link.outputPort === output && link.inputPort === input)
+        if (link?.mutable) await store.disconnectLink(link.id)
+      }
     },
-    redo: async () => { await store.connectPorts(output, input) },
+    redo: async () => {
+      for (const { output, input } of created) await store.connectPorts(output, input)
+    },
   })
 }
 
@@ -366,6 +415,11 @@ function setMutedWithHistory(node: UiNode, muted: boolean) {
 }
 
 function beginConnection(event: PointerEvent) {
+  // Touch and pen can implicitly capture the pointer on the starting port.
+  const origin = event.target
+  if (origin instanceof Element && origin.hasPointerCapture(event.pointerId)) {
+    origin.releasePointerCapture(event.pointerId)
+  }
   drag.current = { kind: "connection", pointerId: event.pointerId, button: event.button }
   updatePointer(event)
   beginWindowDrag()
@@ -373,6 +427,7 @@ function beginConnection(event: PointerEvent) {
 
 function startConnection(event: PointerEvent, port: UiPort) {
   if (drag.current || event.button !== 0) return
+  event.preventDefault()
   store.pendingPortId = port.id
   beginConnection(event)
 }
@@ -385,6 +440,12 @@ function isConnectionDrop(event: PointerEvent) {
 async function finishConnection(event: PointerEvent, port: UiPort) {
   if (!isConnectionDrop(event)) return
   const active = reroute.current
+  if (!active && (app.connectMode === "easy" || pendingNode.id)) {
+    const target = store.nodeById(port.nodeId)
+    if (target) finishNodeConnection(event, target, port)
+    else clearWindowDrag()
+    return
+  }
   const start = store.pendingPortId ? store.portById(store.pendingPortId) : undefined
   clearWindowDrag()
   if (active) {
@@ -408,8 +469,7 @@ async function finishConnection(event: PointerEvent, port: UiPort) {
   const output = start.direction === "Source" ? start : port.direction === "Source" ? port : undefined
   const input = start.direction === "Sink" ? start : port.direction === "Sink" ? port : undefined
   if (!output || !input || output.portType !== input.portType) return
-  void store.connectPorts(output.id, input.id)
-  pushConnectHistory(output.id, input.id)
+  await connectPairs([{ output: output.id, input: input.id }])
 }
 
 function startNodeConnection(event: PointerEvent, node: UiNode) {
@@ -420,28 +480,17 @@ function startNodeConnection(event: PointerEvent, node: UiNode) {
   beginConnection(event)
 }
 
-function compatiblePair(start: UiNode, end: UiNode) {
-  for (const output of start.ports.filter((port) => port.direction === "Source")) {
-    const input = end.ports.find((port) => port.direction === "Sink" && port.portType === output.portType)
-    if (input) return { output, input }
-  }
-  for (const output of end.ports.filter((port) => port.direction === "Source")) {
-    const input = start.ports.find((port) => port.direction === "Sink" && port.portType === output.portType)
-    if (input) return { output, input }
-  }
-  return null
-}
-
-function finishNodeConnection(event: PointerEvent, node: UiNode) {
+function finishNodeConnection(event: PointerEvent, node: UiNode, target?: UiPort) {
   if (!isConnectionDrop(event)) return
-  const start = pendingNode.id ? store.nodeById(pendingNode.id) : undefined
+  if (reroute.current) return clearWindowDrag()
+  const pin = store.pendingPortId ? store.portById(store.pendingPortId) : undefined
+  const sourceId = pendingNode.id ?? pin?.nodeId
+  const start = sourceId ? store.nodeById(sourceId) : undefined
   clearWindowDrag()
   if (!start || start.id === node.id) return
-  const pair = compatiblePair(start, node)
-  if (pair) {
-    void store.connectPorts(pair.output.id, pair.input.id)
-    pushConnectHistory(pair.output.id, pair.input.id)
-  }
+  if (app.connectMode !== "easy" && !app.connectThrough) return
+  const pairs = connectionPairs(start, node, pin, target)
+  void connectPairs(app.connectMode === "easy" ? pairs : pairs.slice(0, 1))
 }
 
 function openVideoPreview(node: UiNode) {
@@ -503,12 +552,12 @@ function minimapNavigate(event: PointerEvent) {
 onMounted(() => {
   if (!viewport.value) return
   resizeObserver = new ResizeObserver(([entry]) => {
-    size.width = entry.contentRect.width
-    size.height = entry.contentRect.height
+    size.width = store.viewportWidth = entry.contentRect.width
+    size.height = store.viewportHeight = entry.contentRect.height
   })
   resizeObserver.observe(viewport.value)
-  size.width = viewport.value.clientWidth
-  size.height = viewport.value.clientHeight
+  size.width = store.viewportWidth = viewport.value.clientWidth
+  size.height = store.viewportHeight = viewport.value.clientHeight
 })
 
 onBeforeUnmount(() => {
@@ -520,7 +569,7 @@ onBeforeUnmount(() => {
 <template>
   <section
     ref="viewport"
-    class="relative h-full overflow-hidden bg-[#191d24]"
+    class="relative h-full touch-none overflow-hidden bg-[#191d24]"
     :class="drag.current?.kind === 'pan' ? 'cursor-grabbing' : store.pendingPortId || pendingNode.id || reroute.current ? 'cursor-crosshair' : ''"
     @pointerdown="startCanvasPointer"
     @wheel.prevent="onWheel"

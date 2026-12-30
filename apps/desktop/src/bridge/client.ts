@@ -65,7 +65,7 @@ type DesktopWindow = Window & {
 }
 
 export class GraphClient {
-  private desktopSend?: (data: string) => void
+  private desktopSend?: (params: { id: number; type: string }) => void
   private socket: WebSocket | null = null
   private nextId = 1
   private pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
@@ -79,12 +79,17 @@ export class GraphClient {
     const ipc = desktop?.ipc
     if (desktop && ipc && (location.protocol === "remake-qpwgraph:" || location.hostname === "remake-qpwgraph.app")) {
       if (this.desktopSend) return
-      this.desktopSend = (data) => {
-        const params = JSON.parse(data)
+      this.desktopSend = (params) => {
         ipc.postMessage(JSON.stringify({ jsonrpc: "2.0", method: "graph", id: params.id, params }))
       }
       desktop.receiveGraph = (batch) => {
-        for (const message of batch) this.receive(message)
+        // Resolve every command, but only render the newest full graph in this batch.
+        let latest: UiSnapshot | undefined
+        for (const message of batch) {
+          const snapshot = this.receive(message)
+          if (snapshot) latest = snapshot
+        }
+        if (latest) this.onSnapshot?.(normalizeSnapshot(latest))
         window.setTimeout(() => ipc.postMessage("poll"), 32)
       }
       this.onStatus?.("connected")
@@ -115,7 +120,10 @@ export class GraphClient {
       }
     }
     socket.onerror = () => this.onStatus?.("connection error")
-    socket.onmessage = (event) => this.receive(String(event.data))
+    socket.onmessage = (event) => {
+      const snapshot = this.receive(String(event.data))
+      if (snapshot) this.onSnapshot?.(normalizeSnapshot(snapshot))
+    }
   }
 
   private receive(data: string) {
@@ -125,11 +133,11 @@ export class GraphClient {
       if (!pending) return
       this.pending.delete(message.id)
       if (message.ok) {
-        if (message.snapshot) this.onSnapshot?.(normalizeSnapshot(message.snapshot))
         pending.resolve(message)
+        return message.snapshot as UiSnapshot | undefined
       } else pending.reject(new Error(message.error ?? "request failed"))
     } else if (message.type === "event" && message.event === "snapshot") {
-      this.onSnapshot?.(normalizeSnapshot(message.snapshot))
+      return message.snapshot as UiSnapshot
     }
   }
 
@@ -139,9 +147,9 @@ export class GraphClient {
       return Promise.reject(new Error("service is not connected"))
     }
     const id = this.nextId++
-    const data = JSON.stringify({ id, type, ...payload })
+    const data = { id, type, ...payload }
     if (this.desktopSend) this.desktopSend(data)
-    else socket?.send(data)
+    else socket?.send(JSON.stringify(data))
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject })
     })

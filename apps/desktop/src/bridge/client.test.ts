@@ -25,10 +25,11 @@ it("delivers desktop responses and graph events through the WebView bridge", asy
   bridge.receiveGraph!([
     JSON.stringify({ type: "response", id: initial.id, ok: true, snapshot }),
     JSON.stringify({ type: "response", id: next.id, ok: true, snapshot }),
-    JSON.stringify({ type: "event", event: "snapshot", snapshot }),
+    JSON.stringify({ type: "event", event: "snapshot", snapshot: { ...snapshot, backend: "newest" } }),
   ])
   await expect(response).resolves.toMatchObject({ ok: true })
-  expect(client.onSnapshot).toHaveBeenCalledTimes(3)
+  expect(client.onSnapshot).toHaveBeenCalledTimes(1)
+  expect(client.onSnapshot).toHaveBeenCalledWith(expect.objectContaining({ backend: "newest" }))
   vi.advanceTimersByTime(32)
   expect(postMessage).toHaveBeenLastCalledWith("poll")
 })

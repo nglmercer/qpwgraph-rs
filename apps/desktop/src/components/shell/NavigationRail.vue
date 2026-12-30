@@ -14,7 +14,7 @@ type RailAction = {
 
 const app = useAppStore()
 const graph = useGraphStore()
-const hover = ref<{ label: string; y: number } | null>(null)
+const hover = ref<{ action: string; y: number } | null>(null)
 
 const topActions = computed<RailAction[]>(() => [
   { icon: "settings", label: app.t("nav.preferences"), action: "preferences", active: app.openDialog === "preferences" },
@@ -50,13 +50,20 @@ const actions = computed<RailAction[]>(() => [
   { icon: "filter", label: app.t("inspector.media_filter"), action: "cycle-filter", active: app.mediaFilter !== "all", visible: app.showCommonActions },
 ])
 
+const hoveredAction = computed(() => {
+  const action = hover.value?.action
+  if (!action) return
+  return topActions.value.find(item => item.action === action)
+    ?? actions.value.find(item => item.action === action && item.visible !== false)
+})
+
 function run(item: RailAction) {
   if (item.enabled === false) return
   app.action(item.action)
 }
 
 function showTooltip(item: RailAction, event: MouseEvent) {
-  hover.value = { label: item.label, y: (event.currentTarget as HTMLElement).getBoundingClientRect().top }
+  hover.value = { action: item.action, y: (event.currentTarget as HTMLElement).getBoundingClientRect().top }
 }
 </script>
 
@@ -83,7 +90,7 @@ function showTooltip(item: RailAction, event: MouseEvent) {
           </button>
         </template>
         <div class="my-1.5 h-px w-[52px] bg-[#35414d]" />
-        <template v-for="item in actions" :key="`${item.icon}-${item.label}`">
+        <template v-for="item in actions" :key="item.action">
           <button
             v-if="item.visible !== false"
             class="flex h-[42px] w-[42px] items-center justify-center rounded border border-transparent transition-colors"
@@ -104,11 +111,11 @@ function showTooltip(item: RailAction, event: MouseEvent) {
       </div>
     </div>
     <div
-      v-if="hover"
+      v-if="hover && hoveredAction"
       class="pointer-events-none fixed left-[82px] z-50 whitespace-nowrap rounded border border-[#455464] bg-[#182029f5] px-2 py-1 text-[11px] text-[#dce7ee] shadow-lg"
       :style="{ top: `${hover.y + 8}px` }"
     >
-      {{ hover.label }}
+      {{ hoveredAction?.label }}
     </div>
   </aside>
 </template>

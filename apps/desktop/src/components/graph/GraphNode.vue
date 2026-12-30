@@ -58,18 +58,29 @@ function bodyPointerDown(event: PointerEvent) {
   else emit("select", event, props.node)
 }
 
-function meterSegments() {
+function rowPointerDown(event: PointerEvent, port: UiPort) {
+  if (app.connectMode === "easy") emit("portStart", event, port)
+  else bodyPointerDown(event)
+}
+
+function rowPointerUp(event: PointerEvent, port: UiPort) {
+  if (app.connectMode === "easy") emit("portEnd", event, port)
+  else emit("nodeConnectEnd", event, props.node)
+}
+
+const meterSegments = computed(() => {
   const level = audio.value.meterPeak ?? audio.value.meterRms ?? audio.value.volume ?? 0
   return Array.from({ length: 31 }, (_, index) => {
     const active = audio.value.muted ? false : index / 31 < Math.min(1, level)
     const tone = index < 22 ? (active ? "#39a6e0" : "#183443") : index < 28 ? (active ? "#dca44c" : "#46371f") : active ? "#dd4b48" : "#452423"
     return tone
   })
-}
+})
 </script>
 
 <template>
   <article
+    :data-graph-node="node.id"
     class="pointer-events-auto absolute left-0 top-0 select-none rounded-[7px] border shadow-lg shadow-black/20"
     :class="selected ? 'border-[#62a8ff] bg-[#293d58]' : 'border-[#536273] bg-[#242a31]'"
     :style="{ transform: `translate(${position.x}px, ${position.y}px)`, width: `${NODE_WIDTH}px`, height: `${height}px` }"
@@ -99,8 +110,8 @@ function meterSegments() {
     </header>
 
     <template v-if="controlsVisible">
-      <div v-if="hasAudioPanel(node) && !isRecorder(node)" class="relative h-[45px] border-b border-[#1b2229] bg-[#222a32]" @pointerdown.stop>
-        <div class="absolute left-[7px] top-[8px] flex h-7 items-center" style="width: calc(100% - 14px)">
+      <div v-if="hasAudioPanel(node) && !isRecorder(node)" class="relative h-[45px] border-b border-[#1b2229] bg-[#222a32]" @pointerdown.self.stop="bodyPointerDown">
+        <div @pointerdown.stop class="absolute left-[7px] top-[8px] flex h-7 items-center" style="width: calc(100% - 14px)">
           <button
             class="flex h-7 w-7 shrink-0 items-center justify-center rounded-l border border-[#3f4b58] bg-[#1f252e]"
             :class="audio.muted && 'border-[#b87741]'"
@@ -111,7 +122,7 @@ function meterSegments() {
           </button>
           <div class="relative h-7 flex-1 rounded-r border border-l-0 border-[#3f4b58] bg-[#1d232a]">
             <div class="absolute bottom-[7px] left-2 right-2 top-[7px] flex items-end gap-[1px]">
-              <div v-for="(color, index) in meterSegments()" :key="index" class="w-[3px] rounded-[1px]" :style="{ background: color, height: `${34 + (index % 5) * 10}%` }" />
+              <div v-for="(color, index) in meterSegments" :key="index" class="w-[3px] rounded-[1px]" :style="{ background: color, height: `${34 + (index % 5) * 10}%` }" />
             </div>
             <input
               v-if="audio.volumeWritable"
@@ -146,7 +157,7 @@ function meterSegments() {
 
       <div class="grid grid-cols-2 text-[10px] leading-[22px] text-[#d6e0e7]" :style="{ height: `${height - 42 - (hasAudioPanel(node) ? 45 : isRecorder(node) ? 68 : hasVideoPanel(node) ? 38 : 0)}px` }">
         <div>
-          <div v-for="port in parts.sinks" :key="port.id" class="group flex h-[25px] items-center rounded-r hover:bg-[#2c3540]">
+          <div v-for="port in parts.sinks" :key="port.id" @pointerdown.stop="rowPointerDown($event, port)" @pointerup.stop="rowPointerUp($event, port)" class="group flex h-[25px] items-center rounded-r hover:bg-[#2c3540]">
             <button
               class="mx-[4px] h-[11px] w-[11px] shrink-0 rounded-full border border-[#10151b] shadow-sm"
               :style="{ background: port.color }"
@@ -158,7 +169,7 @@ function meterSegments() {
           </div>
         </div>
         <div>
-          <div v-for="port in parts.sources" :key="port.id" class="group flex h-[25px] items-center justify-end rounded-l hover:bg-[#2c3540]">
+          <div v-for="port in parts.sources" :key="port.id" @pointerdown.stop="rowPointerDown($event, port)" @pointerup.stop="rowPointerUp($event, port)" class="group flex h-[25px] items-center justify-end rounded-l hover:bg-[#2c3540]">
             <span class="truncate pl-1">{{ port.name }}</span>
             <button
               class="mx-[4px] h-[11px] w-[11px] shrink-0 rounded-full border border-[#10151b] shadow-sm"

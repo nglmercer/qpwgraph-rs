@@ -2,7 +2,7 @@ import { defineStore } from "pinia"
 import { markRaw } from "vue"
 import { GraphClient } from "@/bridge/client"
 import { mockSnapshot } from "@/bridge/mock"
-import type { UiLink, UiNode, UiSettings, UiSnapshot } from "@/bridge/types"
+import type { UiLink, UiNode, UiPort, UiSettings, UiSnapshot } from "@/bridge/types"
 
 const client = new GraphClient()
 type Position = Pick<UiNode, "x" | "y">
@@ -10,6 +10,8 @@ type PendingMove = { position: Position; confirmed: Position }
 
 export const useGraphStore = defineStore("graph", {
   state: () => ({
+    viewportWidth: 0,
+    viewportHeight: 0,
     panX: 48,
     panY: 48,
     zoom: 1,
@@ -26,16 +28,28 @@ export const useGraphStore = defineStore("graph", {
   getters: {
     nodes: (state) => state.snapshot.nodes,
     links: (state) => state.snapshot.links,
-    nodeById: (state) => (id: string) => state.snapshot.nodes.find((node) => node.id === id),
-    portById: (state) => (id: string) => {
+    nodeById: (state) => {
+      const nodes = new Map(state.snapshot.nodes.map(node => [node.id, node]))
+      return (id: string) => nodes.get(id)
+    },
+    portById: (state) => {
+      const ports = new Map<string, UiPort>()
       for (const node of state.snapshot.nodes) {
-        const port = node.ports.find((candidate) => candidate.id === id)
-        if (port) return port
+        for (const port of node.ports) ports.set(port.id, port)
       }
-      return undefined
+      return (id: string) => ports.get(id)
     },
   },
   actions: {
+    zoomAt(factor: number, atX?: number, atY?: number) {
+      const x = atX ?? this.viewportWidth / 2
+      const y = atY ?? this.viewportHeight / 2
+      const target = Math.min(2.5, Math.max(0.35, this.zoom * factor))
+      const ratio = target / this.zoom
+      this.panX = x - (x - this.panX) * ratio
+      this.panY = y - (y - this.panY) * ratio
+      this.zoom = target
+    },
     connectService(url = "ws://127.0.0.1:48124") {
       client.onSnapshot = (snapshot) => {
         // A group drop produces one full snapshot per moved node. Preserve
@@ -391,7 +405,7 @@ export const useGraphStore = defineStore("graph", {
       const exists = this.snapshot.links.some((link) => link.outputPort === outputPort && link.inputPort === inputPort)
       if (!exists) {
         this.snapshot.links.push({
-          id: `local-${Date.now()}`,
+          id: `local-${outputPort}-${inputPort}`,
           outputPort,
           inputPort,
           mutable: true,
