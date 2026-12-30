@@ -74,7 +74,7 @@ function dismissTooltip() {
 </script>
 
 <template>
-  <aside class="relative flex w-[76px] shrink-0 flex-col border-r border-[#36414c] bg-[#20262d]" @keydown.esc="dismissTooltip">
+  <aside class="relative flex w-[76px] shrink-0 flex-col border-r border-[var(--footer-border)] bg-[var(--footer)]" @keydown.esc="dismissTooltip">
     <div class="flex h-[54px] items-center justify-center">
       <AppIcon name="brand" alt="QPWGraph" class="h-8 w-8" />
     </div>
@@ -103,7 +103,7 @@ function dismissTooltip() {
     <div
       v-if="tooltip && tooltipAction"
       aria-hidden="true"
-      class="pointer-events-none fixed left-[82px] z-50 whitespace-nowrap rounded border border-[#455464] bg-[#182029f5] px-2 py-1 text-[11px] text-[#dce7ee] shadow-lg"
+      class="pointer-events-none fixed left-[82px] z-50 whitespace-nowrap rounded border border-[var(--border)] bg-[#182029f5] px-2 py-1 text-[11px] text-[#dce7ee] shadow-lg"
       :style="{ top: `${tooltip.y + 8}px` }"
     >
       {{ tooltipAction.label }}

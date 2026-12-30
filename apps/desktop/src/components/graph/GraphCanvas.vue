@@ -27,7 +27,7 @@ function navigate({ x, y }: Point) {
 <template>
   <section
     ref="viewport"
-    class="relative h-full touch-none overflow-hidden bg-[#191d24]"
+    class="relative h-full touch-none overflow-hidden bg-[var(--canvas)]"
     :class="drag?.kind === 'pan' ? 'cursor-grabbing' : drag?.kind === 'connection' ? 'cursor-crosshair' : ''"
     @pointerdown="startCanvasPointer"
     @wheel.prevent="!drag && onWheel($event)"
@@ -49,7 +49,7 @@ function navigate({ x, y }: Point) {
       />
       <div
         v-if="boxRect"
-        class="pointer-events-none absolute z-30 border border-[#62a8ff] bg-[#62a8ff20]"
+        class="pointer-events-none absolute z-30 border border-[var(--accent)] bg-[#62a8ff20]"
         :style="{ left: `${boxRect.x}px`, top: `${boxRect.y}px`, width: `${boxRect.width}px`, height: `${boxRect.height}px` }"
       />
       <GraphNode
@@ -57,6 +57,7 @@ function navigate({ x, y }: Point) {
         :key="view.node.id"
         :view="view"
         :t="app.t"
+        :number-format="app.numberFormat"
         :easy="easy"
         :selected="graph.selectedNodeIds.has(view.node.id)"
         :class="view.node.id === raisedNodeId ? 'z-20' : graph.selectedNodeIds.has(view.node.id) ? 'z-10' : ''"
@@ -77,10 +78,10 @@ function navigate({ x, y }: Point) {
     </div>
 
     <div v-if="!views.size" class="pointer-events-none absolute inset-0 flex items-center justify-center">
-      <div class="rounded-lg border border-[#3f4c59] bg-[#202833dd] px-5 py-4 text-center shadow-xl">
+      <div class="rounded-lg border border-[var(--border-muted)] bg-[#202833dd] px-5 py-4 text-center shadow-xl">
         <img src="/icons/brand.svg" class="mx-auto mb-2 h-10 w-10 opacity-80" alt="" />
-        <div class="text-[13px] font-semibold text-[#eef3f7]">{{ app.t("search.no_nodes") }}</div>
-        <div class="mt-1 text-[11px] text-[#8798a7]">{{ app.t("search.no_nodes_hint") }}</div>
+        <div class="text-[13px] font-semibold text-[var(--text-bright)]">{{ app.t("search.no_nodes") }}</div>
+        <div class="mt-1 text-[11px] text-[var(--text-muted)]">{{ app.t("search.no_nodes_hint") }}</div>
       </div>
     </div>
     <Minimap v-if="app.showMinimap" :views="views" :bounds="bounds" :disabled="!!drag" @navigate="navigate" />

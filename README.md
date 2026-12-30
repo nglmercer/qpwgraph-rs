@@ -23,9 +23,12 @@ bun run dev:native
 including PipeWire and ALSA MIDI on Linux. Use `bun run dev:demo` for a
 synthetic graph without hardware.
 
-For browser development, start `cargo run -p pw-graph-ui-service -- --demo`
-from the repository root and `bun run dev:web` from `apps/desktop`. Open the
-local URL printed by Vite. Both modes use the same Vue components and stores.
+For browser development, run `bun run dev:web` in `apps/desktop` and open the
+local URL printed by Vite. The development server defaults to an in-memory
+graph. To use the Rust service, start `cargo run -p pw-graph-ui-service -- --demo`
+from the repository root and run `VITE_GRAPH_TRANSPORT=ws bun run dev:web`.
+Production builds default to `auto`, which detects desktop IPC and falls back
+to WebSocket.
 For a new guide or plugin panel, place the Vue component under `src/components`
 so WindRust scans its classes. Use the graph store for graph commands.
 

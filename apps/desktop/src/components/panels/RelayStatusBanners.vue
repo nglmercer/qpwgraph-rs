@@ -15,7 +15,7 @@ const directionSwitching = computed(() => relay.value.directionSwitch)
 <template>
   <div
     v-if="!canUseRelay"
-    class="mb-3 rounded border border-[#4d6070] bg-[#1d252e] p-3 text-[11px] leading-5 text-[#aebdca]"
+    class="mb-3 rounded border border-[#4d6070] bg-[var(--surface-dark)] p-3 text-[11px] leading-5 text-[var(--text-secondary)]"
   >
     {{ graph.connected ? app.t("relay.unavailable") : app.t("status.backend_unavailable") }}
   </div>
@@ -46,7 +46,7 @@ const directionSwitching = computed(() => relay.value.directionSwitch)
         })
       }}
     </span>
-    <AppButton compact :enabled="enabledFor('connect')" @click="cancelConnect">{{ app.t("app.cancel") }}</AppButton>
+    <AppButton size="compact" :enabled="enabledFor('connect')" @click="cancelConnect">{{ app.t("app.cancel") }}</AppButton>
   </div>
   <div
     v-else-if="relay.reconnectPending"
@@ -60,7 +60,7 @@ const directionSwitching = computed(() => relay.value.directionSwitch)
         })
       }}
     </span>
-    <AppButton compact :enabled="enabledFor('connect')" @click="cancelConnect">{{ app.t("app.cancel") }}</AppButton>
+    <AppButton size="compact" :enabled="enabledFor('connect')" @click="cancelConnect">{{ app.t("app.cancel") }}</AppButton>
   </div>
   <div v-if="relay.pendingEnrollment" class="mb-3 rounded border border-[#8b7440] bg-[#342c1c] p-3">
     <div class="text-[12px] font-semibold text-[#f2dc9e]">{{ app.t("relay.pairing_title") }}</div>
@@ -68,10 +68,10 @@ const directionSwitching = computed(() => relay.value.directionSwitch)
       {{ relay.pendingEnrollment.peerName }} · {{ relay.pendingEnrollment.peerAddress }}
     </div>
     <div class="mt-3 flex justify-end gap-2">
-      <AppButton compact :enabled="enabledFor('enrollment')" @click="respondToEnrollment(false)">
+      <AppButton size="compact" :enabled="enabledFor('enrollment')" @click="respondToEnrollment(false)">
         {{ app.t("relay.enrollment_decline") }}
       </AppButton>
-      <AppButton compact selected :enabled="enabledFor('enrollment')" @click="respondToEnrollment(true)">
+      <AppButton size="compact" selected :enabled="enabledFor('enrollment')" @click="respondToEnrollment(true)">
         {{ app.t("relay.enrollment_accept") }}
       </AppButton>
     </div>

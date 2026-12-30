@@ -96,62 +96,62 @@ function selectTab(index: number) {
       :disabled="[creating, creating || !graph.snapshot.capabilities.video]"
       @update:model-value="selectTab"
     />
-    <span class="truncate px-4 pt-2 text-[11px] text-[#aebdca]">{{ app.t("effects.gallery_hint") }}</span>
+    <span class="truncate px-4 pt-2 text-[11px] text-[var(--text-secondary)]">{{ app.t("effects.gallery_hint") }}</span>
     <div class="min-h-0 flex-1 overflow-y-auto px-9 py-4">
       <div v-if="!configuring && tab === 1" class="space-y-2">
-        <div v-if="!videoFilters.length" class="rounded border border-[#3f4c59] bg-[#252e38] p-4 text-[11px] text-[#8798a7]">{{ app.t("effects.no_video_filters") }}</div>
-        <article v-for="filter in videoFilters" :key="filter.instanceId" class="relative h-[86px] rounded-md border border-[#40505f] bg-[#29323c] p-3 pr-24">
-          <div class="truncate text-[13px] font-semibold text-[#f0f4f7]">{{ videoName(filter) }}</div>
+        <div v-if="!videoFilters.length" class="rounded border border-[var(--border-muted)] bg-[var(--surface)] p-4 text-[11px] text-[var(--text-muted)]">{{ app.t("effects.no_video_filters") }}</div>
+        <article v-for="filter in videoFilters" :key="filter.instanceId" class="relative h-[86px] rounded-md border border-[#40505f] bg-[var(--surface-raised)] p-3 pr-24">
+          <div class="truncate text-[13px] font-semibold text-[var(--text-title)]">{{ videoName(filter) }}</div>
           <div class="mt-0.5 truncate text-[10px] text-[#96a8b6]">{{ filter.summary ?? filter.filterId }} · {{ app.t("effects.node_label", { id: filter.nodeId }) }}</div>
           <div class="mt-1 text-[10px]" :style="{ color: healthColor(filter.state) }">{{ app.t("effects.video_state_label", { state: videoHealth(filter) }) }}</div>
           <div class="absolute right-2 top-2 grid grid-cols-2 gap-1">
-            <button class="flex h-8 w-8 items-center justify-center rounded border border-[#455464] bg-[#27313c] hover:bg-[#344252]" :title="app.t('effects.debug')" @click="debug()"><img src="/icons/diagnostics.svg" class="h-4 w-4" alt="" /></button>
-            <button class="flex h-8 w-8 items-center justify-center rounded border border-[#455464] hover:bg-[#344252]" :class="filter.enabled ? 'bg-[#2b6187]' : 'bg-[#27313c]'" :title="filter.enabled ? app.t('effects.disable') : app.t('effects.enable')" @click="graph.setVideoFilterEnabled(filter.instanceId, !filter.enabled).catch(app.notifyError)"><img src="/icons/activate.svg" class="h-4 w-4" alt="" /></button>
-            <button class="flex h-8 w-8 items-center justify-center rounded border border-[#455464] bg-[#27313c] hover:bg-[#344252]" :title="app.t('effects.setup')" @click="app.notify(`${filter.instanceId}: ${filter.summary ?? filter.state}`)"><img src="/icons/settings.svg" class="h-4 w-4" alt="" /></button>
-            <button class="flex h-8 w-8 items-center justify-center rounded border border-[#6b3f45] bg-[#39272b] hover:bg-[#4a3035]" :title="app.t('effects.remove')" @click="graph.removeVideoFilter(filter.instanceId).catch(app.notifyError)"><img src="/icons/delete.svg" class="h-4 w-4" alt="" /></button>
+            <button class="flex h-8 w-8 items-center justify-center rounded border border-[var(--border)] bg-[var(--button)] hover:bg-[var(--hover)]" :title="app.t('effects.debug')" @click="debug()"><img src="/icons/diagnostics.svg" class="h-4 w-4" alt="" /></button>
+            <button class="flex h-8 w-8 items-center justify-center rounded border border-[var(--border)] hover:bg-[var(--hover)]" :class="filter.enabled ? 'bg-[var(--primary)]' : 'bg-[var(--button)]'" :title="filter.enabled ? app.t('effects.disable') : app.t('effects.enable')" @click="graph.setVideoFilterEnabled(filter.instanceId, !filter.enabled).catch(app.notifyError)"><img src="/icons/activate.svg" class="h-4 w-4" alt="" /></button>
+            <button class="flex h-8 w-8 items-center justify-center rounded border border-[var(--border)] bg-[var(--button)] hover:bg-[var(--hover)]" :title="app.t('effects.setup')" @click="app.notify(`${filter.instanceId}: ${filter.summary ?? filter.state}`)"><img src="/icons/settings.svg" class="h-4 w-4" alt="" /></button>
+            <button class="flex h-8 w-8 items-center justify-center rounded border border-[var(--danger-border)] bg-[var(--danger)] hover:bg-[var(--danger-hover)]" :title="app.t('effects.remove')" @click="graph.removeVideoFilter(filter.instanceId).catch(app.notifyError)"><img src="/icons/delete.svg" class="h-4 w-4" alt="" /></button>
           </div>
         </article>
       </div>
       <div v-else-if="!configuring" class="space-y-2">
-        <div v-if="!instances.length" class="rounded border border-[#3f4c59] bg-[#252e38] p-4 text-[11px] text-[#8798a7]">{{ app.t("effects.no_active_effects") }}</div>
-        <article v-for="effect in instances" :key="effect.instanceId" class="relative rounded-md border border-[#40505f] bg-[#29323c] p-3 pr-24">
-          <div class="truncate text-[13px] font-semibold text-[#f0f4f7]">{{ descriptorFor(effect)?.name ?? effect.effectId }}</div>
+        <div v-if="!instances.length" class="rounded border border-[var(--border-muted)] bg-[var(--surface)] p-4 text-[11px] text-[var(--text-muted)]">{{ app.t("effects.no_active_effects") }}</div>
+        <article v-for="effect in instances" :key="effect.instanceId" class="relative rounded-md border border-[#40505f] bg-[var(--surface-raised)] p-3 pr-24">
+          <div class="truncate text-[13px] font-semibold text-[var(--text-title)]">{{ descriptorFor(effect)?.name ?? effect.effectId }}</div>
           <div class="mt-0.5 truncate text-[10px] text-[#96a8b6]">{{ descriptorFor(effect)?.vendor ?? 'qpwgraph-rs' }} · {{ app.t("effects.node_label", { id: effect.nodeId }) }}</div>
           <div class="mt-1 text-[10px]" :style="{ color: healthColor(effect.health) }">{{ app.t("effects.state_label", { health: healthLabel(effect.health), lifecycle: lifecycleLabel(effect.lifecycle) }) }}</div>
           <div v-if="effect.error" class="mt-1 truncate text-[10px] text-[#ff9a9a]">{{ effect.error }}</div>
           <div class="mt-2 space-y-1.5">
             <div v-for="parameter in parametersFor(effect)" :key="parameter.id" class="flex h-7 items-center gap-3">
-              <span class="w-32 truncate text-[10px] text-[#aebdca]">{{ parameter.name }}<template v-if="parameter.unit"> ({{ parameter.unit }})</template></span>
-              <input type="range" class="min-w-20 flex-1 accent-[#62a8ff]" :min="parameter.minimum" :max="parameter.maximum" :step="(parameter.maximum - parameter.minimum) / 200" :value="parameter.value" @input="graph.setEffectParameter(effect.instanceId, parameter.id, Number(($event.target as HTMLInputElement).value)).catch(app.notifyError)" />
-              <span class="w-16 text-right text-[10px] text-[#e7edf2]">{{ app.numberFormat(parameter.value, 1) }}</span>
+              <span class="w-32 truncate text-[10px] text-[var(--text-secondary)]">{{ parameter.name }}<template v-if="parameter.unit"> ({{ parameter.unit }})</template></span>
+              <input type="range" class="min-w-20 flex-1 accent-[var(--accent)]" :min="parameter.minimum" :max="parameter.maximum" :step="(parameter.maximum - parameter.minimum) / 200" :value="parameter.value" @input="graph.setEffectParameter(effect.instanceId, parameter.id, Number(($event.target as HTMLInputElement).value)).catch(app.notifyError)" />
+              <span class="w-16 text-right text-[10px] text-[var(--text-button)]">{{ app.numberFormat(parameter.value, 1) }}</span>
             </div>
           </div>
           <div class="absolute right-2 top-2 grid grid-cols-2 gap-1">
-            <button class="flex h-8 w-8 items-center justify-center rounded border border-[#455464] bg-[#27313c] hover:bg-[#344252]" :title="app.t('effects.debug')" @click="debug(effect.instanceId)"><img src="/icons/diagnostics.svg" class="h-4 w-4" alt="" /></button>
-            <button class="flex h-8 w-8 items-center justify-center rounded border border-[#455464] hover:bg-[#344252]" :class="effect.enabled ? 'bg-[#2b6187]' : 'bg-[#27313c]'" :title="effect.enabled ? app.t('effects.disable') : app.t('effects.enable')" @click="graph.setEffectEnabled(effect.instanceId, !effect.enabled).catch(app.notifyError)"><img src="/icons/activate.svg" class="h-4 w-4" alt="" /></button>
-            <button class="flex h-8 w-8 items-center justify-center rounded border border-[#455464] bg-[#27313c] hover:bg-[#344252]" :title="app.t('effects.setup')" @click="inspect(effect)"><img src="/icons/settings.svg" class="h-4 w-4" alt="" /></button>
-            <button class="flex h-8 w-8 items-center justify-center rounded border border-[#6b3f45] bg-[#39272b] hover:bg-[#4a3035]" :title="app.t('effects.remove')" @click="graph.removeEffect(effect.instanceId).catch(app.notifyError)"><img src="/icons/delete.svg" class="h-4 w-4" alt="" /></button>
+            <button class="flex h-8 w-8 items-center justify-center rounded border border-[var(--border)] bg-[var(--button)] hover:bg-[var(--hover)]" :title="app.t('effects.debug')" @click="debug(effect.instanceId)"><img src="/icons/diagnostics.svg" class="h-4 w-4" alt="" /></button>
+            <button class="flex h-8 w-8 items-center justify-center rounded border border-[var(--border)] hover:bg-[var(--hover)]" :class="effect.enabled ? 'bg-[var(--primary)]' : 'bg-[var(--button)]'" :title="effect.enabled ? app.t('effects.disable') : app.t('effects.enable')" @click="graph.setEffectEnabled(effect.instanceId, !effect.enabled).catch(app.notifyError)"><img src="/icons/activate.svg" class="h-4 w-4" alt="" /></button>
+            <button class="flex h-8 w-8 items-center justify-center rounded border border-[var(--border)] bg-[var(--button)] hover:bg-[var(--hover)]" :title="app.t('effects.setup')" @click="inspect(effect)"><img src="/icons/settings.svg" class="h-4 w-4" alt="" /></button>
+            <button class="flex h-8 w-8 items-center justify-center rounded border border-[var(--danger-border)] bg-[var(--danger)] hover:bg-[var(--danger-hover)]" :title="app.t('effects.remove')" @click="graph.removeEffect(effect.instanceId).catch(app.notifyError)"><img src="/icons/delete.svg" class="h-4 w-4" alt="" /></button>
           </div>
         </article>
       </div>
-      <div v-else class="rounded-md border border-[#40505f] bg-[#29323c] p-3">
-        <h3 class="text-[14px] font-semibold text-[#f0f4f7]">{{ app.t("effects.initial_settings") }}</h3>
-        <p class="mt-1 text-[10px] text-[#aebdca]">{{ tab === 0 ? app.t("effects.initial_settings_backend_defaults") : app.t("effects.video_geometry_defaults") }}</p>
+      <div v-else class="rounded-md border border-[#40505f] bg-[var(--surface-raised)] p-3">
+        <h3 class="text-[14px] font-semibold text-[var(--text-title)]">{{ app.t("effects.initial_settings") }}</h3>
+        <p class="mt-1 text-[10px] text-[var(--text-secondary)]">{{ tab === 0 ? app.t("effects.initial_settings_backend_defaults") : app.t("effects.video_geometry_defaults") }}</p>
         <div v-for="parameter in setupParameters" :key="parameter.id" class="mt-3 flex h-9 items-center gap-3">
-          <span class="w-40 truncate text-[10px] text-[#aebdca]">{{ parameter.name }}<template v-if="parameter.unit"> ({{ parameter.unit }})</template></span>
-          <input type="range" class="min-w-20 flex-1 accent-[#62a8ff]" :min="parameter.minimum" :max="parameter.maximum" :value="parameter.default" disabled />
-          <span class="w-16 text-right text-[10px] text-[#e7edf2]">{{ app.numberFormat(parameter.default, 1) }}</span>
+          <span class="w-40 truncate text-[10px] text-[var(--text-secondary)]">{{ parameter.name }}<template v-if="parameter.unit"> ({{ parameter.unit }})</template></span>
+          <input type="range" class="min-w-20 flex-1 accent-[var(--accent)]" :min="parameter.minimum" :max="parameter.maximum" :value="parameter.default" disabled />
+          <span class="w-16 text-right text-[10px] text-[var(--text-button)]">{{ app.numberFormat(parameter.default, 1) }}</span>
         </div>
       </div>
     </div>
 
     <template #footer>
-      <select v-model="selectedDescriptorIndex" :disabled="creating" :aria-label="app.t('effects.title')" class="h-8 w-56 rounded border border-[#455464] bg-[#1b222a] px-2 text-[12px] text-[#e8eef3] outline-none">
+      <select v-model="selectedDescriptorIndex" :disabled="creating" :aria-label="app.t('effects.title')" class="h-8 w-56 rounded border border-[var(--border)] bg-[var(--field)] px-2 text-[12px] text-[var(--text)] outline-none">
         <option v-for="(descriptor, index) in descriptors" :key="descriptor.id" :value="index">{{ descriptor.name }}</option>
       </select>
       <AppButton selected :enabled="!creating && graph.connected && descriptors.length > 0 && (tab === 0 ? graph.snapshot.capabilities.effects : graph.snapshot.capabilities.video)" @click="configuring ? createEffect() : (configuring = true)">{{ configuring ? app.t("effects.create_node") : app.t("effects.add") }}</AppButton>
       <AppButton v-if="configuring" :enabled="!creating" @click="configuring = false">{{ app.t("effects.back") }}</AppButton>
-      <span class="truncate text-[10px] text-[#8798a7]">{{ tab === 0 ? app.t("effects.audio_summary", { types: descriptors.length, active: instances.length }) : app.t("effects.video_summary", { types: descriptors.length, active: videoFilters.length }) }}</span>
+      <span class="truncate text-[10px] text-[var(--text-muted)]">{{ tab === 0 ? app.t("effects.audio_summary", { types: descriptors.length, active: instances.length }) : app.t("effects.video_summary", { types: descriptors.length, active: videoFilters.length }) }}</span>
     </template>
   </DialogShell>
 </template>

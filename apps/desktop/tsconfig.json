@@ -6,7 +6,11 @@
     "strict": true,
     "skipLibCheck": true,
     "baseUrl": ".",
-    "paths": { "@/*": ["./src/*"] },
+    "paths": {
+      "@/*": ["./src/*"],
+      "@i18n/*": ["./src/i18n/*"],
+      "@locales/*": ["../../crates/pw-graph-i18n/locales/*"]
+    },
     "resolveJsonModule": true
   },
   "include": ["src/**/*.ts", "src/**/*.vue"]

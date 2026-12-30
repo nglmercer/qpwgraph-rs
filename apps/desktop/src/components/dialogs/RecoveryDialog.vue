@@ -50,19 +50,19 @@ async function discard(index: number) {
 <template>
   <DialogShell :title="app.t('recorder.recovery_title')" v-model:open="open" :close-label="app.t('app.close')" size="lg">
     <div class="flex h-full flex-col overflow-y-auto p-4">
-      <div v-if="!graph.snapshot.recoveredRecordings.length" class="rounded border border-[#3f4c59] bg-[#1d242c] p-4 text-[12px] leading-5 text-[#aebdca]">
+      <div v-if="!graph.snapshot.recoveredRecordings.length" class="rounded border border-[var(--border-muted)] bg-[var(--surface-sunken)] p-4 text-[12px] leading-5 text-[var(--text-secondary)]">
         {{ app.t("recorder.recovery_empty") }}
       </div>
-      <div v-for="(recording, index) in graph.snapshot.recoveredRecordings" :key="recording.path" class="mb-2 rounded border border-[#3f4c59] bg-[#242a31] p-3">
+      <div v-for="(recording, index) in graph.snapshot.recoveredRecordings" :key="recording.path" class="mb-2 rounded border border-[var(--border-muted)] bg-[var(--node)] p-3">
         <div class="flex items-center justify-between gap-3">
           <div class="min-w-0">
-            <div class="truncate text-[12px] font-semibold text-[#e8eef3]" :title="recording.path">{{ fileName(recording.path) }}</div>
-            <div class="mt-1 text-[10px] text-[#8798a7]">{{ formatSeconds(recording) }} · {{ recording.sampleRate }} Hz · {{ recording.channels }}ch · {{ formatBytes(recording.fileBytes) }}</div>
-            <div class="truncate text-[9px] text-[#687789]" :title="recording.path">{{ recording.path }}</div>
+            <div class="truncate text-[12px] font-semibold text-[var(--text)]" :title="recording.path">{{ fileName(recording.path) }}</div>
+            <div class="mt-1 text-[10px] text-[var(--text-muted)]">{{ formatSeconds(recording) }} · {{ recording.sampleRate }} Hz · {{ recording.channels }}ch · {{ formatBytes(recording.fileBytes) }}</div>
+            <div class="truncate text-[9px] text-[var(--placeholder)]" :title="recording.path">{{ recording.path }}</div>
           </div>
           <div class="flex shrink-0 gap-2">
-            <AppButton compact :enabled="graph.connected" @click="chooseSavePath(index)">{{ app.t("recorder.recovery_save") }}</AppButton>
-            <AppButton compact :enabled="graph.connected" @click="discard(index)">{{ app.t("recorder.recovery_discard") }}</AppButton>
+            <AppButton size="compact" :disabled="!graph.connected" @click="chooseSavePath(index)">{{ app.t("recorder.recovery_save") }}</AppButton>
+            <AppButton size="compact" :disabled="!graph.connected" @click="discard(index)">{{ app.t("recorder.recovery_discard") }}</AppButton>
           </div>
         </div>
       </div>

@@ -1,3 +1,4 @@
+import { canConnect } from "@/components/graph/connections"
 import { defaultAudioState, mockSnapshot } from "./mock"
 import { RELAY_DEFAULT_PORT } from "./relay"
 import type { UiLink, UiNode, UiPatchbayRule, UiPort } from "./types"
@@ -77,7 +78,7 @@ export class MockTransport {
             type: "response",
             id,
             ok: false,
-            error: error instanceof Error ? error.message : String(error),
+            error: { code: "backend", message: error instanceof Error ? error.message : String(error), requestId: id },
           }),
         )
         return
@@ -161,7 +162,7 @@ export class MockTransport {
         const updated = { ...graph.settings }
         for (const [key, value] of Object.entries(settings)) {
           check(
-            Object.hasOwn(updated, key) &&
+            (key === "recordingDir" || Object.hasOwn(updated, key)) &&
               (key === "recordingDir"
                 ? value === null || typeof value === "string"
                 : typeof value === typeof graph.settings[key as keyof typeof updated]),
@@ -169,6 +170,7 @@ export class MockTransport {
           )
           Object.assign(updated, { [key]: value })
         }
+        if (!("recordingDir" in settings) || updated.recordingDir == null) delete updated.recordingDir
         graph.settings = updated
         if (graph.patchbayActivated) this.reconcile()
         break
@@ -260,6 +262,7 @@ export class MockTransport {
       name: name + " " + id,
       nodeType,
       ...point,
+      collapsed: false,
       iconName: null,
       audio: defaultAudioState(),
       ports,
@@ -303,11 +306,11 @@ export class MockTransport {
       ports.find((port) => port.id === link.inputPort && port.direction === "Sink"),
       "input port",
     )
-    check(output.portType === input.portType, "Incompatible ports")
+    check(canConnect(output, input), "Incompatible ports")
     return {
       index,
       pinned,
-      status: "Saved",
+      status: "Saved", statusKey: "saved", detail: "",
       outputNode: this.node(output.nodeId).name,
       outputPort: output.name,
       inputNode: this.node(input.nodeId).name,
@@ -322,7 +325,7 @@ export class MockTransport {
         ?.ports.find((item) => item.name === portName && item.direction === direction)
     const output = port(rule.outputNode, rule.outputPort, "Source")
     const input = port(rule.inputNode, rule.inputPort, "Sink")
-    if (output && input && output.portType === input.portType) return { outputPort: output.id, inputPort: input.id }
+    if (output && input && canConnect(output, input)) return { outputPort: output.id, inputPort: input.id }
   }
 
   private patchbay(type: string, p: Payload) {
@@ -364,7 +367,7 @@ export class MockTransport {
         const rule = {
           index,
           pinned: rules[index]?.pinned ?? false,
-          status: "Saved",
+          status: "Saved", statusKey: "saved", detail: "",
           outputNode: readString(p.outputNode),
           outputPort: readString(p.outputPort),
           inputNode: readString(p.inputNode),
@@ -435,7 +438,7 @@ export class MockTransport {
       graph.links = graph.links.filter((link) => !link.mutable || pairs.some((pair) => samePorts(pair, link)))
       report.disconnected += before - graph.links.length
     }
-    graph.patchbayReconcile = graph.patchbayActivated ? report : undefined
+    graph.patchbayReconcile = report
   }
 
   private advanceRecordings() {
@@ -484,7 +487,7 @@ export class MockTransport {
           state: "Recording",
           writerState: "Recording",
           temporaryPath: defaultPath + ".tmp",
-          finalPath: null,
+          finalPath: undefined,
         })
         break
       case "stopRecording":
@@ -497,7 +500,7 @@ export class MockTransport {
           Object.assign(recorder, {
             state: "Idle",
             writerState: "Starting",
-            temporaryPath: null,
+            temporaryPath: undefined,
             finalPath: defaultPath,
           })
         }
@@ -505,8 +508,8 @@ export class MockTransport {
       case "saveRecording":
       case "discardRecording": {
         check(recorder.state === "Unsaved", "No unsaved recording")
-        const finalPath = type === "saveRecording" ? readString(p.path ?? defaultPath) : null
-        Object.assign(recorder, { state: "Idle", writerState: "Starting", temporaryPath: null, finalPath })
+        const finalPath = type === "saveRecording" ? readString(p.path ?? defaultPath) : undefined
+        Object.assign(recorder, { state: "Idle", writerState: "Starting", temporaryPath: undefined, finalPath })
         break
       }
       case "removeRecorder":
@@ -615,7 +618,7 @@ export class MockTransport {
         break
       }
       case "stopRelayHost":
-        Object.assign(relay, { hostActive: false, hostPort: null, hostAddress: null })
+        Object.assign(relay, { hostActive: false, hostPort: undefined, hostAddress: undefined })
         break
       case "startRelayDiscovery":
         relay.discoveryActive = true
@@ -669,8 +672,8 @@ export class MockTransport {
         break
       }
       case "cancelRelayConnect":
-        relay.connecting = null
-        relay.reconnectPending = null
+        delete relay.connecting
+        delete relay.reconnectPending
         break
       case "disconnectRelay": {
         const session = required(
@@ -678,7 +681,7 @@ export class MockTransport {
           "relay session",
         )
         relay.sessions = relay.sessions.filter((item) => item !== session)
-        if (relay.pendingEnrollment?.peerId === session.peerId) relay.pendingEnrollment = null
+        if (relay.pendingEnrollment?.peerId === session.peerId) delete relay.pendingEnrollment
         break
       }
       case "acceptRelayEnrollment":
@@ -687,7 +690,7 @@ export class MockTransport {
         check(pending && pending.transactionId === p.transactionId, "Unknown enrollment")
         if (type === "acceptRelayEnrollment")
           relay.trustedPeers.push({ peerId: pending.peerId, name: pending.peerName, address: pending.peerAddress })
-        relay.pendingEnrollment = null
+        delete relay.pendingEnrollment
         break
       }
       case "removeRelayTrustedPeer":

@@ -18,10 +18,10 @@ const counts = computed(() => app.t("status.graph_counts", {
 </script>
 
 <template>
-  <footer v-if="app.showStatusbar" class="flex h-[34px] shrink-0 items-center justify-between border-t border-[#36414c] bg-[#20262d] px-3 text-[11px] text-[#8798a7]">
+  <footer v-if="app.showStatusbar" class="flex h-[34px] shrink-0 items-center justify-between border-t border-[var(--footer-border)] bg-[var(--footer)] px-3 text-[11px] text-[var(--text-muted)]">
     <div class="flex min-w-0 items-center gap-3">
-      <span role="status" class="truncate text-[#aebdca]">{{ status }}</span>
-      <span class="hidden text-[#8798a7] sm:inline">{{ app.t("status.canvas_hint") }}</span>
+      <span role="status" class="truncate text-[var(--text-secondary)]">{{ status }}</span>
+      <span class="hidden text-[var(--text-muted)] sm:inline">{{ app.t("status.canvas_hint") }}</span>
     </div>
     <div class="flex shrink-0 items-center gap-3">
       <span>{{ counts }}</span>

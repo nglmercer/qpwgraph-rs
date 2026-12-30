@@ -21,10 +21,6 @@ export function defaultRelayStatus(): UiRelayStatus {
     frameMs: 10,
     transport: "auto",
     mode: "receiver",
-    hostPin: "",
-    connecting: null,
-    reconnectPending: null,
-    directionSwitch: null,
     localLinks: [],
     peers: [],
     sessions: [],
@@ -42,9 +38,9 @@ export function defaultRelayStatus(): UiRelayStatus {
       inputPeak: 0,
       outputRms: 0,
       outputPeak: 0,
-      inputDbfs: -90,
-      outputDbfs: -90,
-      peakDbfs: -90,
+      inputDbfs: 0,
+      outputDbfs: 0,
+      peakDbfs: 0,
     },
   }
 }

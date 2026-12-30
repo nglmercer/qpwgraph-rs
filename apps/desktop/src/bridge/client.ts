@@ -1,247 +1,210 @@
-import type { UiRelayStatus, UiSnapshot } from "./types"
+import { checkVersion, normalizeSnapshot } from "./snapshot"
+import { needsHello, openTransport, pollDesktop, type GraphTransport, type TransportMode } from "./transports"
+import type { Payload, ServerMessage, UiCommand, UiSnapshot } from "./types"
+import { GraphError } from "./errors"
 
-type CommandPayload = Record<string, unknown>
-const REQUEST_TIMEOUT_MS = 5000
+export { GraphError } from "./errors"
 
-type PendingRequest = {
-  resolve: (value: unknown) => void
+const TIMEOUT_MS = 5000
+const MAX_QUEUED = 1024
+const RECONNECT_MS = 2000
+
+type Success = Extract<ServerMessage, { type: "response"; ok: true }>
+type Reply<K extends UiCommand> = K extends "getVideoPreview"
+  ? Extract<Success, { preview: unknown }>
+  : K extends "getNodeDiagnostics" | "getPatchbayDiagnostics" | "getEffectDiagnostics"
+    ? Extract<Success, { diagnostics: unknown }>
+    : Extract<Success, { snapshot: unknown }>
+
+interface Job {
+  id: number
+  type: UiCommand
+  data: string
+  key?: string
+  resolve: (message: Success) => void
   reject: (error: Error) => void
   timer: ReturnType<typeof setTimeout>
 }
 
-function emptyRelayStatus(): UiRelayStatus {
-  return {
-    available: false,
-    devicesActive: false,
-    discoveryActive: false,
-    hostActive: false,
-    deviceName: "",
-    autoConnectTrusted: false,
-    clientTarget: "",
-    codec: "opus",
-    frameMs: 10,
-    transport: "auto",
-    mode: "receiver",
-    localLinks: [],
-    peers: [],
-    sessions: [],
-    trustedPeers: [],
-    sendSource: "default-input",
-    receiveSink: "default-output",
-    sendSources: [],
-    receiveSinks: [],
-    connecting: null,
-    reconnectPending: null,
-    directionSwitch: null,
-    playback: {
-      state: "disabled",
-      gain: 1,
-      muted: false,
-      enabled: false,
-      inputRms: 0,
-      inputPeak: 0,
-      outputRms: 0,
-      outputPeak: 0,
-      inputDbfs: -90,
-      outputDbfs: -90,
-      peakDbfs: -90,
-    },
-  }
-}
-
-function normalizeSnapshot(snapshot: UiSnapshot): UiSnapshot {
-  for (const node of snapshot.nodes) {
-    node.audio ??= {
-      volume: null,
-      muted: null,
-      volumeReadable: false,
-      volumeWritable: false,
-      muteReadable: false,
-      muteWritable: false,
-      volumeMax: 1,
-    }
-  }
-  if (!snapshot.relay) {
-    snapshot.relay = emptyRelayStatus()
-  } else {
-    const fallback = emptyRelayStatus()
-    snapshot.relay.sendSource ??= fallback.sendSource
-    snapshot.relay.receiveSink ??= fallback.receiveSink
-    snapshot.relay.sendSources ??= fallback.sendSources
-    snapshot.relay.receiveSinks ??= fallback.receiveSinks
-    snapshot.relay.connecting ??= fallback.connecting
-    snapshot.relay.reconnectPending ??= fallback.reconnectPending
-    snapshot.relay.directionSwitch ??= fallback.directionSwitch
-    snapshot.relay.playback ??= fallback.playback
-  }
-  return snapshot
-}
-
-type DesktopWindow = Window & {
-  ipc?: { postMessage(message: string): void }
-  receiveGraph?: (batch: string[]) => void
+function responseField(type: UiCommand) {
+  if (type === "getVideoPreview") return "preview"
+  return type.endsWith("Diagnostics") ? "diagnostics" : "snapshot"
 }
 
 export class GraphClient {
-  private desktopSend?: (params: { id: number; type: string }) => void
-  private closeDesktop?: () => void
-  private socket: WebSocket | null = null
+  private transport?: GraphTransport
+  private ready = false
   private nextId = 1
-  private pending = new Map<number, PendingRequest>()
+  private active?: Job
+  private queue: Job[] = []
+  private reconnectTimer?: ReturnType<typeof setTimeout>
+  private handshakeTimer?: ReturnType<typeof setTimeout>
   onSnapshot: ((snapshot: UiSnapshot) => void) | null = null
   onStatus: ((status: string) => void) | null = null
   onConnection: ((connected: boolean) => void) | null = null
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null
 
-  connect(url: string) {
-    const desktop = typeof window === "undefined" ? undefined : window as DesktopWindow
-    const ipc = desktop?.ipc
-    if (desktop && ipc && (location.protocol === "remake-qpwgraph:" || location.hostname === "remake-qpwgraph.app")) {
-      if (this.desktopSend) return
-      let pollTimer: ReturnType<typeof setTimeout> | undefined
-      const poll = () => {
-        try {
-          ipc.postMessage("poll")
-        } catch (error) {
-          this.disconnect()
-          this.onStatus?.(String(error))
-        }
-      }
-      this.desktopSend = (params) => {
-        ipc.postMessage(JSON.stringify({ jsonrpc: "2.0", method: "graph", id: params.id, params }))
-      }
-      const receiveGraph = (batch: string[]) => {
-        try {
-          // Resolve every command, but only render the newest full graph in this batch.
-          let latest: UiSnapshot | undefined
-          for (const message of batch) {
-            const snapshot = this.receive(message)
-            if (snapshot) latest = snapshot
-          }
-          if (latest) this.onSnapshot?.(latest)
-        } finally {
-          clearTimeout(pollTimer)
-          if (desktop.receiveGraph === receiveGraph) pollTimer = setTimeout(poll, 32)
-        }
-      }
-      const unload = () => this.disconnect()
-      desktop.receiveGraph = receiveGraph
-      desktop.addEventListener("pagehide", unload)
-      this.closeDesktop = () => {
-        clearTimeout(pollTimer)
-        if (desktop.receiveGraph === receiveGraph) delete desktop.receiveGraph
-        desktop.removeEventListener("pagehide", unload)
-      }
-      this.onStatus?.("connected")
-      this.onConnection?.(true)
-      this.requestInitialSnapshot(() => desktop.receiveGraph === receiveGraph)
-      poll()
-      return
-    }
-    if (this.socket?.readyState === WebSocket.OPEN || this.socket?.readyState === WebSocket.CONNECTING) return
-    this.onStatus?.(`connecting to ${url}`)
-    const socket = new WebSocket(url)
-    this.socket = socket
-    socket.onopen = () => {
-      if (this.socket !== socket) return
-      this.onStatus?.("connected")
-      this.onConnection?.(true)
-      this.requestInitialSnapshot(() => this.socket === socket)
-    }
-    socket.onclose = () => {
-      if (this.socket !== socket) return
-      this.socket = null
-      this.onStatus?.("disconnected")
-      this.onConnection?.(false)
-      this.rejectPending(new Error("socket disconnected"))
-      if (!this.reconnectTimer) {
-        this.reconnectTimer = setTimeout(() => {
-          this.reconnectTimer = null
-          this.connect(url)
-        }, 2000)
-      }
-    }
-    socket.onerror = () => {
-      if (this.socket === socket) this.onStatus?.("connection error")
-    }
-    socket.onmessage = (event) => {
-      if (this.socket !== socket) return
-      const snapshot = this.receive(String(event.data))
-      if (snapshot) this.onSnapshot?.(snapshot)
-    }
-  }
+  constructor(private mode: TransportMode = import.meta.env.VITE_GRAPH_TRANSPORT ?? "auto") {}
 
-  disconnect() {
-    this.closeDesktop?.()
-    this.closeDesktop = undefined
-    this.desktopSend = undefined
-    const socket = this.socket
-    this.socket = null
-    socket?.close()
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
-    this.reconnectTimer = null
-    this.rejectPending(new Error("service disconnected"))
-    this.onConnection?.(false)
-    this.onStatus?.("disconnected")
-  }
-
-  private requestInitialSnapshot(connected: () => boolean) {
-    void this.request("getSnapshot", {}).catch((error: Error) => {
-      if (connected()) this.onStatus?.(error.message)
-    })
-  }
-
-  private takePending(id: number) {
-    const pending = this.pending.get(id)
-    if (pending) {
-      clearTimeout(pending.timer)
-      this.pending.delete(id)
-    }
-    return pending
-  }
-
-  private rejectPending(error: Error) {
-    for (const id of this.pending.keys()) this.takePending(id)?.reject(error)
-  }
-
-  private receive(data: string) {
+  connect(url = "ws://127.0.0.1:48124") {
+    if (this.transport) return
+    clearTimeout(this.reconnectTimer)
     try {
-      const message = JSON.parse(data)
-      if (message.type === "response" && this.pending.has(message.id)) {
-        if (message.ok === true) {
-          const snapshot = message.snapshot ? normalizeSnapshot(message.snapshot) : undefined
-          this.takePending(message.id)?.resolve(message)
-          return snapshot
-        }
-        if (message.ok !== false) throw new Error("invalid response status")
-        this.takePending(message.id)?.reject(new Error(message.error ?? "request failed"))
-      } else if (message.type === "event" && message.event === "snapshot") {
-        return normalizeSnapshot(message.snapshot)
+      const transport = openTransport(this.mode, url, {
+        receive: (batch) => {
+          if (transport === this.transport) this.receive(batch)
+        },
+        status: (message) => this.onStatus?.(message),
+        close: (error, reconnect) => {
+          if (transport !== this.transport) return
+          this.disconnect(error)
+          if (reconnect) this.reconnectTimer = setTimeout(() => this.connect(url), RECONNECT_MS)
+        },
+      })
+      this.transport = transport
+      if (needsHello(transport)) {
+        this.onStatus?.(`connecting to ${url}`)
+        this.handshakeTimer = setTimeout(() => {
+          this.disconnect(new GraphError("timeout", "Graph handshake timed out"))
+          this.reconnectTimer = setTimeout(() => this.connect(url), RECONNECT_MS)
+        }, TIMEOUT_MS)
+      } else {
+        this.start()
+        pollDesktop(transport)
       }
     } catch (error) {
-      console.warn("Ignoring invalid graph message", error)
+      this.disconnect(new GraphError("transport", String(error)))
     }
   }
 
-  request<T = void>(type: string, payload: CommandPayload): Promise<T> {
-    const socket = this.socket
-    if (!this.desktopSend && (!socket || socket.readyState !== WebSocket.OPEN)) {
-      return Promise.reject(new Error("service is not connected"))
+  private start() {
+    if (this.ready) return
+    clearTimeout(this.handshakeTimer)
+    this.ready = true
+    const transport = this.transport
+    void this.request("getSnapshot", {}).catch((error: Error) => {
+      if (this.transport === transport) this.onStatus?.(error.message)
+    })
+    this.onConnection?.(true)
+  }
+
+  disconnect(error = new GraphError("offline", "service disconnected")) {
+    this.ready = false
+    clearTimeout(this.reconnectTimer)
+    clearTimeout(this.handshakeTimer)
+    const transport = this.transport
+    this.transport = undefined
+    transport?.close()
+    if (this.active) this.queue.unshift(this.active)
+    this.active = undefined
+    for (const job of this.queue.splice(0)) {
+      clearTimeout(job.timer)
+      job.reject(error)
     }
-    const id = this.nextId++
-    const data = { ...payload, id, type }
-    return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.takePending(id)?.reject(new Error(`Graph request timed out: ${type}`))
-      }, REQUEST_TIMEOUT_MS)
-      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer })
+    this.onConnection?.(false)
+    this.onStatus?.(error.message)
+  }
+
+  private receive(batch: string[]) {
+    if (!Array.isArray(batch)) return
+    let latest: UiSnapshot | undefined
+    let response: Success | GraphError | undefined
+    for (const data of batch) {
       try {
-        if (this.desktopSend) this.desktopSend(data)
-        else socket?.send(JSON.stringify(data))
+        const message: ServerMessage = JSON.parse(data)
+        if (message.type === "hello") {
+          checkVersion(message.protocolVersion)
+          this.start()
+        } else if (this.ready && message.type === "event" && message.event === "snapshot") {
+          latest = normalizeSnapshot(message.snapshot)
+        } else if (message.type === "response" && this.active && this.active.id === message.id && !response) {
+          if (message.ok === false) {
+            const error = message.error
+            response =
+              typeof error === "string"
+                ? new GraphError("service", error, message.id)
+                : new GraphError(error.code, error.message, message.id)
+          } else if (message.ok !== true || !(responseField(this.active.type) in message)) {
+            response = new GraphError("response", "Unexpected graph response", message.id)
+          } else {
+            if ("snapshot" in message) {
+              latest = normalizeSnapshot(message.snapshot)
+              response = { ...message, snapshot: latest }
+            } else if ("diagnostics" in message && typeof message.diagnostics === "string") {
+              response = message
+            } else if (
+              "preview" in message &&
+              typeof message.preview?.status === "string" &&
+              (message.preview.image === null || typeof message.preview.image === "string")
+            ) {
+              response = message
+            } else {
+              response = new GraphError("response", "Invalid graph response", message.id)
+            }
+          }
+        }
       } catch (error) {
-        this.takePending(id)
-        reject(error)
+        if (error instanceof GraphError && error.code === "protocol") {
+          this.disconnect(error)
+          return
+        }
+        console.warn("Ignoring invalid graph message", error)
       }
+    }
+    // Preserve IPC batching: publish the newest state before completing the command.
+    if (latest) this.onSnapshot?.(latest)
+    if (response && this.active) this.settle(this.active, response)
+  }
+
+  private settle(job: Job, result: Success | GraphError) {
+    clearTimeout(job.timer)
+    if (job === this.active) this.active = undefined
+    else this.queue = this.queue.filter((item) => item !== job)
+    if (result instanceof GraphError) job.reject(result)
+    else job.resolve(result)
+    this.sendNext()
+  }
+
+  private sendNext() {
+    if (!this.transport || this.active) return
+    const job = this.queue.shift()
+    if (!job) return
+    this.active = job
+    try {
+      this.transport.send(job.data)
+    } catch (error) {
+      this.settle(job, new GraphError("transport", String(error), job.id))
+    }
+  }
+
+  request<K extends UiCommand>(type: K, payload: Payload<K>): Promise<Reply<K>> {
+    if (!this.ready) return Promise.reject(new GraphError("offline", "service is not connected"))
+    const id = this.nextId++
+    return new Promise<Reply<K>>((resolve, reject) => {
+      const data = JSON.stringify({ ...payload, id, type })
+      const key =
+        (type === "moveNode" || type === "setVolume") && "node" in payload ? type + ":" + payload.node : undefined
+      // Only compact adjacent unsent updates. Never cross an intervening command.
+      const previous = this.queue.at(-1)
+      if (key && previous?.key === key) {
+        this.settle(previous, new GraphError("superseded", "Replaced by newer edit", previous.id))
+      }
+      if (this.queue.length >= MAX_QUEUED) {
+        reject(new GraphError("busy", "Graph request queue is full", id))
+        return
+      }
+      const job: Job = {
+        id,
+        type,
+        data,
+        key,
+        reject,
+        resolve: (message) => resolve(message as Reply<K>),
+        timer: setTimeout(() => {
+          this.settle(job, new GraphError("timeout", `Graph request timed out: ${type}`, id))
+        }, TIMEOUT_MS),
+      }
+      this.queue.push(job)
+      this.sendNext()
     })
   }
 }

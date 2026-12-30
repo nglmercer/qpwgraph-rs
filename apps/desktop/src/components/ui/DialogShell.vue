@@ -72,20 +72,20 @@ function trapTab(event: KeyboardEvent) {
       tabindex="-1"
       @keydown.esc.stop.prevent="close"
       @keydown.tab="trapTab"
-      class="relative flex max-h-[calc(100%_-_48px)] max-w-[calc(100%_-_48px)] flex-col overflow-hidden rounded-lg border border-[#617080] bg-[#222a33fa] shadow-2xl shadow-black/60"
+      class="relative flex max-h-[calc(100%_-_48px)] max-w-[calc(100%_-_48px)] flex-col overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[#222a33fa] shadow-2xl shadow-black/60"
       :style="sizes[size]"
       @pointerdown.stop
     >
-      <header class="flex h-11 shrink-0 items-center justify-between border-b border-[#42505e] bg-[#29323c] px-4">
-        <h2 class="text-[13px] font-semibold text-[#f0f4f7]">{{ title }}</h2>
-        <button class="flex h-7 w-7 items-center justify-center rounded hover:bg-[#344252]" :aria-label="closeLabel" @click="close">
+      <header class="flex h-11 shrink-0 items-center justify-between border-b border-[var(--divider)] bg-[var(--surface-raised)] px-4">
+        <h2 class="text-[13px] font-semibold text-[var(--text-title)]">{{ title }}</h2>
+        <button class="flex h-7 w-7 items-center justify-center rounded hover:bg-[var(--hover)]" :aria-label="closeLabel" @click="close">
           <img src="/icons/close.svg" alt="" class="h-4 w-4" />
         </button>
       </header>
       <div class="flex min-h-0 flex-1 flex-col overflow-auto">
         <slot />
       </div>
-      <footer v-if="$slots.footer" class="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-[#42505e] bg-[#202833] px-3">
+      <footer v-if="$slots.footer" class="flex h-12 shrink-0 items-center justify-end gap-2 border-t border-[var(--divider)] bg-[#202833] px-3">
         <slot name="footer" />
       </footer>
     </section>

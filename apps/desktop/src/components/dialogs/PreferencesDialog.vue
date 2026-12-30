@@ -27,13 +27,13 @@ function setPatchbayActivated(activated: boolean) {
       <PreferencesInterfaceTab v-if="tab === 0" />
       <div :hidden="tab !== 1" class="space-y-3">
         <PatchbayRulesEditor>
-          <section class="rounded border border-[#42505e] bg-[#252e38] p-2">
-            <h3 class="px-2 py-1 text-[13px] font-semibold text-[#eef3f7]">{{ app.t("inspector.patchbay_options") }}</h3>
+          <section class="rounded border border-[var(--divider)] bg-[var(--surface)] p-2">
+            <h3 class="px-2 py-1 text-[13px] font-semibold text-[var(--text-bright)]">{{ app.t("inspector.patchbay_options") }}</h3>
             <ToggleRow v-model="app.patchbayExclusive" :label="app.t('inspector.exclusive')" :description="app.t('help.exclusive')" />
             <ToggleRow v-model="app.patchbayAutoDisconnect" :label="app.t('inspector.auto_disconnect')" :description="app.t('help.auto_disconnect')" />
             <ToggleRow v-model="app.patchbayAutoPin" :label="app.t('inspector.auto_pin')" :description="app.t('help.auto_pin')" />
             <ToggleRow :model-value="graph.snapshot.patchbayActivated" :label="app.t('inspector.patchbay_activated')" :description="app.t('help.patchbay_activated')" @update:model-value="setPatchbayActivated" />
-            <div class="flex justify-end p-2"><AppButton compact @click="app.open('patchbayDiagnostics')">{{ app.t("inspector.patchbay_debug") }}</AppButton></div>
+            <div class="flex justify-end p-2"><AppButton size="compact" @click="app.open('patchbayDiagnostics')">{{ app.t("inspector.patchbay_debug") }}</AppButton></div>
           </section>
           <PatchbayFileSection />
         </PatchbayRulesEditor>

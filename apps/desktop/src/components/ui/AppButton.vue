@@ -22,14 +22,14 @@ const appearance = computed(() => props.variant ?? (props.selected ? "primary" :
     :type="type"
     :disabled="isDisabled"
     :aria-pressed="selected"
-    class="flex items-center justify-center rounded border text-[#e7edf2] transition-colors"
+    class="flex items-center justify-center rounded border text-[var(--text-button)] transition-colors"
     :class="[
       isCompact ? 'h-[24px] px-1.5 text-[10px]' : 'h-[31px] px-2.5 text-[12px]',
-      appearance === 'primary' && 'border-[#68a8d5] bg-[#2b6187]',
-      appearance === 'default' && 'border-[#455464] bg-[#27313c]',
-      appearance === 'danger' && 'border-[#6b3f45] bg-[#39272b]',
-      !isDisabled && appearance === 'default' && 'hover:bg-[#344252]',
-      !isDisabled && appearance === 'danger' && 'hover:bg-[#4a3035]',
+      appearance === 'primary' && 'border-[var(--primary-border)] bg-[var(--primary)]',
+      appearance === 'default' && 'border-[var(--border)] bg-[var(--button)]',
+      appearance === 'danger' && 'border-[var(--danger-border)] bg-[var(--danger)]',
+      !isDisabled && appearance === 'default' && 'hover:bg-[var(--hover)]',
+      !isDisabled && appearance === 'danger' && 'hover:bg-[var(--danger-hover)]',
       isDisabled && 'cursor-default opacity-45'
     ]"
     @click="emit('click', $event)"

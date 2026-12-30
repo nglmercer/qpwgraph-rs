@@ -1,3 +1,4 @@
+import { primaryModifier } from "@/shortcuts"
 import { computed, onBeforeUnmount, onMounted, shallowRef } from "vue"
 import { useGraphStore } from "@/stores/graph"
 
@@ -50,7 +51,7 @@ export function usePanZoom() {
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? graph.viewportHeight : 1
     const dx = event.deltaX * unit
     const dy = event.deltaY * unit
-    if (event.ctrlKey || event.metaKey) {
+    if (primaryModifier(event)) {
       const { x, y } = relative(event)
       graph.zoomAt(Math.exp(-dy * 0.002), x, y)
     } else if (event.shiftKey) {

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest"
+import { GraphClient } from "@/bridge/client"
 import { createPinia } from "pinia"
 import { nextTick } from "vue"
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils"
@@ -25,9 +26,12 @@ async function canvas() {
   const pinia = createPinia()
   const graph = useGraphStore(pinia)
   const app = useAppStore(pinia)
+  const client = new GraphClient("mock")
+  graph.connectService(undefined, () => client)
+  await flushPromises()
   const wrapper = mount(GraphCanvas, { attachTo: document.body, global: { plugins: [pinia] } })
   await nextTick()
-  return { graph, app, wrapper }
+  return { graph, app, wrapper, publish: client.onSnapshot! }
 }
 
 async function pointer(target: EventTarget, type: string, options: MouseEventInit = {}, id = 1) {
@@ -43,8 +47,8 @@ const pending = 'path[stroke-dasharray]'
 
 it("uses snapshot appearance and moves both SVG paths to hidden header anchors", async () => {
   const { wrapper, graph, app } = await canvas()
-  graph.snapshot.links = [{ id: "a", outputPort: "1", inputPort: "3", mutable: true }]
-  Object.assign(graph.nodes[0], { collapsed: true, customName: "Monitor", customColor: "#ffffff" })
+  await graph.connectPorts("1", "3")
+  await graph.setNodeAppearance("1", "Monitor", "#ffffff", true)
   await nextTick()
   expect(wrapper.text()).toContain("Monitor")
   expect(wrapper.find(source).exists()).toBe(false)
@@ -61,11 +65,13 @@ it("uses snapshot appearance and moves both SVG paths to hidden header anchors",
 })
 
 it("ignores other pointer IDs and cancels the local connection when its port disappears", async () => {
-  const { wrapper, graph } = await canvas()
+  const { wrapper, graph, publish } = await canvas()
   await pointer(wrapper.get(source).element, "pointerdown")
   await pointer(wrapper.get(sink).element, "pointerup", {}, 2)
   expect(wrapper.find(pending).exists()).toBe(true)
-  graph.snapshot.nodes[0].ports.shift()
+  const next = structuredClone(graph.snapshot)
+  next.nodes[0].ports.shift()
+  publish(next)
   await nextTick()
   expect(wrapper.find(pending).exists()).toBe(false)
   expect(wrapper.classes()).not.toContain("cursor-crosshair")
@@ -73,8 +79,11 @@ it("ignores other pointer IDs and cancels the local connection when its port dis
 })
 
 it("connects Unknown to audio in advanced mode and retains history after failed undo", async () => {
-  const { wrapper, graph, app } = await canvas()
-  graph.nodes[0].ports[0].portType = "Unknown"
+  const { wrapper, graph, app, publish } = await canvas()
+  const next = structuredClone(graph.snapshot)
+  next.nodes[0].ports[0].portType = "Unknown"
+  publish(next)
+  await nextTick()
   await pointer(wrapper.get(sink).element, "pointerdown")
   await pointer(wrapper.get(source).element, "pointerup")
   await flushPromises()
@@ -95,10 +104,10 @@ it("records only successful links from a partial easy drop", async () => {
   await nextTick()
   const notifyError = vi.fn()
   Object.assign(app, { notifyError })
+  const connect = graph.connectPorts
   vi.spyOn(graph, "connectPorts").mockImplementation(async (outputPort, inputPort) => {
     if (outputPort === "2") return false
-    graph.snapshot.links.push({ id: "a", outputPort, inputPort, mutable: true })
-    return true
+    return connect(outputPort, inputPort)
   })
   await pointer(wrapper.get('[data-graph-node="1"]').element, "pointerdown")
   await pointer(wrapper.get('[data-graph-node="2"]').element, "pointerup")
@@ -150,16 +159,15 @@ it("routes wheel, additive selection and captured minimap movement through store
 
 it("reroutes only mutable live links and undoes the replacement as one change", async () => {
   const { graph, app, wrapper } = await canvas()
-  const original = { id: "original", outputPort: "1", inputPort: "3", mutable: true }
-  graph.snapshot.links = [original]
+  await graph.connectPorts("1", "3")
   await nextTick()
   const atInput = { clientX: graph.panX + 531, clientY: graph.panY + 199 }
   await pointer(wrapper.get("path").element, "pointerdown", atInput)
   expect(wrapper.find(pending).exists()).toBe(true)
-  graph.snapshot.links = []
+  await graph.disconnectLink(graph.links[0].id)
   await nextTick()
   expect(wrapper.find(pending).exists()).toBe(false)
-  graph.snapshot.links = [original]
+  await graph.connectPorts("1", "3")
   await nextTick()
   await pointer(wrapper.get("path").element, "pointerdown", atInput)
   await pointer(wrapper.get('[title="playback_FR"]').element, "pointerup")
@@ -201,7 +209,7 @@ it("requires connect-through for advanced body drops and creates only the first 
 
 it("coalesces moves, renders the last offset and discards a cancelled frame", async () => {
   const { wrapper, app } = await canvas()
-  const request = vi.fn((_callback: FrameRequestCallback) => 5)
+  const request = vi.fn<(callback: FrameRequestCallback) => number>(() => 5)
   const cancel = vi.fn()
   vi.stubGlobal("requestAnimationFrame", request)
   vi.stubGlobal("cancelAnimationFrame", cancel)

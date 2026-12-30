@@ -4,14 +4,21 @@
   "version": "0.1.0",
   "type": "module",
   "packageManager": "bun@1.5.0",
+  "engines": { "node": "^20.19.0 || ^22.13.0 || >=24" },
   "scripts": {
+    "dev": "bun run dev:web",
+    "build": "bun run build:web",
+    "preview": "vite preview",
+    "coverage": "vitest run --coverage",
+    "lint": "eslint src vite.config.ts vitest.config.ts aliases.ts",
+    "format": "prettier --write src '!src/bridge/fixtures/protocol.ts' vite.config.ts vitest.config.ts aliases.ts",
     "dev:web": "vite",
-    "build:web": "vue-tsc --noEmit && vite build",
+    "build:web": "bun run typecheck && vite build",
     "dev:native": "bun run build:web && cargo run -p pw-graph-app --",
     "dev:demo": "bun run build:web && cargo run -p pw-graph-app --no-default-features -- --demo",
     "build:native": "bun run build:web && cargo build -p pw-graph-app",
     "test": "vitest run",
-    "typecheck": "vue-tsc --noEmit"
+    "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.node.json --noEmit"
   },
   "dependencies": {
     "pinia": "^3.0.3",

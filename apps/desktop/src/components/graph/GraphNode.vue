@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { TranslationKey } from "@/i18n/catalogs"
 import { computed } from "vue"
 import type { NodeView } from "@/composables/useVisibleGraph"
 import { nodeAccent } from "./graphGeometry"
@@ -7,7 +8,8 @@ const props = defineProps<{
   view: NodeView
   selected: boolean
   easy: boolean
-  t: (key: string) => string
+  t: (key: TranslationKey) => string
+  numberFormat: (value: number, precision?: number) => string
 }>()
 
 const emit = defineEmits<{
@@ -29,6 +31,19 @@ const emit = defineEmits<{
 const node = computed(() => props.view.node)
 const layout = computed(() => props.view.layout)
 const recorder = computed(() => props.view.recorder)
+const recorderStates: Record<string, TranslationKey> = {
+  Idle: "canvas.recorder_idle",
+  Recording: "canvas.recorder_recording",
+  Unsaved: "canvas.recorder_unsaved",
+  Error: "canvas.recorder_error",
+}
+const recorderStatus = computed(() => {
+  const current = recorder.value
+  if (!current) return props.t("canvas.recorder_unavailable")
+  const key = recorderStates[current.state]
+  const seconds = current.elapsedFrames / Math.max(1, current.sampleRate)
+  return `${key ? props.t(key) : current.state} · ${props.numberFormat(seconds, 1)}s · ${current.channels}ch`
+})
 const title = computed(() => node.value.customName || node.value.name)
 const subtitle = computed(() => node.value.applicationName || node.value.processBinary || node.value.nodeType)
 const audio = computed(() => node.value.audio)
@@ -58,7 +73,7 @@ const meterSegments = computed(() => {
   <article
     :data-graph-node="node.id"
     class="pointer-events-auto absolute left-0 top-0 select-none rounded-[7px] border shadow-lg shadow-black/20"
-    :class="selected ? 'border-[#62a8ff] bg-[#293d58]' : 'border-[#536273] bg-[#242a31]'"
+    :class="selected ? 'border-[var(--accent)] bg-[var(--node-selected)]' : 'border-[var(--node-border)] bg-[var(--node)]'"
     :style="{ transform: `translate(${view.rect.x}px, ${view.rect.y}px)`, width: `${layout.width}px`, height: `${layout.height}px` }"
     @pointerdown.stop="bodyPointerDown"
     @pointerup.stop="emit('nodeConnectEnd', $event, node.id)"
@@ -66,7 +81,7 @@ const meterSegments = computed(() => {
   >
     <header
       :style="{ height: `${layout.headerH}px` }"
-      class="relative flex cursor-move items-center overflow-hidden rounded-t-md border-b border-[#1b2229] bg-[#354456]"
+      class="relative flex cursor-move items-center overflow-hidden rounded-t-md border-b border-[var(--node-divider)] bg-[var(--node-header)]"
       @pointerdown.stop="emit('dragStart', $event, node.id)"
     >
       <div class="h-full w-1 shrink-0" :style="{ background: nodeAccent(node) }" />
@@ -74,8 +89,8 @@ const meterSegments = computed(() => {
         <img v-if="node.iconDataUrl" :src="node.iconDataUrl" class="h-5 w-5 shrink-0 object-contain" :alt="subtitle" />
         <div v-else class="flex h-5 w-5 shrink-0 items-center justify-center rounded-sm bg-black/20 text-[9px] font-bold text-[#c6d1da]">{{ fallbackInitial() }}</div>
         <div class="min-w-0 flex-1">
-          <div class="truncate text-[12px] leading-[17px] text-[#f0f4f7]" :title="title">{{ title }}</div>
-          <div class="truncate text-[8px] leading-[12px] text-[#aebdca]" :title="subtitle">{{ subtitle }}</div>
+          <div class="truncate text-[12px] leading-[17px] text-[var(--text-title)]" :title="title">{{ title }}</div>
+          <div class="truncate text-[8px] leading-[12px] text-[var(--text-secondary)]" :title="subtitle">{{ subtitle }}</div>
         </div>
       </div>
       <button
@@ -87,7 +102,7 @@ const meterSegments = computed(() => {
     </header>
 
     <template v-if="layout.mode === 'full'">
-      <div v-if="layout.panelKind === 'audio'" :style="panelStyle" class="relative border-b border-[#1b2229] bg-[#222a32]" @pointerdown.self.stop="bodyPointerDown">
+      <div v-if="layout.panelKind === 'audio'" :style="panelStyle" class="relative border-b border-[var(--node-divider)] bg-[var(--node-panel)]" @pointerdown.self.stop="bodyPointerDown">
         <div @pointerdown.stop class="absolute left-[7px] top-[8px] flex h-7 items-center" style="width: calc(100% - 14px)">
           <button
             class="flex h-7 w-7 shrink-0 items-center justify-center rounded-l border border-[#3f4b58] bg-[#1f252e]"
@@ -115,21 +130,21 @@ const meterSegments = computed(() => {
         </div>
       </div>
 
-      <div v-if="layout.panelKind === 'recorder'" :style="panelStyle" class="flex flex-col justify-center gap-2 border-b border-[#1b2229] bg-[#242c34] px-2" @pointerdown.stop>
-        <div class="flex min-w-0 items-center gap-2 text-[10px] text-[#aebdca]">
-          <span class="h-2 w-2 shrink-0 rounded-full" :class="recorder?.state === 'Recording' ? 'bg-[#dd4b48]' : recorder?.state === 'Unsaved' ? 'bg-[#dca44c]' : recorder?.state === 'Error' ? 'bg-[#ff7b7b]' : 'bg-[#536273]'" />
-          <span class="truncate">{{ recorder ? `${recorder.state} · ${(recorder.elapsedFrames / Math.max(1, recorder.sampleRate)).toFixed(1)}s · ${recorder.channels}ch` : t('canvas.recorder_unavailable') }}</span>
+      <div v-if="layout.panelKind === 'recorder'" :style="panelStyle" class="flex flex-col justify-center gap-2 border-b border-[var(--node-divider)] bg-[var(--node-controls)] px-2" @pointerdown.stop>
+        <div class="flex min-w-0 items-center gap-2 text-[10px] text-[var(--text-secondary)]">
+          <span class="h-2 w-2 shrink-0 rounded-full" :class="recorder?.state === 'Recording' ? 'bg-[#dd4b48]' : recorder?.state === 'Unsaved' ? 'bg-[#dca44c]' : recorder?.state === 'Error' ? 'bg-[#ff7b7b]' : 'bg-[var(--node-border)]'" />
+          <span class="truncate">{{ recorderStatus }}</span>
         </div>
         <div class="flex gap-1">
-          <button v-if="recorder?.state !== 'Recording'" class="h-6 flex-1 rounded border border-[#455464] bg-[#27313c] text-[10px] hover:bg-[#344252]" :disabled="!recorder" @click.stop="recorder && emit('recorderAction', node.id, 'startRecording')">{{ t("canvas.recorder_record") }}</button>
-          <button v-else class="h-6 flex-1 rounded border border-[#6b3f45] bg-[#39272b] text-[10px] hover:bg-[#4a3035]" @click.stop="recorder && emit('recorderAction', node.id, 'stopRecording')">{{ t("canvas.recorder_stop") }}</button>
-          <button class="h-6 flex-1 rounded border border-[#455464] bg-[#27313c] text-[10px] hover:bg-[#344252]" :disabled="recorder?.state !== 'Unsaved'" @click.stop="recorder && emit('recorderAction', node.id, 'saveRecording')">{{ t("canvas.recorder_save") }}</button>
-          <button class="h-6 flex-1 rounded border border-[#455464] bg-[#27313c] text-[10px] hover:bg-[#344252]" :disabled="recorder?.state !== 'Unsaved' && recorder?.state !== 'Error'" @click.stop="recorder && emit('recorderAction', node.id, 'discardRecording')">{{ t("canvas.recorder_discard") }}</button>
+          <button v-if="recorder?.state !== 'Recording'" class="h-6 flex-1 rounded border border-[var(--border)] bg-[var(--button)] text-[10px] hover:bg-[var(--hover)]" :disabled="!recorder" @click.stop="recorder && emit('recorderAction', node.id, 'startRecording')">{{ t("canvas.recorder_record") }}</button>
+          <button v-else class="h-6 flex-1 rounded border border-[var(--danger-border)] bg-[var(--danger)] text-[10px] hover:bg-[var(--danger-hover)]" @click.stop="recorder && emit('recorderAction', node.id, 'stopRecording')">{{ t("canvas.recorder_stop") }}</button>
+          <button class="h-6 flex-1 rounded border border-[var(--border)] bg-[var(--button)] text-[10px] hover:bg-[var(--hover)]" :disabled="recorder?.state !== 'Unsaved'" @click.stop="recorder && emit('recorderAction', node.id, 'saveRecording')">{{ t("canvas.recorder_save") }}</button>
+          <button class="h-6 flex-1 rounded border border-[var(--border)] bg-[var(--button)] text-[10px] hover:bg-[var(--hover)]" :disabled="recorder?.state !== 'Unsaved' && recorder?.state !== 'Error'" @click.stop="recorder && emit('recorderAction', node.id, 'discardRecording')">{{ t("canvas.recorder_discard") }}</button>
         </div>
       </div>
-      <div v-else-if="layout.panelKind === 'video'" :style="panelStyle" class="flex items-center gap-1 border-b border-[#1b2229] bg-[#242c34] px-2" @pointerdown.stop>
-        <button class="h-6 rounded border border-[#455464] bg-[#27313c] px-3 text-[10px] hover:bg-[#344252]" :class="view.isCaptureNode ? 'flex-1' : 'ml-auto w-[70px]'" @click.stop="emit('videoPreview', node.id)">{{ t("video.node_preview") }}</button>
-        <button v-if="view.isCaptureNode" class="h-6 flex-1 rounded border border-[#6b3f45] bg-[#39272b] px-3 text-[10px] hover:bg-[#4a3035]" @click.stop="emit('videoStop', node.id)">{{ t("video.node_stop") }}</button>
+      <div v-else-if="layout.panelKind === 'video'" :style="panelStyle" class="flex items-center gap-1 border-b border-[var(--node-divider)] bg-[var(--node-controls)] px-2" @pointerdown.stop>
+        <button class="h-6 rounded border border-[var(--border)] bg-[var(--button)] px-3 text-[10px] hover:bg-[var(--hover)]" :class="view.isCaptureNode ? 'flex-1' : 'ml-auto w-[70px]'" @click.stop="emit('videoPreview', node.id)">{{ t("video.node_preview") }}</button>
+        <button v-if="view.isCaptureNode" class="h-6 flex-1 rounded border border-[var(--danger-border)] bg-[var(--danger)] px-3 text-[10px] hover:bg-[var(--danger-hover)]" @click.stop="emit('videoStop', node.id)">{{ t("video.node_stop") }}</button>
       </div>
 
       <div class="grid grid-cols-2 text-[10px] leading-[22px] text-[#d6e0e7]">

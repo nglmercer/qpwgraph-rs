@@ -16,7 +16,7 @@ import StatusBar from "@/components/shell/StatusBar.vue"
 import AppToast from "@/components/shell/AppToast.vue"
 import { type DialogName, useAppStore } from "@/stores/app"
 import { useGraphStore } from "@/stores/graph"
-import { resolveShortcut } from "@/shortcuts"
+import { isMac, resolveShortcut } from "@/shortcuts"
 
 const app = useAppStore()
 const graph = useGraphStore()
@@ -71,7 +71,7 @@ function onKeydown(event: KeyboardEvent) {
     editingText: editingText(event.target),
     modalOpen: app.modalOpen,
     shortcutsOpen: app.openDialog === "shortcuts",
-    macOS: navigator.platform.toLowerCase().includes("mac"),
+    macOS: isMac(),
   })
   if (!result) return
   event.preventDefault()
@@ -115,15 +115,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="flex h-screen w-screen flex-col overflow-hidden bg-[#191d24] text-[#e8eef3]" :style="{ fontSize: `${12 * app.uiTextScale}px` }">
+  <main class="relative flex h-screen w-screen flex-col overflow-hidden bg-[var(--canvas)] text-[var(--text)]" :style="{ fontSize: `${12 * app.uiTextScale}px` }">
     <div class="flex min-h-0 flex-1">
       <NavigationRail />
-      <section class="relative min-w-0 flex-1 overflow-hidden bg-[#191d24]">
+      <section class="relative min-w-0 flex-1 overflow-hidden bg-[var(--canvas)]">
         <GraphCanvas />
         <div class="absolute left-4 top-3 z-20" :style="{ width: `min(280px, calc(100% - ${app.showRelay ? '50%' : '0px'} - 32px))` }">
           <input
             v-model="app.searchText"
-            class="h-[30px] w-full rounded border border-[#455464] bg-[#1b222ae6] px-3 text-[12px] text-[#e8eef3] shadow-lg shadow-black/20 outline-none backdrop-blur placeholder:text-[#687789] focus:border-[#62a8ff]"
+            :aria-label="app.t('search.placeholder')"
+            class="h-[30px] w-full rounded border border-[var(--border)] bg-[var(--search)] px-3 text-[12px] text-[var(--text)] shadow-lg shadow-black/20 outline-none backdrop-blur placeholder:text-[var(--placeholder)] focus:border-[var(--accent)]"
             :placeholder="app.t('search.placeholder')"
           />
         </div>

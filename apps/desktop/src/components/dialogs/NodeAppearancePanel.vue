@@ -45,27 +45,27 @@ async function save() {
 <template>
   <DialogShell :title="app.t('inspector.node_appearance')" v-model:open="open" :close-label="app.t('app.close')" size="sm">
     <div class="relative min-h-[195px] flex-1 px-5 pt-4">
-      <div class="h-5 truncate text-[10px] text-[#aebdca]" :title="nodeName">{{ nodeName }}</div>
+      <div class="h-5 truncate text-[10px] text-[var(--text-secondary)]" :title="nodeName">{{ nodeName }}</div>
       <label class="mt-1 grid grid-cols-[92px_1fr] items-center gap-3">
-        <span class="text-[11px] text-[#aebdca]">{{ app.t("inspector.custom_name") }}</span>
-        <input v-model="name" data-autofocus class="h-[29px] rounded border border-[#455464] bg-[#1b222a] px-2 text-[12px] text-[#e8eef3] outline-none focus:border-[#62a8ff]" :placeholder="nodeName" />
+        <span class="text-[11px] text-[var(--text-secondary)]">{{ app.t("inspector.custom_name") }}</span>
+        <input v-model="name" data-autofocus class="h-[29px] rounded border border-[var(--border)] bg-[var(--field)] px-2 text-[12px] text-[var(--text)] outline-none focus:border-[var(--accent)]" :placeholder="nodeName" />
       </label>
       <label class="mt-2 grid grid-cols-[92px_1fr] items-center gap-3">
-        <span class="text-[11px] text-[#aebdca]">{{ app.t("inspector.custom_color") }}</span>
+        <span class="text-[11px] text-[var(--text-secondary)]">{{ app.t("inspector.custom_color") }}</span>
         <div class="flex items-center gap-2">
-          <input v-model="color" class="h-[29px] min-w-0 flex-1 rounded border bg-[#1b222a] px-2 text-[12px] text-[#e8eef3] outline-none" :class="validColor ? 'border-[#455464] focus:border-[#62a8ff]' : 'border-[#a44f52]'" placeholder="#RRGGBB" />
+          <input v-model="color" class="h-[29px] min-w-0 flex-1 rounded border bg-[var(--field)] px-2 text-[12px] text-[var(--text)] outline-none" :class="validColor ? 'border-[var(--border)] focus:border-[var(--accent)]' : 'border-[#a44f52]'" placeholder="#RRGGBB" />
           <span class="h-5 w-5 rounded-full border border-[#596b7a]" :style="{ background: validColor && color ? color : '#242a31' }" />
         </div>
       </label>
       <div class="absolute left-5 top-[120px] flex gap-2">
-        <AppButton class="w-[135px]" compact @click="name = ''">{{ app.t("inspector.reset_name") }}</AppButton>
-        <AppButton class="w-[135px]" compact @click="color = ''">{{ app.t("inspector.reset_color") }}</AppButton>
+        <AppButton class="w-[135px]" size="compact" @click="name = ''">{{ app.t("inspector.reset_name") }}</AppButton>
+        <AppButton class="w-[135px]" size="compact" @click="color = ''">{{ app.t("inspector.reset_color") }}</AppButton>
       </div>
-      <AppButton class="absolute left-5 top-[152px] w-[135px]" compact @click="app.open('nodeDiagnostics')">{{ app.t("inspector.debug_identity") }}</AppButton>
+      <AppButton class="absolute left-5 top-[152px] w-[135px]" size="compact" @click="app.open('nodeDiagnostics')">{{ app.t("inspector.debug_identity") }}</AppButton>
     </div>
     <template #footer>
-        <AppButton class="w-[78px]" compact @click="open = false">{{ app.t("app.close") }}</AppButton>
-        <AppButton class="w-[84px]" compact selected :enabled="!!node && !saving" @click="save()">{{ app.t("app.save") }}</AppButton>
+        <AppButton class="w-[78px]" size="compact" @click="open = false">{{ app.t("app.close") }}</AppButton>
+        <AppButton class="w-[84px]" size="compact" selected :enabled="!!node && !saving" @click="save()">{{ app.t("app.save") }}</AppButton>
     </template>
   </DialogShell>
 </template>

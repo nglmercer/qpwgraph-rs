@@ -23,11 +23,11 @@ function endpointName(endpoint: UiRelayEndpoint) {
 
 <template>
   <label class="block">
-    <span class="mb-1 block text-[10px] text-[#8798a7]">{{ label }}</span>
+    <span class="mb-1 block text-[10px] text-[var(--text-muted)]">{{ label }}</span>
     <select
       :value="modelValue"
       :disabled="disabled"
-      class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-2 text-[12px] text-[#e8eef3] disabled:opacity-50"
+      class="h-9 w-full rounded border border-[var(--border)] bg-[var(--field)] px-2 text-[12px] text-[var(--text)] disabled:opacity-50"
       @change="emit('update:modelValue', ($event.target as HTMLSelectElement).value)"
     >
       <option v-for="endpoint in endpoints" :key="endpoint.id" :value="endpoint.id">

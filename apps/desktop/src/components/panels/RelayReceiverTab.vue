@@ -34,11 +34,11 @@ function meter(value: number) {
 </script>
 
 <template>
-  <section class="rounded border border-[#42505e] bg-[#252e38] p-3">
+  <section class="rounded border border-[var(--divider)] bg-[var(--surface)] p-3">
     <div class="flex items-start justify-between gap-3">
       <div>
-        <h3 class="text-[13px] font-semibold text-[#eef3f7]">{{ app.t("relay.mode_receiver") }}</h3>
-        <div class="mt-1 text-[10px] text-[#8798a7]">
+        <h3 class="text-[13px] font-semibold text-[var(--text-bright)]">{{ app.t("relay.mode_receiver") }}</h3>
+        <div class="mt-1 text-[10px] text-[var(--text-muted)]">
           {{
             app.t("relay.receiver_summary", {
               state: relay.devicesActive ? app.t("relay.state_active") : app.t("relay.state_inactive"),
@@ -62,13 +62,13 @@ function meter(value: number) {
         @update:model-value="setReceiveSink"
       />
       <label class="block">
-        <span class="mb-1 block text-[10px] text-[#8798a7]">{{ app.t("relay.device_name") }}</span>
+        <span class="mb-1 block text-[10px] text-[var(--text-muted)]">{{ app.t("relay.device_name") }}</span>
         <input
           v-model="draft.deviceName"
           required
           :aria-invalid="!validDeviceName"
           :aria-describedby="validDeviceName ? undefined : 'relay-device-error'"
-          class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3] outline-none"
+          class="h-9 w-full rounded border border-[var(--border)] bg-[var(--field)] px-3 text-[12px] text-[var(--text)] outline-none"
         />
         <span v-if="!validDeviceName" id="relay-device-error" class="mt-1 block text-[10px] text-[#ff8888]">
           {{ app.t("relay.device_name_help") }}
@@ -76,14 +76,14 @@ function meter(value: number) {
       </label>
       <div class="grid grid-cols-2 gap-3">
         <label>
-          <span class="mb-1 block text-[10px] text-[#8798a7]">{{ app.t("relay.pin") }}</span>
+          <span class="mb-1 block text-[10px] text-[var(--text-muted)]">{{ app.t("relay.pin") }}</span>
           <input
             v-model="draft.hostPin"
             inputmode="numeric"
             :disabled="relay.hostActive"
             :aria-invalid="!validHostPin"
             :aria-describedby="validHostPin ? undefined : 'relay-host-pin-error'"
-            class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3]"
+            class="h-9 w-full rounded border border-[var(--border)] bg-[var(--field)] px-3 text-[12px] text-[var(--text)]"
             :placeholder="app.t('relay.pin_generated_placeholder')"
           />
           <span v-if="!validHostPin" id="relay-host-pin-error" class="mt-1 block text-[10px] text-[#ff8888]">
@@ -91,22 +91,22 @@ function meter(value: number) {
           </span>
         </label>
         <label>
-          <span class="mb-1 block text-[10px] text-[#8798a7]">{{ app.t("relay.port") }}</span>
+          <span class="mb-1 block text-[10px] text-[var(--text-muted)]">{{ app.t("relay.port") }}</span>
           <input
             v-model="draft.hostPort"
             inputmode="numeric"
             :disabled="relay.hostActive"
             :aria-invalid="!validHostPort"
             :aria-describedby="validHostPort ? undefined : 'relay-host-port-error'"
-            class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3]"
+            class="h-9 w-full rounded border border-[var(--border)] bg-[var(--field)] px-3 text-[12px] text-[var(--text)]"
           />
           <span v-if="!validHostPort" id="relay-host-port-error" class="mt-1 block text-[10px] text-[#ff8888]">
             {{ app.t("relay.invalid_port") }}
           </span>
         </label>
       </div>
-      <div class="rounded border border-[#3d4a58] bg-[#1d252e] p-2">
-        <div class="mb-2 flex items-center justify-between text-[11px] text-[#aebdca]">
+      <div class="rounded border border-[#3d4a58] bg-[var(--surface-dark)] p-2">
+        <div class="mb-2 flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
           <span>{{ app.t("relay.local_playback_state", { state: playbackState }) }}</span>
           <span>{{ relay.playback.sinkName || app.t("relay.default_output") }}</span>
         </div>
@@ -125,7 +125,7 @@ function meter(value: number) {
           @update:model-value="setPlaybackMuted"
         />
         <label class="mt-2 block px-2">
-          <span class="mb-1 flex justify-between text-[10px] text-[#8798a7]">
+          <span class="mb-1 flex justify-between text-[10px] text-[var(--text-muted)]">
             <span>{{ app.t("relay.playback_gain") }}</span>
             <span>{{ app.numberFormat(relay.playback.gain * 100, 0) }}%</span>
           </span>
@@ -136,7 +136,7 @@ function meter(value: number) {
             step="0.01"
             :value="relay.playback.gain"
             :disabled="!enabledFor('gain')"
-            class="w-full accent-[#68a8d5]"
+            class="w-full accent-[var(--primary-border)]"
             @change="setPlaybackGain(($event.target as HTMLInputElement).valueAsNumber)"
           />
         </label>
@@ -144,7 +144,7 @@ function meter(value: number) {
           <div>
             <div class="mb-1 text-[9px] text-[#708190]">{{ app.t("patchbay.input") }}</div>
             <div class="h-1.5 overflow-hidden rounded bg-[#151b22]">
-              <div class="h-full bg-[#57c785]" :style="{ width: `${meter(relay.playback.inputRms)}%` }" />
+              <div class="h-full bg-[var(--success)]" :style="{ width: `${meter(relay.playback.inputRms)}%` }" />
             </div>
           </div>
           <div>
@@ -161,7 +161,7 @@ function meter(value: number) {
           {{ relay.hostActive ? app.t("relay.stop_host") : app.t("relay.start_host") }}
         </AppButton>
       </div>
-      <div class="text-[10px] leading-4" :class="relay.hostActive ? 'text-[#9bd9b3]' : 'text-[#8798a7]'">
+      <div class="text-[10px] leading-4" :class="relay.hostActive ? 'text-[#9bd9b3]' : 'text-[var(--text-muted)]'">
         {{
           relay.hostActive
             ? app.t("relay.listening_with_pin", {

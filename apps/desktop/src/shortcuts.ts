@@ -1,5 +1,9 @@
+import type { TranslationKey } from "@/i18n/catalogs"
+import type { AppAction } from "@/stores/app"
+
 export interface ShortcutKeyEvent {
   key: string
+  code?: string
   ctrlKey: boolean
   metaKey: boolean
   altKey: boolean
@@ -15,66 +19,124 @@ export interface ShortcutContext {
 }
 
 export type ShortcutResult =
-  | { kind: "action"; action: string }
+  | { kind: "action"; action: AppAction }
   | { kind: "pan"; dx: number; dy: number }
   | { kind: "focus-shortcut-search" }
   | null
 
-function shortcutModifiers(event: ShortcutKeyEvent, macOS: boolean) {
-  const shortcut = macOS ? event.metaKey : event.ctrlKey
-  const nonShortcut = macOS ? event.ctrlKey : event.metaKey
-  const ctrl = shortcut && !event.altKey && !nonShortcut
-  const bare = !shortcut && !event.altKey && !nonShortcut
-  return {
-    ctrl,
-    ctrlOnly: ctrl && !event.shiftKey,
-    ctrlShift: ctrl && event.shiftKey,
-    bare,
-    plain: bare && !event.shiftKey,
+type KeyBinding = {
+  action: AppAction | "focus" | "pan" | "pan-mouse"
+  label: TranslationKey
+  keys: string[]
+  display?: TranslationKey
+  global?: boolean
+  repeat?: boolean
+}
+
+export const SHORTCUTS: KeyBinding[] = [
+  { action: "shortcuts", label: "shortcuts.help", keys: ["F1"], global: true },
+  {
+    action: "escape",
+    label: "shortcuts.close_cancel",
+    keys: ["Escape"],
+    display: "shortcuts.keys.escape",
+    global: true,
+  },
+  { action: "focus", label: "shortcuts.search_hint", keys: ["Mod+F"], global: true },
+  { action: "undo", label: "shortcuts.undo", keys: ["Mod+Z"] },
+  { action: "redo", label: "shortcuts.redo", keys: ["Mod+Shift+Z", "Mod+Y"] },
+  { action: "save-config", label: "shortcuts.save_config", keys: ["Mod+S"] },
+  { action: "save-patchbay", label: "shortcuts.save_patchbay", keys: ["Mod+Shift+S"] },
+  { action: "load-patchbay", label: "shortcuts.load_patchbay", keys: ["Mod+O"] },
+  {
+    action: "delete-selection",
+    label: "shortcuts.delete_link",
+    keys: ["Delete", "Backspace"],
+    display: "shortcuts.keys.delete_backspace",
+  },
+  { action: "refresh", label: "shortcuts.refresh", keys: ["R"] },
+  { action: "arrange", label: "shortcuts.arrange", keys: ["A"] },
+  { action: "toggle-thumbnail", label: "shortcuts.thumbnail", keys: ["T"] },
+  { action: "filter-all", label: "shortcuts.filter_all", keys: ["0"] },
+  { action: "filter-audio", label: "shortcuts.filter_audio", keys: ["1"] },
+  { action: "filter-video", label: "shortcuts.filter_video", keys: ["2"] },
+  { action: "filter-midi", label: "shortcuts.filter_midi", keys: ["3"] },
+  {
+    action: "pan",
+    label: "shortcuts.pan_keyboard",
+    keys: ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"],
+    display: "shortcuts.keys.arrows",
+    repeat: true,
+  },
+  {
+    action: "zoom-in",
+    label: "shortcuts.scroll_zoom",
+    keys: ["+", "="],
+    display: "shortcuts.keys.zoom_mouse",
+    repeat: true,
+  },
+  {
+    action: "zoom-out",
+    label: "shortcuts.scroll_zoom",
+    keys: ["-", "_"],
+    display: "shortcuts.keys.zoom_mouse",
+    repeat: true,
+  },
+  { action: "pan-mouse", label: "shortcuts.scroll_pan", keys: [], display: "shortcuts.keys.middle_mouse_wheel" },
+]
+
+export function platformKeys(value: string, macOS = isMac()) {
+  return value.replace(/Ctrl\/Cmd|Mod(?=\+)|Ctrl(?=\+)/g, macOS ? "Cmd" : "Ctrl")
+}
+
+export function shortcutRows(t: (key: TranslationKey) => string, macOS = isMac()): string[][] {
+  const labels = new Map<TranslationKey, string[]>()
+  for (const binding of SHORTCUTS) {
+    const keys = binding.display ? t(binding.display) : binding.keys.join(" / ")
+    labels.set(binding.label, [platformKeys(keys, macOS), platformKeys(t(binding.label), macOS)])
   }
+  return [...labels.values()]
+}
+
+export function isMac() {
+  return typeof navigator !== "undefined" && /mac/i.test(navigator.platform)
+}
+
+export function primaryModifier(event: Pick<KeyboardEvent, "metaKey" | "ctrlKey">, macOS = isMac()) {
+  return macOS ? event.metaKey : event.ctrlKey
+}
+
+function keyName(event: ShortcutKeyEvent) {
+  if (/^(Digit|Numpad)[0-3]$/.test(event.code ?? "")) return event.code!.slice(-1)
+  if (event.code === "Equal" || event.code === "NumpadAdd") return "+"
+  if (event.code === "Minus" || event.code === "NumpadSubtract") return "-"
+  return event.key.length === 1 ? event.key.toUpperCase() : event.key
 }
 
 export function resolveShortcut(event: ShortcutKeyEvent, context: ShortcutContext): ShortcutResult {
-  const key = event.key
-  const lower = key.toLowerCase()
-  const mods = shortcutModifiers(event, context.macOS === true)
-
-  if (key === "F1" && mods.plain) {
-    return event.repeat ? null : { kind: "action", action: "shortcuts" }
+  const mac = context.macOS === true
+  if (event.altKey || (mac ? event.ctrlKey : event.metaKey)) return null
+  const mod = primaryModifier(event, mac)
+  const key = keyName(event)
+  const prefix = mod ? (event.shiftKey ? "Mod+Shift+" : "Mod+") : ""
+  const combo = key.startsWith("Arrow") ? key : prefix + key
+  const binding = SHORTCUTS.find((item) => item.keys.includes(combo))
+  if (!binding || (event.repeat && !binding.repeat)) return null
+  if (!binding.global && (context.editingText || context.modalOpen)) return null
+  if (binding.global && event.shiftKey) return null
+  switch (binding.action) {
+    case "focus":
+      return context.shortcutsOpen ? { kind: "focus-shortcut-search" } : null
+    case "pan-mouse":
+      return null
+    case "pan": {
+      if (mod && event.shiftKey) return null
+      const step = mod ? 192 : event.shiftKey ? 96 : 48
+      const dx = key === "ArrowLeft" ? -step : key === "ArrowRight" ? step : 0
+      const dy = key === "ArrowUp" ? -step : key === "ArrowDown" ? step : 0
+      return { kind: "pan", dx, dy }
+    }
+    default:
+      return { kind: "action", action: binding.action }
   }
-  if (key === "Escape" && mods.plain) {
-    return event.repeat ? null : { kind: "action", action: "escape" }
-  }
-  if (mods.ctrlOnly && lower === "f" && context.shortcutsOpen) {
-    return event.repeat ? null : { kind: "focus-shortcut-search" }
-  }
-
-  if (context.editingText || context.modalOpen) return null
-
-  const step = mods.ctrlOnly ? 192 : event.shiftKey ? 96 : 48
-  if (key === "ArrowLeft" && (mods.bare || mods.ctrlOnly)) return { kind: "pan", dx: -step, dy: 0 }
-  if (key === "ArrowRight" && (mods.bare || mods.ctrlOnly)) return { kind: "pan", dx: step, dy: 0 }
-  if (key === "ArrowUp" && (mods.bare || mods.ctrlOnly)) return { kind: "pan", dx: 0, dy: -step }
-  if (key === "ArrowDown" && (mods.bare || mods.ctrlOnly)) return { kind: "pan", dx: 0, dy: step }
-  if (mods.bare && (key === "+" || key === "=")) return { kind: "action", action: "zoom-in" }
-  if (mods.bare && (key === "-" || key === "_")) return { kind: "action", action: "zoom-out" }
-
-  if (event.repeat) return null
-  if (mods.ctrlShift && lower === "z") return { kind: "action", action: "redo" }
-  if (mods.ctrlOnly && lower === "z") return { kind: "action", action: "undo" }
-  if (mods.ctrlOnly && lower === "y") return { kind: "action", action: "redo" }
-  if (mods.ctrlShift && lower === "s") return { kind: "action", action: "save-patchbay" }
-  if (mods.ctrlOnly && lower === "s") return { kind: "action", action: "save-config" }
-  if (mods.ctrlOnly && lower === "o") return { kind: "action", action: "load-patchbay" }
-  if (!mods.bare) return null
-
-  if (key === "Delete" || key === "Backspace") return { kind: "action", action: "delete-selection" }
-  if (lower === "r") return { kind: "action", action: "refresh" }
-  if (lower === "a") return { kind: "action", action: "arrange" }
-  if (lower === "t") return { kind: "action", action: "toggle-thumbnail" }
-  if (key === "0") return { kind: "action", action: "filter-all" }
-  if (key === "1") return { kind: "action", action: "filter-audio" }
-  if (key === "2") return { kind: "action", action: "filter-video" }
-  if (key === "3") return { kind: "action", action: "filter-midi" }
-  return null
 }

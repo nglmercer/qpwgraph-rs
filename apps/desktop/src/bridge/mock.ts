@@ -9,6 +9,8 @@ export function defaultAudioState(): UiAudioState {
     volumeWritable: false,
     muteReadable: false,
     muteWritable: false,
+    meterRms: 0,
+    meterPeak: 0,
     volumeMax: 1,
   }
 }
@@ -41,6 +43,7 @@ export function mockSnapshot(): UiSnapshot {
         nodeType: "PipeWire",
         x: 80,
         y: 100,
+        collapsed: false,
         iconName: null,
         applicationName: "Capture",
         audio: demoAudioState(),
@@ -55,6 +58,7 @@ export function mockSnapshot(): UiSnapshot {
         nodeType: "PipeWire",
         x: 520,
         y: 100,
+        collapsed: false,
         iconName: null,
         applicationName: "Playback",
         audio: demoAudioState(),
@@ -69,6 +73,7 @@ export function mockSnapshot(): UiSnapshot {
         nodeType: "PipeWire",
         x: 80,
         y: 360,
+        collapsed: false,
         iconName: null,
         applicationName: "MIDI Controller",
         audio: demoAudioState(),
@@ -80,6 +85,7 @@ export function mockSnapshot(): UiSnapshot {
         nodeType: "PipeWire",
         x: 520,
         y: 360,
+        collapsed: false,
         iconName: null,
         applicationName: "MIDI Monitor",
         audio: demoAudioState(),
@@ -119,6 +125,8 @@ export function mockSnapshot(): UiSnapshot {
     patchbayActiveProfile: "default",
     patchbayProfiles: ["default"],
     patchbayRules: [],
+    patchbayRecentPaths: [],
+    patchbayReconcile: { connected: 0, alreadyPresent: 0, disconnected: 0, warnings: [] },
     videoFilters: [],
     relay: defaultRelayStatus(),
     screenCast: { state: "Idle" },
@@ -148,7 +156,6 @@ export function mockSnapshot(): UiSnapshot {
       recordingSaveMode: "ask-on-stop",
       recordingFilenameTemplate: "",
       recordingFormat: "wav-f32",
-      recordingDir: null,
     },
   }
 }

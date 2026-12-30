@@ -35,16 +35,16 @@ function fillTarget(address: string) {
 
 <template>
   <aside
-    class="absolute inset-y-0 right-0 z-30 flex w-[50%] min-w-[430px] flex-col border-l border-[#42505e] bg-[#202833fa] shadow-2xl shadow-black/50"
+    class="absolute inset-y-0 right-0 z-30 flex w-[50%] min-w-[430px] flex-col border-l border-[var(--divider)] bg-[#202833fa] shadow-2xl shadow-black/50"
   >
-    <header class="flex h-11 shrink-0 items-center justify-between border-b border-[#42505e] bg-[#29323c] px-4">
+    <header class="flex h-11 shrink-0 items-center justify-between border-b border-[var(--divider)] bg-[var(--surface-raised)] px-4">
       <div>
-        <h2 class="text-[13px] font-semibold text-[#f0f4f7]">{{ app.t("relay.title") }}</h2>
-        <div class="text-[9px] text-[#8798a7]">
+        <h2 class="text-[13px] font-semibold text-[var(--text-title)]">{{ app.t("relay.title") }}</h2>
+        <div class="text-[9px] text-[var(--text-muted)]">
           {{ summary }}
         </div>
       </div>
-      <button class="flex h-7 w-7 items-center justify-center rounded hover:bg-[#344252]" @click="app.toggleRelay()">
+      <button class="flex h-7 w-7 items-center justify-center rounded hover:bg-[var(--hover)]" @click="app.toggleRelay()">
         <img src="/icons/close.svg" class="h-4 w-4" :alt="app.t('relay.close_panel')" />
       </button>
     </header>

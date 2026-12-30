@@ -13,7 +13,7 @@ function client() {
     transport.send(JSON.stringify({ id: ++id, type, ...payload }))
     await Promise.resolve()
     expect(messages[0]).toMatchObject({ id, type: "response", ok })
-    const response = messages[0] as { snapshot?: UiSnapshot; diagnostics?: string; preview?: unknown; error?: string }
+    const response = messages[0] as { snapshot?: UiSnapshot; diagnostics?: string; preview?: unknown; error?: { message: string } }
     if (response.snapshot) {
       expect(messages.slice(1)).toEqual([{ type: "event", event: "snapshot", snapshot: response.snapshot }])
     } else {
@@ -43,7 +43,7 @@ it("uses fresh Rust defaults and distinguishes demo controls from PipeWire MIDI"
     transport: "auto",
     sendSource: "default-input",
     receiveSink: "default-output",
-    playback: { enabled: true, gain: 1, muted: false },
+    playback: { enabled: true, gain: 1, muted: false, inputDbfs: 0, outputDbfs: 0, peakDbfs: 0 },
   })
   demo.relay.sendSources.length = 0
   expect(defaultRelayStatus().sendSources).toHaveLength(1)
@@ -57,7 +57,7 @@ it("uses fresh Rust defaults and distinguishes demo controls from PipeWire MIDI"
       volumeWritable: false,
       muteWritable: false,
     })
-    expect(realistic.nodes[index].audio.meterPeak).toBeUndefined()
+    expect(realistic.nodes[index].audio.meterPeak).toBe(0)
   }
 })
 
@@ -196,7 +196,7 @@ it("models display, capture and video filter lifecycles with preview responses",
   expect(capture.screenCast.state).toBe("Active")
   const { instanceId } = (await snapshot("createVideoFilter", { filterId: "scale", scale: [640, 480] })).videoFilters[0]
   expect((await request("getVideoPreview", { target: instanceId })).preview).toEqual({ image: null, status: "idle" })
-  expect((await request("getVideoPreview", { target: "camera:7" }, false)).error).toContain("unsupported")
+  expect((await request("getVideoPreview", { target: "camera:7" }, false)).error?.message).toContain("unsupported")
   expect((await snapshot("setVideoFilterEnabled", { instanceId, enabled: false })).videoFilters[0].enabled).toBe(false)
   await snapshot("removeVideoFilter", { instanceId })
   await snapshot("stopScreenCast")

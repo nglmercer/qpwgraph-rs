@@ -5,6 +5,8 @@ import { nextTick } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { useAppStore } from "@/stores/app"
 import { useGraphStore } from "@/stores/graph"
+import { GraphClient } from "@/bridge/client"
+import { mockSnapshot } from "@/bridge/mock"
 import RelayPanel from "./RelayPanel.vue"
 
 enableAutoUnmount(afterEach)
@@ -14,9 +16,17 @@ function setup() {
   setActivePinia(pinia)
   const app = useAppStore()
   const graph = useGraphStore()
-  graph.connected = true
-  graph.snapshot.capabilities.relay = true
-  graph.snapshot.relay.available = true
+  const client = new GraphClient()
+  vi.spyOn(client, "connect").mockImplementation(() => client.onConnection?.(true))
+  graph.connectService(undefined, () => client)
+  const snapshot = mockSnapshot()
+  snapshot.capabilities.relay = true
+  snapshot.relay.available = true
+  function publish() {
+    client.onSnapshot!(structuredClone(snapshot))
+    return nextTick()
+  }
+  publish()
   const notify = vi.spyOn(app, "notifyError").mockImplementation(() => {})
   const panel = mount(RelayPanel, { global: { plugins: [pinia] } })
 
@@ -26,7 +36,7 @@ function setup() {
     return match
   }
 
-  return { panel, button, graph, app, notify }
+  return { panel, button, graph, app, notify, relay: snapshot.relay, publish }
 }
 
 describe("RelayPanel", () => {
@@ -109,35 +119,35 @@ describe("RelayPanel", () => {
   })
 
   it("syncs pristine fields and protects unsubmitted edits across snapshots and tabs", async () => {
-    const { panel, graph, app, button } = setup()
+    const { panel, app, button, relay, publish } = setup()
     await button(app.t("relay.mode_receiver")).trigger("click")
     const [name, pin, port] = panel.findAll("input")
     await name.setValue("Draft")
     await pin.setValue("000012")
-    const relay = graph.snapshot.relay
     Object.assign(relay, { deviceName: "Remote", hostPin: "654321", hostPort: 4567 })
-    await nextTick()
+    await publish()
     expect(name.element.value).toBe("Draft")
     expect(pin.element.value).toBe("000012")
     expect(port.element.value).toBe("4567")
     relay.hostActive = true
     relay.deviceName = "Draft"
-    await nextTick()
+    await publish()
     expect(pin.element.value).toBe("654321")
     expect(pin.element.disabled).toBe(true)
     relay.deviceName = "Updated"
+    await publish()
     await button(app.t("relay.tab_advanced")).trigger("click")
     await button(app.t("relay.mode_receiver")).trigger("click")
     expect(panel.get("input").element.value).toBe("Updated")
   })
 
   it("selects peers locally and gates graph commands while disconnected or switching", async () => {
-    const { panel, graph, app, button } = setup()
+    const { panel, graph, app, button, relay, publish } = setup()
     const cancel = vi.spyOn(graph, "cancelRelayConnect").mockResolvedValue()
-    const relay = graph.snapshot.relay
     relay.peers = [
       { id: "one", name: "Mixer", address: "studio:48123", kind: "linux", trusted: true, connected: false },
     ]
+    await publish()
     await button(app.t("relay.mode_receiver")).trigger("click")
     await panel
       .findAll("button")
@@ -145,7 +155,7 @@ describe("RelayPanel", () => {
       .trigger("click")
     expect(panel.get("input").element.value).toBe("studio:48123")
     graph.connected = false
-    await nextTick()
+    await publish()
     expect(button(app.t("relay.connect")).element.disabled).toBe(true)
     expect(button(app.t("relay.start_discovery")).element.disabled).toBe(true)
     expect(panel.get("select").element.disabled).toBe(true)
@@ -157,31 +167,31 @@ describe("RelayPanel", () => {
       pendingSessions: [],
       resolvedSessions: [],
     }
-    await nextTick()
+    await publish()
     expect(button(app.t("relay.connect")).element.disabled).toBe(true)
     relay.connecting = { session: "1", target: "studio:48123", trusted: true }
-    await nextTick()
+    await publish()
     await button(app.t("app.cancel")).trigger("click")
     expect(cancel).toHaveBeenCalledOnce()
   })
 
   it("routes endpoint choices, playback controls and enrollment to their graph actions", async () => {
-    const { panel, graph, app, button } = setup()
+    const { panel, graph, app, button, relay, publish } = setup()
     const source = vi.spyOn(graph, "setRelaySendSource").mockResolvedValue()
     const gain = vi.spyOn(graph, "setRelayPlaybackGain").mockResolvedValue()
     const accept = vi.spyOn(graph, "acceptRelayEnrollment").mockResolvedValue()
-    const relay = graph.snapshot.relay
     relay.sendSources.push({ id: "input:1", name: "Mic", description: "Front jack" })
     relay.pendingEnrollment = { transactionId: "42", peerId: "one", peerName: "Mixer", peerAddress: "studio:1234" }
-    await nextTick()
+    await publish()
     await panel.get("select").setValue("input:1")
     expect(source).toHaveBeenCalledWith("input:1")
     relay.sendSource = "input:1"
-    await nextTick()
+    await publish()
     expect(panel.text()).toContain("Front jack")
     await button(app.t("relay.enrollment_accept")).trigger("click")
     expect(accept).toHaveBeenCalledWith("42")
     relay.playback.state = "waitingForSink"
+    await publish()
     await button(app.t("relay.mode_receiver")).trigger("click")
     expect(panel.text()).toContain(app.t("relay.playback_state.waiting_for_sink"))
     await panel.get("input[type=range]").setValue("1.23")
@@ -189,7 +199,7 @@ describe("RelayPanel", () => {
   })
 
   it("keeps unrelated requests independent and locks duplicate operations until settlement", async () => {
-    const { graph, app, button } = setup()
+    const { graph, app, button, relay, publish } = setup()
     let finish!: () => void
     const discovery = vi.spyOn(graph, "startRelayDiscovery").mockReturnValue(
       new Promise<void>((resolve) => {
@@ -197,8 +207,8 @@ describe("RelayPanel", () => {
       }),
     )
     const forget = vi.spyOn(graph, "removeRelayTrustedPeer").mockResolvedValue()
-    graph.snapshot.relay.trustedPeers = [{ peerId: "a", name: "Studio", address: "studio:1234" }]
-    await nextTick()
+    relay.trustedPeers = [{ peerId: "a", name: "Studio", address: "studio:1234" }]
+    await publish()
     const discover = button(app.t("relay.start_discovery"))
     await discover.trigger("click")
     await discover.trigger("click")

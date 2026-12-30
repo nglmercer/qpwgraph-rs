@@ -25,11 +25,11 @@ const invalidTarget = computed(() => Boolean(draft.target.trim()) && !parsedTarg
 </script>
 
 <template>
-  <section class="rounded border border-[#42505e] bg-[#252e38] p-3">
+  <section class="rounded border border-[var(--divider)] bg-[var(--surface)] p-3">
     <div class="flex items-start justify-between gap-3">
       <div>
-        <h3 class="text-[13px] font-semibold text-[#eef3f7]">{{ app.t("relay.mode_emitter") }}</h3>
-        <div class="mt-1 text-[10px] text-[#8798a7]">
+        <h3 class="text-[13px] font-semibold text-[var(--text-bright)]">{{ app.t("relay.mode_emitter") }}</h3>
+        <div class="mt-1 text-[10px] text-[var(--text-muted)]">
           {{ app.t("relay.emitter_summary", { mode: modeLabel(relay.mode) }) }}
         </div>
       </div>
@@ -49,12 +49,12 @@ const invalidTarget = computed(() => Boolean(draft.target.trim()) && !parsedTarg
         @update:model-value="setSendSource"
       />
       <label class="block">
-        <span class="mb-1 block text-[10px] text-[#8798a7]">{{ app.t("relay.target") }}</span>
+        <span class="mb-1 block text-[10px] text-[var(--text-muted)]">{{ app.t("relay.target") }}</span>
         <input
           v-model="draft.target"
           :aria-invalid="invalidTarget"
           :aria-describedby="invalidTarget ? 'relay-target-error' : undefined"
-          class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3]"
+          class="h-9 w-full rounded border border-[var(--border)] bg-[var(--field)] px-3 text-[12px] text-[var(--text)]"
           :placeholder="app.t('relay.target_help')"
         />
         <span v-if="invalidTarget" id="relay-target-error" class="mt-1 block text-[10px] text-[#ff8888]">
@@ -63,13 +63,13 @@ const invalidTarget = computed(() => Boolean(draft.target.trim()) && !parsedTarg
       </label>
       <div class="grid grid-cols-[1fr_150px] gap-3">
         <label>
-          <span class="mb-1 block text-[10px] text-[#8798a7]">{{ app.t("relay.pin") }}</span>
+          <span class="mb-1 block text-[10px] text-[var(--text-muted)]">{{ app.t("relay.pin") }}</span>
           <input
             v-model="draft.clientPin"
             inputmode="numeric"
             :aria-invalid="!validClientPin"
             :aria-describedby="validClientPin ? undefined : 'relay-client-pin-error'"
-            class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3]"
+            class="h-9 w-full rounded border border-[var(--border)] bg-[var(--field)] px-3 text-[12px] text-[var(--text)]"
           />
           <span v-if="!validClientPin" id="relay-client-pin-error" class="mt-1 block text-[10px] text-[#ff8888]">
             {{ app.t("relay.pin_help") }}
@@ -86,15 +86,15 @@ const invalidTarget = computed(() => Boolean(draft.target.trim()) && !parsedTarg
           </AppButton>
         </div>
       </div>
-      <div class="flex items-center justify-between rounded border border-[#3d4a58] bg-[#1d252e] px-2 py-2">
-        <span class="text-[11px] text-[#aebdca]">
+      <div class="flex items-center justify-between rounded border border-[#3d4a58] bg-[var(--surface-dark)] px-2 py-2">
+        <span class="text-[11px] text-[var(--text-secondary)]">
           {{
             app.t("relay.discovery_state", {
               state: relay.discoveryActive ? app.t("relay.state_active") : app.t("relay.state_inactive"),
             })
           }}
         </span>
-        <AppButton compact :enabled="enabledFor('discovery')" @click="toggleDiscovery">
+        <AppButton size="compact" :enabled="enabledFor('discovery')" @click="toggleDiscovery">
           {{ relay.discoveryActive ? app.t("relay.stop_discovery") : app.t("relay.start_discovery") }}
         </AppButton>
       </div>
