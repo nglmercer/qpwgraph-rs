@@ -76,3 +76,20 @@ describe("resolveShortcut", () => {
     expect(resolveShortcut(key({ key: "f", ctrlKey: true }), { ...canvas, shortcutsOpen: true, modalOpen: true })).toEqual({ kind: "focus-shortcut-search" })
   })
 })
+
+test.each([
+  ["a", "arrange"], ["t", "toggle-thumbnail"], ["0", "filter-all"], ["1", "filter-audio"],
+  ["2", "filter-video"], ["3", "filter-midi"], ["+", "zoom-in"], ["=", "zoom-in"],
+  ["-", "zoom-out"], ["_", "zoom-out"], ["Backspace", "delete-selection"],
+])("resolves bare %s", (value, action) => {
+  expect(resolveShortcut(key({ key: value }), canvas)).toEqual({ kind: "action", action })
+})
+
+test("uses physical digits and zoom on alternate keyboard layouts", () => {
+  expect(resolveShortcut(key({ key: "&", code: "Digit1" }), canvas)).toMatchObject({ action: "filter-audio" })
+  expect(resolveShortcut(key({ key: ")", code: "Minus", repeat: true }), canvas)).toMatchObject({ action: "zoom-out" })
+  expect(resolveShortcut(key({ key: "t", repeat: true }), canvas)).toBeNull()
+  const mac = { ...canvas, macOS: true, shortcutsOpen: true, modalOpen: true }
+  expect(resolveShortcut(key({ key: "f", ctrlKey: true }), mac)).toBeNull()
+  expect(resolveShortcut(key({ key: "f", metaKey: true }), mac)).toEqual({ kind: "focus-shortcut-search" })
+})

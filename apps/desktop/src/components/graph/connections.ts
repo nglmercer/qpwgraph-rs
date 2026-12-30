@@ -1,6 +1,32 @@
-import type { UiNode, UiPort } from "@/bridge/types"
+import type { UiLink, UiNode, UiPort } from "@/bridge/types"
 
-export type PortPair = { output: string; input: string }
+export function groupLinks(links: UiLink[], portById: (id: string) => UiPort | undefined, easy: boolean) {
+  if (!easy) return links.map(link => [link])
+  const groups = new Map<string, UiLink[]>()
+  for (const link of links) {
+    const source = portById(link.outputPort)
+    const sink = portById(link.inputPort)
+    if (!source || !sink) continue
+    const key = JSON.stringify([source.nodeId, sink.nodeId])
+    const group = groups.get(key)
+    if (group) group.push(link)
+    else groups.set(key, [link])
+  }
+  return [...groups.values()]
+}
+
+export type PortRef = { nodeId: string; portId: string }
+export type PortPair = { output: PortRef; input: PortRef }
+
+export function portRef(port: UiPort): PortRef {
+  return { nodeId: port.nodeId, portId: port.id }
+}
+
+export function canConnect(output: UiPort, input: UiPort) {
+  return output.direction === "Source" && input.direction === "Sink" && output.id !== input.id
+    && (output.portType === input.portType
+      || output.portType === "Unknown" || input.portType === "Unknown")
+}
 
 function channel(port: UiPort) {
   const explicit = port.channel?.trim()
@@ -18,42 +44,78 @@ function group(node: UiNode, pin?: UiPort) {
     && (pin.id === port.id || (grouped && channel(port) && base(port) === name)))
 }
 
-function match(outputs: UiPort[], inputs: UiPort[]) {
-  const available = inputs.filter(port => port.direction === "Sink")
-  const sources = outputs.filter(port => port.direction === "Source")
-  function pair(byChannel: boolean) {
-    const result: PortPair[] = []
-    const used = new Set<string>()
-    for (const output of sources) {
-      const label = channel(output)
-      let best: UiPort | undefined
-      let score = -1
-      for (const input of available) {
-        if (used.has(input.id)) continue
-        if (input.portType !== output.portType && input.portType !== "Unknown" && output.portType !== "Unknown") continue
-        const target = channel(input)
-        if (byChannel && label && target && label !== target) continue
-        const priority = byChannel && label && label === target ? 1 : 0
-        if (priority > score) {
-          best = input
-          score = priority
-        }
-      }
-      if (best) {
-        result.push({ output: output.id, input: best.id })
-        used.add(best.id)
-      }
-    }
-    return result
-  }
-  const named = pair(true)
-  return named.length ? named : pair(false)
+enum Phase {
+  Exact,
+  Wildcard,
+  UnknownExact,
+  UnknownWildcard,
+  Fallback,
+  UnknownFallback,
 }
 
-export function connectionPairs(start: UiNode, end: UiNode, from?: UiPort, to?: UiPort) {
+function priority(output: UiPort, input: UiPort) {
+  if (output.nodeId === input.nodeId || !canConnect(output, input)) return -1
+  const from = channel(output)
+  const to = channel(input)
+  const unknown = output.portType === "Unknown" || input.portType === "Unknown"
+  if (from && to && from !== to) return unknown ? Phase.UnknownFallback : Phase.Fallback
+  if (unknown) return from && to ? Phase.UnknownExact : Phase.UnknownWildcard
+  return from && to ? Phase.Exact : Phase.Wildcard
+}
+
+export function matchPorts(outputs: UiPort[], inputs: UiPort[]): PortPair[] {
+  const sources = outputs.filter(port => port.direction === "Source")
+  const sinks = inputs.filter(port => port.direction === "Sink")
+  const ranks = sources.map(output => sinks.map(input => priority(output, input)))
+  const matches = new Map<number, number>()
+  const used = new Set<number>()
+
+  // Allow augmenting paths within a phase, freezing all higher-priority pairs.
+  for (let phase = Phase.Exact; phase <= Phase.UnknownFallback; phase++) {
+    if (phase === Phase.Fallback && matches.size) break // mismatched channel fallback only
+    const owners = new Map<number, number>()
+    function assign(source: number, visited: Set<number>): boolean {
+      // Keep equally ranked channels in snapshot order when a free sink exists.
+      const free = ranks[source].findIndex((rank, sink) => rank === phase && !used.has(sink) && !owners.has(sink))
+      if (free >= 0) {
+        owners.set(free, source)
+        return true
+      }
+      for (const [sink, rank] of ranks[source].entries()) {
+        if (rank !== phase || used.has(sink) || visited.has(sink)) continue
+        visited.add(sink)
+        const owner = owners.get(sink)
+        if (owner === undefined || assign(owner, visited)) {
+          owners.set(sink, source)
+          return true
+        }
+      }
+      return false
+    }
+    for (let source = 0; source < sources.length; source++) {
+      if (!matches.has(source)) assign(source, new Set())
+    }
+    for (const [sink, source] of owners) {
+      matches.set(source, sink)
+      used.add(sink)
+    }
+  }
+  // Connect-through consumes only the first pair.
+  return [...matches]
+    .sort(([a, left], [b, right]) => ranks[a][left] - ranks[b][right] || a - b)
+    .map(([source, sink]) => ({ output: portRef(sources[source]), input: portRef(sinks[sink]) }))
+}
+
+export function nodePairs(start: UiNode, end: UiNode, from?: UiPort, to?: UiPort) {
   if (start.id === end.id) return []
   const a = group(start, from)
   const b = group(end, to)
-  const forward = match(a, b)
-  return forward.length ? forward : match(b, a)
+  const forward = matchPorts(a, b)
+  return forward.length ? forward : matchPorts(b, a)
+}
+
+export function connectionPairs(start: UiNode, end: UiNode, from?: UiPort, to?: UiPort) {
+  return nodePairs(start, end, from, to).map(({ output, input }) => ({
+    output: output.portId, input: input.portId,
+  }))
 }

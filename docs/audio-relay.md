@@ -25,6 +25,11 @@ shown in the panel and encoded in the QR payload, is never written to disk, and
 is retired when the host stops — so a PIN that has been displayed or
 photographed does not keep working into the next session.
 
+QR readers treat the original `pin=` field literally, including any percent
+signs. For a custom PIN containing `&`, the host uses `pinEncoded=` with
+percent-encoded UTF-8 so the separator stays inside the PIN. On an older
+client, enter that PIN manually after scanning the address.
+
 ## USB tethering, Wi-Fi, and ADB
 
 The desktop application's discoverable host default is TCP port `48123`. The

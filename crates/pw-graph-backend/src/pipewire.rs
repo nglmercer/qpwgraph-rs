@@ -168,6 +168,7 @@ pub struct PipewireDriver {
     graph: Graph,
     positions: BTreeMap<NodeId, [f32; 2]>,
     audio_controls: BTreeMap<NodeId, NodeAudioState>,
+    channel_balance: BTreeMap<NodeId, Vec<f32>>,
     effect_host: EffectHost,
     /// Live `pw_filter` owners.  Keeping them in the driver makes their
     /// lifecycle match the PipeWire thread loop and lets graph snapshots map
@@ -257,6 +258,7 @@ impl PipewireDriver {
             graph: Graph::default(),
             positions: BTreeMap::new(),
             audio_controls: BTreeMap::new(),
+            channel_balance: BTreeMap::new(),
             effect_host: EffectHost::new(),
             effects: BTreeMap::new(),
             effect_loader: EffectComponentManager::new(2, 16),

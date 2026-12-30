@@ -1,4 +1,6 @@
 {
+  "meters.unavailable": "Sans données",
+  "meters.peak": "Niveau de crête",
   "meters.always": "Toujours",
   "meters.always_hint": "Chaque nœud audio est mesuré en continu. Cela empêche les périphériques de se suspendre.",
   "meters.off": "Désactivé",

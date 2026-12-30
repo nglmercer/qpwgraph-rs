@@ -1,5 +1,10 @@
-use crate::{service, socket::ServiceCommand, BackendOptions, ServiceState};
+use crate::{
+    service,
+    socket::{encode, ServiceCommand},
+    BackendOptions, ServiceState,
+};
 use include_dir::{include_dir, Dir};
+use pw_graph_ui_protocol::{ErrorCode, ServerMessage, UiRequest};
 use remakelive_host::{
     rpc,
     webview::{
@@ -38,20 +43,30 @@ pub fn run(options: BackendOptions) -> Result<(), Box<dyn std::error::Error>> {
     let (commands, incoming) = mpsc::channel();
     let (reply, messages) = mpsc::channel();
     commands.send(ServiceCommand::Subscribe(reply.clone()))?;
+    let greeting = reply.clone();
     let worker = std::thread::spawn(move || {
-        let (state, _) = ServiceState::open(options);
+        let (state, backend) = ServiceState::open(options);
+        let _ = greeting.send(encode(ServerMessage::hello(&backend)));
         service::run(state, incoming);
     });
-    let host = HostBuilder::new((commands, reply))
+    let host = HostBuilder::new((commands, reply.clone()))
         .command("graph", |state, params| async move {
-            let request = serde_json::from_value(params).map_err(|e| e.to_string())?;
-            state
+            let request: UiRequest = serde_json::from_value(params).map_err(|e| e.to_string())?;
+            let id = request.id();
+            if state
                 .0
                 .send(ServiceCommand::Request {
                     request,
                     reply: state.1.clone(),
                 })
-                .map_err(|_| "graph service stopped".to_string())?;
+                .is_err()
+            {
+                let _ = state.1.send(encode(ServerMessage::failure(
+                    id,
+                    ErrorCode::ServiceStopped,
+                    "graph service stopped",
+                )));
+            }
             Ok(serde_json::Value::Null)
         })
         .build();
@@ -71,8 +86,14 @@ pub fn run(options: BackendOptions) -> Result<(), Box<dyn std::error::Error>> {
                 let body = request.body();
                 if body != "poll" {
                     let result = runtime.block_on(rpc::handle(&host, body.as_bytes()));
-                    if result.get("error").is_some() {
-                        eprintln!("graph IPC failed: {result}");
+                    if let Some(error) = result.get("error") {
+                        let id = result["id"].as_u64().unwrap_or_default();
+                        let message = error["message"].as_str().unwrap_or("graph IPC failed");
+                        let _ = reply.send(encode(ServerMessage::failure(
+                            id,
+                            ErrorCode::InvalidRequest,
+                            message,
+                        )));
                     }
                     return;
                 }

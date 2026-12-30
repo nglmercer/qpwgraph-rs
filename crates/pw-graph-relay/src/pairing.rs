@@ -6,6 +6,7 @@
 //! six digits remains a defensible length here: guessing is an online-only
 //! game, and [`crate::PAIRING_ATTEMPT_LIMIT`] makes each round of it costly.
 
+use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
 use rand::Rng;
 
 pub const PIN_LENGTH: usize = 6;
@@ -25,7 +26,11 @@ pub struct QrPayload {
 pub fn build_qr_payload(addr: impl std::fmt::Display, port: u16, pin: &str) -> String {
     let mut payload = format!("{QR_SCHEME}{addr}:{port}");
     let pin = pin.trim();
-    if !pin.is_empty() {
+    // Legacy readers treat pin= literally. Only '&' would split its value.
+    if pin.contains('&') {
+        payload.push_str("?pinEncoded=");
+        payload.push_str(&utf8_percent_encode(pin, NON_ALPHANUMERIC).to_string());
+    } else if !pin.is_empty() {
         payload.push_str("?pin=");
         payload.push_str(pin);
     }
@@ -46,12 +51,27 @@ pub fn parse_qr_payload(text: &str) -> Option<QrPayload> {
         let (target, query) = rest.split_once('?').unwrap_or((rest, ""));
         let target = target.trim_end_matches('/');
         split_host_port(target)?;
-        let pin = query
-            .split('&')
-            .find_map(|pair| pair.strip_prefix("pin="))
-            .map(str::trim)
-            .filter(|pin| !pin.is_empty())
-            .map(str::to_owned);
+        let mut pin = None;
+        for pair in query.split('&') {
+            let value = if let Some(raw) = pair.strip_prefix("pin=") {
+                std::borrow::Cow::Borrowed(raw)
+            } else if let Some(encoded) = pair.strip_prefix("pinEncoded=") {
+                if encoded.split('%').skip(1).any(|part| {
+                    !part
+                        .as_bytes()
+                        .get(..2)
+                        .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit))
+                }) {
+                    return None;
+                }
+                percent_decode_str(encoded).decode_utf8().ok()?
+            } else {
+                continue;
+            };
+            let value = value.trim();
+            pin = (!value.is_empty()).then(|| value.to_owned());
+            break;
+        }
         return Some(QrPayload {
             target: target.to_owned(),
             pin,
@@ -112,6 +132,32 @@ mod tests {
         let parsed = parse_qr_payload(&payload).unwrap();
         assert_eq!(parsed.target, "10.0.0.1:1234");
         assert_eq!(parsed.pin, None);
+    }
+
+    #[test]
+    fn payload_preserves_literal_legacy_escapes() {
+        let payload = build_qr_payload("studio", 48123, "abc%26def+");
+        assert_eq!(payload, "qpw-relay://studio:48123?pin=abc%26def+");
+        assert_eq!(
+            parse_qr_payload(&payload).unwrap().pin.as_deref(),
+            Some("abc%26def+")
+        );
+        assert!(parse_qr_payload("qpw-relay://studio:48123?pinEncoded=abc%XY").is_none());
+    }
+
+    #[test]
+    fn payload_encodes_reserved_characters_in_pin() {
+        let pin = "abc&?%é#";
+        let payload = build_qr_payload("10.0.0.1", 48123, pin);
+        assert_eq!(
+            payload,
+            "qpw-relay://10.0.0.1:48123?pinEncoded=abc%26%3F%25%C3%A9%23"
+        );
+        assert_eq!(
+            parse_qr_payload(&payload).unwrap().pin.as_deref(),
+            Some(pin)
+        );
+        assert!(parse_qr_payload("qpw-relay://10.0.0.1:48123?pinEncoded=abc%FF").is_none());
     }
 
     #[test]

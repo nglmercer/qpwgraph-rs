@@ -2547,6 +2547,7 @@ dependencies = [
  "mdns-sd",
  "netdev",
  "opus",
+ "percent-encoding",
  "pw-graph-utils",
  "qpw-audio",
  "qrcode",

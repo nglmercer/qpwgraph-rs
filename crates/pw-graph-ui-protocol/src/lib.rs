@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 
 pub const UI_PROTOCOL_VERSION: u32 = 1;
 
+mod messages;
+pub use messages::{ErrorCode, ServerMessage, Success};
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiCapabilities {
@@ -445,6 +448,8 @@ pub struct UiAudioState {
     pub meter_rms: f32,
     #[serde(default)]
     pub meter_peak: f32,
+    #[serde(default)]
+    pub meter_available: bool,
 }
 
 fn default_volume_max() -> f32 {
@@ -470,6 +475,8 @@ pub struct UiLink {
     pub output_port: String,
     pub input_port: String,
     pub mutable: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub patchbay_pinned: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -494,6 +501,12 @@ pub enum UiRequest {
         output_port: String,
         #[serde(rename = "inputPort")]
         input_port: String,
+        #[serde(
+            rename = "patchbayPinned",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        patchbay_pinned: Option<bool>,
     },
     #[serde(rename = "disconnect")]
     Disconnect { id: u64, link: String },

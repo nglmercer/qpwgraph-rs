@@ -3,18 +3,17 @@
 use crate::service::relay::events::{poll_relay_usb_hotplug, relay_events_pending};
 use crate::service::requests::{process_request, Reply};
 use crate::service::ServiceState;
-use crate::socket::ServiceCommand;
+use crate::socket::{encode, ServiceCommand};
 use pw_graph_app_core::ApplicationDriver;
 use pw_graph_backend::{EffectEvent, EffectTicket};
 use pw_graph_core::{Graph, NodeId};
-use pw_graph_ui_protocol::{UiRequest, UiSnapshot};
-use serde_json::json;
+use pw_graph_ui_protocol::{ErrorCode, ServerMessage, Success, UiRequest, UiSnapshot};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 const RECONCILE_INTERVAL: Duration = Duration::from_millis(75);
-const METER_INTERVAL: Duration = Duration::from_millis(200);
+const METER_INTERVAL: Duration = Duration::from_millis(150);
 type Peers = Vec<Sender<String>>;
 // Request IDs are local to each socket. The backend ticket identifies the
 // operation even when two clients send the same request ID.
@@ -57,34 +56,38 @@ pub(super) fn respond(
         Ok(Reply::Snapshot) => {
             let snapshot = state.snapshot();
             state.last_snapshot_fingerprint = Some(snapshot_fingerprint(state.backend.driver()));
-            send_success(id, reply, "snapshot", &snapshot);
+            send_success(id, reply, Success::Snapshot(&snapshot));
             broadcast_snapshot(peers, &snapshot);
         }
-        Ok(Reply::Diagnostics(report)) => send_success(id, reply, "diagnostics", report),
+        Ok(Reply::Diagnostics(report)) => send_success(id, reply, Success::Diagnostics(&report)),
         Ok(Reply::Preview { image, status }) => {
             send_success(
                 id,
                 reply,
-                "preview",
-                json!({"image": image, "status": status}),
+                Success::Preview {
+                    image: image.as_deref(),
+                    status: &status,
+                },
             );
         }
         Err(error) => send_failure(id, reply, &error),
     }
 }
 
-fn send_success(id: u64, reply: Sender<String>, field: &str, value: impl serde::Serialize) {
-    let response = json!({"type": "response", "id": id, "ok": true, (field): value});
-    let _ = reply.send(response.to_string());
+fn send_success(id: u64, reply: Sender<String>, payload: Success<'_>) {
+    let _ = reply.send(encode(ServerMessage::success(id, payload)));
 }
 
 fn send_failure(id: u64, reply: Sender<String>, error: &str) {
-    let response = json!({"type": "response", "id": id, "ok": false, "error": error});
-    let _ = reply.send(response.to_string());
+    let _ = reply.send(encode(ServerMessage::failure(
+        id,
+        ErrorCode::Backend,
+        error,
+    )));
 }
 
 fn broadcast_snapshot(peers: &mut Peers, snapshot: &UiSnapshot) {
-    let text = json!({"type": "event", "event": "snapshot", "snapshot": snapshot}).to_string();
+    let text = encode(ServerMessage::snapshot_event(snapshot));
     peers.retain(|peer| peer.send(text.clone()).is_ok());
 }
 
@@ -186,7 +189,8 @@ pub(super) fn refresh(state: &mut ServiceState, peers: &mut Peers, pending: &mut
         Err(error) => eprintln!("patchbay reconcile failed: {error}"),
     }
 
-    if now.duration_since(state.last_meter_broadcast) >= METER_INTERVAL {
+    if now.duration_since(state.last_meter_poll) >= METER_INTERVAL {
+        state.last_meter_poll = now;
         poll_meters(state);
     }
     let relay_changed = relay_changed(state);
@@ -196,15 +200,14 @@ pub(super) fn refresh(state: &mut ServiceState, peers: &mut Peers, pending: &mut
     if !ready.is_empty()
         || state.last_snapshot_fingerprint != Some(fingerprint)
         || relay_changed
-        || (meter_changed && now.duration_since(state.last_meter_broadcast) >= METER_INTERVAL)
+        || meter_changed
     {
         state.last_snapshot_fingerprint = Some(fingerprint);
         state.last_meter_fingerprint = meter_fingerprint;
-        state.last_meter_broadcast = now;
 
         let snapshot = state.snapshot();
         for (id, reply) in ready {
-            send_success(id, reply, "snapshot", &snapshot);
+            send_success(id, reply, Success::Snapshot(&snapshot));
         }
         broadcast_snapshot(peers, &snapshot);
     }
@@ -230,10 +233,10 @@ fn poll_meters(state: &mut ServiceState) {
         .map(|node| node.id)
         .collect();
     let _ = state.backend.driver_mut().request_meters(&meter_nodes);
+    state.meter_cache.clear();
     if let Ok(meters) = state.backend.driver_mut().audio_meters() {
-        state.meter_cache.clear();
         for meter in meters {
-            if meter.available {
+            if meter.available && meter.age_ms < 1000 {
                 state
                     .meter_cache
                     .entry(meter.node_id)
@@ -326,9 +329,27 @@ fn meter_fingerprint(meters: &BTreeMap<NodeId, pw_graph_backend::AudioMeter>) ->
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for (node, meter) in meters {
         node.0.hash(&mut hasher);
-        ((meter.rms.clamp(0.0, 1.0) * 100.0).round() as u32).hash(&mut hasher);
-        ((meter.peak.clamp(0.0, 1.0) * 100.0).round() as u32).hash(&mut hasher);
+        meter.rms.to_bits().hash(&mut hasher);
+        meter.peak.to_bits().hash(&mut hasher);
         meter.available.hash(&mut hasher);
     }
     hasher.finish()
+}
+
+#[test]
+fn quiet_signal_changes_the_silence_fingerprint() {
+    let mut readings = BTreeMap::from([(
+        NodeId(1),
+        pw_graph_backend::AudioMeter {
+            node_id: NodeId(1),
+            port_id: None,
+            rms: 0.0,
+            peak: 0.0,
+            age_ms: 0,
+            available: true,
+        },
+    )]);
+    let silence = meter_fingerprint(&readings);
+    readings.get_mut(&NodeId(1)).unwrap().peak = 0.0001;
+    assert_ne!(silence, meter_fingerprint(&readings));
 }

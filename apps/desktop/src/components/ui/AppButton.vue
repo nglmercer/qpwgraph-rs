@@ -1,23 +1,38 @@
 <script setup lang="ts">
-withDefaults(defineProps<{
+import { computed } from "vue"
+
+const props = withDefaults(defineProps<{
+  type?: "button" | "submit" | "reset"
+  variant?: "default" | "primary" | "danger"
+  size?: "default" | "compact"
+  disabled?: boolean
   selected?: boolean
   enabled?: boolean
   compact?: boolean
-}>(), { enabled: true, compact: false })
+}>(), { type: "button", enabled: true, selected: undefined })
 
-const emit = defineEmits<{ click: [] }>()
+const emit = defineEmits<{ click: [event: MouseEvent] }>()
+const isDisabled = computed(() => props.disabled || !props.enabled)
+const isCompact = computed(() => props.size ? props.size === "compact" : props.compact)
+const appearance = computed(() => props.variant ?? (props.selected ? "primary" : "default"))
 </script>
 
 <template>
   <button
-    class="flex h-[31px] items-center justify-center rounded border px-2.5 text-[12px] text-[#e7edf2] transition-colors"
+    :type="type"
+    :disabled="isDisabled"
+    :aria-pressed="selected"
+    class="flex items-center justify-center rounded border text-[var(--text-button)] transition-colors"
     :class="[
-      selected ? 'border-[#68a8d5] bg-[#2b6187]' : 'border-[#455464] bg-[#27313c] hover:bg-[#344252]',
-      !enabled && 'cursor-default opacity-45 hover:bg-[#27313c]',
-      compact && 'h-[24px] px-1.5 text-[10px]'
+      isCompact ? 'h-[24px] px-1.5 text-[10px]' : 'h-[31px] px-2.5 text-[12px]',
+      appearance === 'primary' && 'border-[var(--primary-border)] bg-[var(--primary)]',
+      appearance === 'default' && 'border-[var(--border)] bg-[var(--button)]',
+      appearance === 'danger' && 'border-[var(--danger-border)] bg-[var(--danger)]',
+      !isDisabled && appearance === 'default' && 'hover:bg-[var(--hover)]',
+      !isDisabled && appearance === 'danger' && 'hover:bg-[var(--danger-hover)]',
+      isDisabled && 'cursor-default opacity-45'
     ]"
-    :disabled="!enabled"
-    @click="emit('click')"
+    @click="emit('click', $event)"
   >
     <slot />
   </button>

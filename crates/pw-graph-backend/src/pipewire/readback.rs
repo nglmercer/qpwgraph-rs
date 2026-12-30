@@ -15,10 +15,11 @@ use crate::api::spa_volume_to_ui_volume;
 use pw::spa::pod::deserialize::PodDeserializer;
 
 /// One node's controls as PipeWire reported them.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct PropsReading {
     pub(super) volume: Option<f32>,
     pub(super) muted: Option<bool>,
+    channels: Vec<f32>,
 }
 
 impl PropsReading {
@@ -51,7 +52,7 @@ pub(super) fn parse_props(bytes: &[u8]) -> PropsReading {
     let Ok((_, Value::Object(object))) = PodDeserializer::deserialize_any_from(bytes) else {
         return reading;
     };
-    let mut channel_volume = None;
+
     for property in object.properties {
         match property.key {
             pw::spa::sys::SPA_PROP_volume => {
@@ -68,22 +69,27 @@ pub(super) fn parse_props(bytes: &[u8]) -> PropsReading {
                 if let Value::ValueArray(pw::spa::pod::ValueArray::Float(values)) = property.value {
                     // Channels are normally uniform; the loudest is the one a
                     // single fader should show.
-                    channel_volume = values
-                        .iter()
-                        .copied()
-                        .fold(None::<f32>, |best, value| {
-                            Some(best.map_or(value, |best| best.max(value)))
-                        })
-                        .map(spa_volume_to_ui_volume);
+                    reading.channels = values;
                 }
             }
             _ => {}
         }
     }
-    if let Some(value) = channel_volume {
-        reading.volume = Some(value);
+    if let Some(value) = reading.channels.iter().copied().reduce(f32::max) {
+        reading.volume = Some(spa_volume_to_ui_volume(value));
     }
     reading
+}
+
+// Preserve pan and individually muted channels across fader changes, including
+// a trip through zero where the current levels no longer encode the balance.
+fn update_balance(balance: &mut Vec<f32>, channels: &[f32]) {
+    let loudest = channels.iter().copied().fold(0.0, f32::max);
+    if loudest > 0.0 {
+        *balance = channels.iter().map(|value| value / loudest).collect();
+    } else if balance.len() != channels.len() {
+        *balance = vec![1.0; channels.len()];
+    }
 }
 
 impl PipewireDriver {
@@ -93,6 +99,8 @@ impl PipewireDriver {
     /// node that does not answer keeps whatever was known before, so a
     /// transient failure does not blank a card that was reading fine.
     pub(super) fn read_node_controls_locked(&mut self) {
+        self.channel_balance
+            .retain(|id, _| self.graph.node(*id).is_some());
         let Ok(registry) = self.registry() else {
             return;
         };
@@ -169,9 +177,15 @@ impl PipewireDriver {
         drop(listeners);
         drop(proxies);
 
-        for (node_id, reading) in readings.borrow().iter() {
-            let state = self.audio_controls.entry(*node_id).or_default();
-            apply_props_reading(state, *reading);
+        for (node_id, reading) in readings.take() {
+            if !reading.channels.is_empty() {
+                let balance = self.channel_balance.entry(node_id).or_default();
+                update_balance(balance, &reading.channels);
+            } else if reading.volume.is_some() {
+                self.channel_balance.remove(&node_id);
+            }
+            let state = self.audio_controls.entry(node_id).or_default();
+            apply_props_reading(state, reading);
         }
     }
 }
@@ -181,6 +195,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fader_preserves_channel_balance_through_zero() {
+        let mut balance = Vec::new();
+        update_balance(&mut balance, &[0.25, 0.5, 0.0]);
+        update_balance(&mut balance, &[0.0; 3]);
+        assert_eq!(balance, [0.5, 1.0, 0.0]);
+        update_balance(&mut balance, &[0.0; 2]);
+        assert_eq!(balance, [1.0, 1.0]);
+    }
+
+    #[test]
     fn volume_only_props_keep_mute_unknown() {
         let mut state = NodeAudioState::UNSUPPORTED;
         apply_props_reading(
@@ -188,6 +212,7 @@ mod tests {
             PropsReading {
                 volume: Some(0.5),
                 muted: None,
+                ..Default::default()
             },
         );
         assert_eq!(state.volume, Some(0.5));
@@ -204,6 +229,7 @@ mod tests {
             PropsReading {
                 volume: None,
                 muted: Some(true),
+                ..Default::default()
             },
         );
         assert_eq!(state.muted, Some(true));
@@ -220,6 +246,7 @@ mod tests {
             PropsReading {
                 volume: Some(0.75),
                 muted: Some(false),
+                ..Default::default()
             },
         );
         assert_eq!(state.volume, Some(0.75));

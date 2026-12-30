@@ -23,3 +23,5 @@ packshots/*.png
 # Vue/WebView desktop app artifacts
 apps/desktop/node_modules/
 apps/desktop/dist/
+apps/desktop/coverage/
+apps/desktop/package-lock.json

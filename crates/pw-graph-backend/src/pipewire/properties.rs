@@ -81,13 +81,17 @@ impl PipewireDriver {
         }
         let volume = volume.clamp(0.0, PIPEWIRE_MAX_VOLUME);
         let spa_volume = ui_volume_to_spa_volume(volume);
-        self.set_node_props_locked(
-            node,
-            vec![pw::spa::pod::Property::new(
-                pw::spa::sys::SPA_PROP_volume,
-                pw::spa::pod::Value::Float(spa_volume),
-            )],
-        )?;
+        // Write the same control that parse_props reads back.
+        let property = if let Some(balance) = self.channel_balance.get(&node) {
+            let channels = balance.iter().map(|ratio| spa_volume * ratio).collect();
+            pw::spa::pod::Property::new(
+                pw::spa::sys::SPA_PROP_channelVolumes,
+                Value::ValueArray(pw::spa::pod::ValueArray::Float(channels)),
+            )
+        } else {
+            pw::spa::pod::Property::new(pw::spa::sys::SPA_PROP_volume, Value::Float(spa_volume))
+        };
+        self.set_node_props_locked(node, vec![property])?;
         let state = self.audio_controls.entry(node).or_default();
         state.volume = Some(volume);
         state.volume_readable = true;

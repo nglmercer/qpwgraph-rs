@@ -1,4 +1,6 @@
 {
+  "meters.unavailable": "No data",
+  "meters.peak": "Peak level",
   "meters.always": "Always",
   "meters.always_hint": "Every audio node is measured continuously. This keeps devices awake.",
   "meters.off": "Off",

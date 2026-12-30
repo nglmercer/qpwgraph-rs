@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { computed, ref } from "vue"
+import AppIcon from "@/components/ui/AppIcon.vue"
+import type { IconName } from "@/components/ui/icons"
+import RailButton from "./RailButton.vue"
+import type { AppAction } from "@/stores/app"
 import { useAppStore } from "@/stores/app"
 import { useGraphStore } from "@/stores/graph"
 
 type RailAction = {
-  icon: string
+  icon: IconName
   label: string
-  action: string
+  action: AppAction
   active?: boolean
   enabled?: boolean
   visible?: boolean
@@ -14,7 +18,10 @@ type RailAction = {
 
 const app = useAppStore()
 const graph = useGraphStore()
-const hover = ref<{ action: string; y: number } | null>(null)
+type Tooltip = { action: AppAction; y: number }
+const hover = ref<Tooltip | null>(null)
+const focus = ref<Tooltip | null>(null)
+const tooltip = computed(() => hover.value ?? focus.value)
 
 const topActions = computed<RailAction[]>(() => [
   { icon: "settings", label: app.t("nav.preferences"), action: "preferences", active: app.openDialog === "preferences" },
@@ -50,60 +57,43 @@ const actions = computed<RailAction[]>(() => [
   { icon: "filter", label: app.t("inspector.media_filter"), action: "cycle-filter", active: app.mediaFilter !== "all", visible: app.showCommonActions },
 ])
 
-const hoveredAction = computed(() => {
-  const action = hover.value?.action
-  if (!action) return
-  return topActions.value.find(item => item.action === action)
-    ?? actions.value.find(item => item.action === action && item.visible !== false)
-})
+const visibleActions = computed(() => [
+  ...topActions.value,
+  ...actions.value.filter(item => item.visible !== false),
+])
+const tooltipAction = computed(() => visibleActions.value.find(item => item.action === tooltip.value?.action))
 
-function run(item: RailAction) {
-  if (item.enabled === false) return
-  app.action(item.action)
+function position(action: AppAction, event: Event): Tooltip {
+  return { action, y: (event.currentTarget as HTMLElement).getBoundingClientRect().top }
 }
 
-function showTooltip(item: RailAction, event: MouseEvent) {
-  hover.value = { action: item.action, y: (event.currentTarget as HTMLElement).getBoundingClientRect().top }
+function dismissTooltip() {
+  hover.value = null
+  focus.value = null
 }
 </script>
 
 <template>
-  <aside class="relative flex w-[76px] shrink-0 flex-col border-r border-[#36414c] bg-[#20262d]">
+  <aside class="relative flex w-[76px] shrink-0 flex-col border-r border-[var(--footer-border)] bg-[var(--footer)]" @keydown.esc="dismissTooltip">
     <div class="flex h-[54px] items-center justify-center">
-      <img src="/icons/brand.svg" alt="QPWGraph" class="h-8 w-8" />
+      <AppIcon name="brand" alt="QPWGraph" class="h-8 w-8" />
     </div>
-    <div class="min-h-0 flex-1 overflow-y-auto pb-2 [scrollbar-width:thin]">
+    <div class="min-h-0 flex-1 overflow-y-auto pb-2 [scrollbar-width:thin]" @scroll="dismissTooltip">
       <div class="flex flex-col items-center gap-1.5">
         <div class="h-0.5" />
-        <template v-for="item in topActions" :key="item.icon">
-          <button
-            class="flex h-[42px] w-[42px] items-center justify-center rounded border border-transparent transition-colors"
-            :class="[
-              item.active ? 'bg-[#245777]' : item.enabled !== false ? 'hover:bg-[#2d3844]' : '',
-              item.enabled === false && 'opacity-40'
-            ]"
-            @click="run(item)"
-            @mouseenter="showTooltip(item, $event)"
+        <template v-for="(item, index) in visibleActions" :key="item.action">
+          <div v-if="index === topActions.length" class="my-1.5 h-px w-[52px] bg-[#35414d]" />
+          <RailButton
+            :icon="item.icon"
+            :label="item.label"
+            :active="item.active"
+            :disabled="item.enabled === false"
+            @click="app.action(item.action)"
+            @mouseenter="hover = position(item.action, $event)"
             @mouseleave="hover = null"
-          >
-            <img :src="`/icons/${item.icon}.svg`" :alt="item.label" class="h-[22px] w-[22px]" />
-          </button>
-        </template>
-        <div class="my-1.5 h-px w-[52px] bg-[#35414d]" />
-        <template v-for="item in actions" :key="item.action">
-          <button
-            v-if="item.visible !== false"
-            class="flex h-[42px] w-[42px] items-center justify-center rounded border border-transparent transition-colors"
-            :class="[
-              item.active ? 'bg-[#245777]' : item.enabled !== false ? 'hover:bg-[#2d3844]' : '',
-              item.enabled === false && 'opacity-40'
-            ]"
-            @click="run(item)"
-            @mouseenter="showTooltip(item, $event)"
-            @mouseleave="hover = null"
-          >
-            <img :src="`/icons/${item.icon}.svg`" :alt="item.label" class="h-[22px] w-[22px]" />
-          </button>
+            @focus="focus = position(item.action, $event)"
+            @blur="focus = null"
+          />
         </template>
         <div class="flex h-[29px] w-[42px] items-center justify-center rounded border border-[#394653] bg-[#182029] text-[11px] text-[#a9b7c3]">
           {{ app.mediaFilter === "audio" ? "1" : app.mediaFilter === "video" ? "2" : app.mediaFilter === "midi" ? "3" : "0" }}
@@ -111,11 +101,12 @@ function showTooltip(item: RailAction, event: MouseEvent) {
       </div>
     </div>
     <div
-      v-if="hover && hoveredAction"
-      class="pointer-events-none fixed left-[82px] z-50 whitespace-nowrap rounded border border-[#455464] bg-[#182029f5] px-2 py-1 text-[11px] text-[#dce7ee] shadow-lg"
-      :style="{ top: `${hover.y + 8}px` }"
+      v-if="tooltip && tooltipAction"
+      aria-hidden="true"
+      class="pointer-events-none fixed left-[82px] z-50 whitespace-nowrap rounded border border-[var(--border)] bg-[#182029f5] px-2 py-1 text-[11px] text-[#dce7ee] shadow-lg"
+      :style="{ top: `${tooltip.y + 8}px` }"
     >
-      {{ hoveredAction?.label }}
+      {{ tooltipAction.label }}
     </div>
   </aside>
 </template>

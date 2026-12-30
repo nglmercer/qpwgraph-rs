@@ -17,6 +17,49 @@ img, svg, video, canvas {
 
 :root {
   color-scheme: dark;
+  --text-muted: #8798a7;
+  --border: #455464;
+  --text: #e8eef3;
+  --divider: #42505e;
+  --text-secondary: #aebdca;
+  --surface: #252e38;
+  --field: #1b222a;
+  --hover: #344252;
+  --surface-raised: #29323c;
+  --text-title: #f0f4f7;
+  --text-bright: #eef3f7;
+  --button: #27313c;
+  --accent: #62a8ff;
+  --border-muted: #3f4c59;
+  --border-strong: #617080;
+  --success: #57c785;
+  --primary: #2b6187;
+  --danger-border: #6b3f45;
+  --primary-border: #68a8d5;
+  --danger-hover: #4a3035;
+  --danger: #39272b;
+  --surface-dark: #1d252e;
+  --surface-sunken: #1d242c;
+  --canvas: #191d24;
+  --search: #1b222ae6;
+  --placeholder: #687789;
+  --text-button: #e7edf2;
+  --text-label: #d7e1e8;
+  --separator: #2f3a45;
+  --footer-border: #36414c;
+  --footer: #20262d;
+  --node-selected: #293d58;
+  --node-border: #536273;
+  --node: #242a31;
+  --node-panel: #222a32;
+  --node-header: #354456;
+  --node-divider: #1b2229;
+  --node-controls: #242c34;
+  --ring: var(--accent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ring) !important;
 }
 
 html,

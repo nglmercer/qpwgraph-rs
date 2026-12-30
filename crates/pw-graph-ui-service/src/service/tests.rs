@@ -75,7 +75,9 @@ fn owner_reconciles_while_idle_and_answers_client_requests() {
             node: "invalid".into(),
         });
         assert_eq!(invalid["ok"], false);
-        assert_eq!(invalid["error"], "invalid node id: invalid");
+        assert_eq!(invalid["error"]["message"], "invalid node id: invalid");
+        assert_eq!(invalid["error"]["requestId"], 8);
+        assert_eq!(invalid["error"]["code"], "backend");
         let snapshot = ask(UiRequest::GetSnapshot { id: 9 });
         assert_eq!(snapshot["ok"], true);
         assert_eq!(snapshot["id"], 9);
@@ -128,12 +130,14 @@ fn demo_connect_disconnect_round_trip() {
             id: 1,
             output_port: "1".into(),
             input_port: "3".into(),
+            patchbay_pinned: None,
         },
         &mut state,
     )
     .unwrap();
     assert_eq!(state.backend.driver().graph().links.len(), 1);
     assert_eq!(state.patchbay.connections.len(), 1);
+    assert!(!state.snapshot().links[0].patchbay_pinned);
     let link = state
         .backend
         .driver()
@@ -153,6 +157,19 @@ fn demo_connect_disconnect_round_trip() {
     .unwrap();
     assert!(state.backend.driver().graph().links.is_empty());
     assert!(state.patchbay.connections.is_empty());
+    process_request(
+        UiRequest::Connect {
+            id: 3,
+            output_port: "1".into(),
+            input_port: "3".into(),
+            patchbay_pinned: Some(true),
+        },
+        &mut state,
+    )
+    .unwrap();
+    let snapshot = state.snapshot();
+    assert!(snapshot.patchbay_rules[0].pinned);
+    assert!(snapshot.links[0].patchbay_pinned);
 }
 
 fn effect_request(id: u64) -> UiRequest {
@@ -192,7 +209,8 @@ fn cancelled_effect_replies_only_to_its_request_and_leaves_no_node() {
     let response = finish_demo_effect(&mut state, true);
     assert_eq!(response["id"], 3);
     assert_eq!(response["ok"], false);
-    assert_eq!(response["error"], "effect creation cancelled");
+    assert_eq!(response["error"]["message"], "effect creation cancelled");
+    assert_eq!(response["error"]["requestId"], 3);
     assert!(response.get("snapshot").is_none());
     assert!(state.snapshot().effect_instances.is_empty());
 }
@@ -362,6 +380,7 @@ fn effect_recorder_and_patchbay_requests_update_snapshot_state() {
             id: 1,
             output_port: "1".into(),
             input_port: "3".into(),
+            patchbay_pinned: None,
         },
         &mut state,
     )
@@ -471,6 +490,7 @@ fn reconciler_recreates_a_saved_link_when_the_node_returns() {
             id: 1,
             output_port: "5".into(),
             input_port: "6".into(),
+            patchbay_pinned: None,
         },
         &mut state,
     )
@@ -605,6 +625,7 @@ fn snapshot_embeds_backend_audio_meter_levels() {
         .iter()
         .find(|node| node.id == "1")
         .unwrap();
+    assert!(node.audio.meter_available);
     assert_eq!(node.audio.meter_rms, 0.25);
     assert_eq!(node.audio.meter_peak, 0.75);
 }
@@ -615,6 +636,9 @@ fn relay_qr_target_extracts_endpoint_and_pin() {
     assert_eq!(target.to_string(), "127.0.0.1:48123");
     assert_eq!(text, "127.0.0.1:48123");
     assert_eq!(pin.as_deref(), Some("123456"));
+    let (_, _, pin) =
+        parse_relay_target("qpw-relay://127.0.0.1:48123?pinEncoded=abc%26def%3F%25").unwrap();
+    assert_eq!(pin.as_deref(), Some("abc&def?%"));
 }
 
 #[test]

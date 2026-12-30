@@ -82,7 +82,7 @@ pub(crate) struct ServiceState {
     config_path: Option<std::path::PathBuf>,
     meter_cache: BTreeMap<NodeId, pw_graph_backend::AudioMeter>,
     last_meter_fingerprint: u64,
-    last_meter_broadcast: Instant,
+    last_meter_poll: Instant,
     relay: RelayState,
 }
 
@@ -120,7 +120,7 @@ impl ServiceState {
             config_path: config_file,
             meter_cache: BTreeMap::new(),
             last_meter_fingerprint: 0,
-            last_meter_broadcast: Instant::now(),
+            last_meter_poll: Instant::now(),
             relay: RelayState::default(),
         };
         restore::startup(&mut service);

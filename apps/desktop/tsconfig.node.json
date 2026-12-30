@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "types": ["node"], "target": "ES2023", "module": "ESNext" },
+  "include": ["vite.config.ts", "vitest.config.ts", "aliases.ts"]
+}

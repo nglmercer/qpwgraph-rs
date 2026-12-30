@@ -157,6 +157,12 @@ impl Patchbay {
         original_len != self.connections.len()
     }
 
+    pub fn is_connection_pinned(&self, output: &PortKey, input: &PortKey) -> bool {
+        self.connections
+            .iter()
+            .any(|rule| rule.pinned && rule.matches_stable_pair(output, input))
+    }
+
     /// Remove a saved rule by stable endpoint identity. Numeric PipeWire IDs
     /// can change while an application is paused, so deleting a newly
     /// recreated link must also remove the older saved rule.
