@@ -4,13 +4,14 @@ import DialogShell from "@/components/ui/DialogShell.vue"
 import { useAppStore } from "@/stores/app"
 import { useGraphStore } from "@/stores/graph"
 
+const open = defineModel<boolean>("open", { required: true })
 const app = useAppStore()
 const graph = useGraphStore()
 const relay = computed(() => graph.snapshot.relay)
 </script>
 
 <template>
-  <DialogShell :title="app.t('relay.qr_title')" width="min(430px, calc(100% - 48px))" height="auto" @close="app.closeDialog()">
+  <DialogShell :title="app.t('relay.qr_title')" v-model:open="open" :close-label="app.t('app.close')" size="auto">
     <div class="flex flex-col items-center gap-4 p-5">
       <div v-if="relay.qrImageDataUrl" class="rounded border border-[#455464] bg-white p-3">
         <img :src="relay.qrImageDataUrl" class="h-56 w-56 [image-rendering:pixelated]" :alt="app.t('relay.qr_alt')" />
