@@ -37,9 +37,9 @@ function fillTarget(address: string) {
   <aside
     class="absolute inset-y-0 right-0 z-30 flex w-[50%] min-w-[430px] flex-col border-l border-[var(--divider)] bg-[#202833fa] shadow-2xl shadow-black/50"
   >
-    <header class="flex h-11 shrink-0 items-center justify-between border-b border-[var(--divider)] bg-[var(--surface-raised)] px-4">
+    <header class="flex min-h-11 py-2 shrink-0 items-center justify-between border-b border-[var(--divider)] bg-[var(--surface-raised)] px-4">
       <div>
-        <h2 class="text-[13px] font-semibold text-[var(--text-title)]">{{ app.t("relay.title") }}</h2>
+        <h2 class="m-0 text-[13px] font-semibold text-[var(--text-title)]">{{ app.t("relay.title") }}</h2>
         <div class="text-[9px] text-[var(--text-muted)]">
           {{ summary }}
         </div>

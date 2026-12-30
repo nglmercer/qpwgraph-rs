@@ -30,7 +30,7 @@ const emit = defineEmits<{ select: [address: string] }>()
           <span class="text-[var(--text-muted)]">{{ peer.address }}</span>
         </div>
         <div class="text-[10px] text-[var(--text-muted)]">
-          {{ peer.kind }} · {{ peer.trusted ? app.t("relay.trusted") : app.t("relay.state_unavailable") }} ·
+          {{ peer.kind }} · <span v-if="peer.trusted">{{ app.t("relay.trusted") }} · </span>
           {{ peer.connected ? app.t("relay.direction_connected") : app.t("relay.state_available") }}
         </div>
       </div>

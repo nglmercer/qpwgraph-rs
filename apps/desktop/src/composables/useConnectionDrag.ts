@@ -2,7 +2,7 @@ import { computed, type Ref } from "vue"
 import type { UiLink, UiPort } from "@/bridge/types"
 import { useGraphStore } from "@/stores/graph"
 import { useAppStore } from "@/stores/app"
-import { canConnect, nodePairs, portRef, type PortPair, type PortRef } from "@/components/graph/connections"
+import { canConnect, matchPorts, nodePairs, portRef, type PortPair, type PortRef } from "@/components/graph/connections"
 import { cubicPath, type Point } from "@/components/graph/graphGeometry"
 import { useConnectionHistory } from "./useConnectionHistory"
 import type { useVisibleGraph } from "./useVisibleGraph"
@@ -19,7 +19,6 @@ export function useConnectionDrag(session: Ref<ConnectionDrag | null>, visible: 
   const app = useAppStore()
   const { resolve, stillPresent, connectPairs } = useConnectionHistory()
   const easy = computed(() => app.connectMode === "easy")
-  const through = computed(() => easy.value || app.connectThrough)
 
   function valid(origin: ConnectionOrigin) {
     if (origin.type === "node") return !!graph.nodeById(origin.nodeId)
@@ -64,9 +63,8 @@ export function useConnectionDrag(session: Ref<ConnectionDrag | null>, visible: 
   function connectNodes(from: string, to: string, pin?: UiPort, target?: UiPort) {
     const start = graph.nodeById(from)
     const end = graph.nodeById(to)
-    if (!through.value || !start || !end || from === to) return false
-    const pairs = nodePairs(start, end, pin, target)
-    void connectPairs(easy.value ? pairs : pairs.slice(0, 1))
+    if (!easy.value || !start || !end || from === to) return false
+    void connectPairs(nodePairs(start, end, pin, target))
     return true
   }
 
@@ -84,18 +82,29 @@ export function useConnectionDrag(session: Ref<ConnectionDrag | null>, visible: 
       return
     }
     if (origin.type === "node") {
-      connectNodes(origin.nodeId, nodeId, undefined, target)
+      connectNodes(origin.nodeId, nodeId)
       return
     }
     const start = resolve(origin.port)
     if (!start) return
-    if (easy.value || !target) {
+    if (easy.value) {
       connectNodes(start.nodeId, nodeId, start, target)
+      return
+    }
+    if (!target) {
+      const end = graph.nodeById(nodeId)
+      if (app.connectThrough && end && start.nodeId !== nodeId) {
+        // Keep the exact dragged channel, even when it belongs to a stereo group.
+        const pairs = start.direction === "Source"
+          ? matchPorts([start], end.ports)
+          : matchPorts(end.ports, [start])
+        void connectPairs(pairs)
+      }
       return
     }
     const [output, input] = start.direction === "Source" ? [start, target] : [target, start]
     if (canConnect(output, input)) void connectPairs([{ output: portRef(output), input: portRef(input) }])
   }
 
-  return { pendingPath, valid, easy, through, hitEndpoint, connectNodes, finish }
+  return { pendingPath, valid, easy, hitEndpoint, connectNodes, finish }
 }

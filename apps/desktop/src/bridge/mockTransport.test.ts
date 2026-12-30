@@ -32,7 +32,8 @@ function client() {
 
 it("uses fresh Rust defaults and distinguishes demo controls from PipeWire MIDI", () => {
   const demo = fixtures.mockSnapshot()
-  expect(demo.relay).toEqual(defaultRelayStatus())
+  expect(demo.capabilities.relay).toBe(true)
+  expect(demo.relay).toEqual({ ...defaultRelayStatus(), available: true })
   expect(RELAY_DEFAULT_PORT).toBe(48123)
   expect(demo.relay).toMatchObject({
     deviceName: "qpwgraph-rs",

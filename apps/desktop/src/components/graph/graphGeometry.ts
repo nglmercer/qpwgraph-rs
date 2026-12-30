@@ -123,3 +123,46 @@ export function nodeAccent(node: UiNode) {
   if (node.nodeType === "AlsaMidi" || node.ports.some((port) => port.portType.includes("Midi"))) return "#8a5d9f"
   return "#3f5265"
 }
+
+// Keep a dragged selection together. Each fixed card excludes an interval
+// of horizontal and vertical shifts for each moving card.
+export function dropCorrection(moving: Rect[], fixed: Rect[], bounds: Rect): Point {
+  type Interval = { start: number; end: number }
+  const horizontal: Interval[] = []
+  const vertical: Interval[] = []
+  const contains = ({ start, end }: Interval, value: number) => start < value && value < end
+
+  for (const card of moving) {
+    for (const other of fixed) {
+      const x = { start: other.x - card.x - card.width, end: other.x + other.width - card.x }
+      const y = { start: other.y - card.y - card.height, end: other.y + other.height - card.y }
+      if (contains(y, 0)) horizontal.push(x)
+      if (contains(x, 0)) vertical.push(y)
+    }
+  }
+
+  if (!horizontal.some(interval => contains(interval, 0))) return { x: 0, y: 0 }
+
+  function shifts(intervals: Interval[]) {
+    const gap = 12
+    let positive = 0
+    let negative = 0
+    for (const interval of intervals.sort((a, b) => a.start - b.start)) {
+      if (contains(interval, positive)) positive = Math.ceil(interval.end + gap)
+    }
+    for (const interval of intervals.sort((a, b) => b.end - a.end)) {
+      if (contains(interval, negative)) negative = Math.floor(interval.start - gap)
+    }
+    return [positive, negative]
+  }
+
+  const candidates = [
+    ...shifts(horizontal).map(x => ({ x, y: 0 })),
+    ...shifts(vertical).map(y => ({ x: 0, y })),
+  ]
+  candidates.sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
+  return candidates.find(({ x, y }) => moving.every(card =>
+    card.x + x >= bounds.x && card.x + x + card.width <= bounds.x + bounds.width &&
+    card.y + y >= bounds.y && card.y + y + card.height <= bounds.y + bounds.height
+  )) ?? candidates[0]
+}

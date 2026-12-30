@@ -20,8 +20,6 @@ function setup() {
   vi.spyOn(client, "connect").mockImplementation(() => client.onConnection?.(true))
   graph.connectService(undefined, () => client)
   const snapshot = mockSnapshot()
-  snapshot.capabilities.relay = true
-  snapshot.relay.available = true
   function publish() {
     client.onSnapshot!(structuredClone(snapshot))
     return nextTick()

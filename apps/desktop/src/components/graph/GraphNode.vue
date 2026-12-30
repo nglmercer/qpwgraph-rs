@@ -153,18 +153,16 @@ const meterSegments = computed(() => {
             v-for="port in ports"
             :key="port.id"
             :style="rowStyle"
-            class="group flex items-center hover:bg-[#2c3540]"
+            class="group flex cursor-crosshair items-center hover:bg-[#2c3540]"
             :class="column ? 'justify-end rounded-l' : 'rounded-r'"
-            @pointerdown.stop="easy ? emit('portStart', $event, node.id, port.id) : bodyPointerDown($event)"
-            @pointerup.stop="easy ? emit('portEnd', $event, node.id, port.id) : emit('nodeConnectEnd', $event, node.id)"
+            @pointerdown.stop="emit('portStart', $event, node.id, port.id)"
+            @pointerup.stop="emit('portEnd', $event, node.id, port.id)"
           >
             <span v-if="column" class="truncate pl-1">{{ port.name }}</span>
             <button
               class="mx-[4px] h-[11px] w-[11px] shrink-0 rounded-full border border-[#10151b] shadow-sm"
               :style="{ background: port.color }"
               :title="port.name"
-              @pointerdown.stop="emit('portStart', $event, node.id, port.id)"
-              @pointerup.stop="emit('portEnd', $event, node.id, port.id)"
             />
             <span v-if="!column" class="truncate pr-1">{{ port.name }}</span>
           </div>

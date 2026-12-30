@@ -226,3 +226,55 @@ it("coalesces moves, renders the last offset and discards a cancelled frame", as
   expect(wrapper.get("article").attributes("style")).toContain("translate(80px, 100px)")
   expect(app.undoStack).toHaveLength(0)
 })
+
+it("switches between a precise port row and whole-node stereo connections", async () => {
+  const { wrapper, graph, app } = await canvas()
+  const right = wrapper.get('[title="capture_FR"]').element.parentElement!
+  const left = wrapper.get(sink).element.parentElement!
+  await pointer(right, "pointerdown")
+  await pointer(left, "pointerup")
+  await flushPromises()
+  expect(graph.links).toMatchObject([{ outputPort: "2", inputPort: "3" }])
+  await app.undo()
+  await app.action("toggle-connect-mode")
+  expect(app.settingsPayload().connectMode).toBe("easy")
+  await pointer(right, "pointerdown")
+  await pointer(left, "pointerup")
+  await flushPromises()
+  expect(graph.links).toMatchObject([{ outputPort: "1", inputPort: "3" }, { outputPort: "2", inputPort: "4" }])
+  await app.undo()
+  expect(graph.links).toHaveLength(0)
+  await app.action("toggle-connect-mode")
+  expect(app.settingsPayload().connectMode).toBe("advanced")
+})
+
+it.each([["capture_FR", "2"], ["playback_FR", "1"]])(
+  "preserves the selected channel on a connect-through drop from %s",
+  async (port, target) => {
+    const { wrapper, graph, app } = await canvas()
+    app.connectThrough = true
+    await pointer(wrapper.get('[title="' + port + '"]').element, "pointerdown")
+    await pointer(wrapper.get('[data-graph-node="' + target + '"]').element, "pointerup")
+    await flushPromises()
+    expect(graph.links).toMatchObject([{ outputPort: "2", inputPort: "4" }])
+  },
+)
+
+it("settles a header drop beside visible nodes only when repulsion is enabled", async () => {
+  const { wrapper, graph, app } = await canvas()
+  const header = wrapper.get("header").element
+  const drop = async () => {
+    await pointer(header, "pointerdown")
+    await pointer(window, "pointerup", { clientX: 440 })
+    await flushPromises()
+  }
+  await drop()
+  expect(graph.nodes[0].y).toBeGreaterThanOrEqual(0)
+  expect(graph.nodes[0]).not.toMatchObject({ x: 520, y: 100 })
+  expect(graph.nodes[1]).toMatchObject({ x: 520, y: 100 })
+  await app.undo()
+  expect(graph.nodes[0]).toMatchObject({ x: 80, y: 100 })
+  app.repelOverlaps = false
+  await drop()
+  expect(graph.nodes[0]).toMatchObject({ x: 520, y: 100 })
+})

@@ -32,7 +32,7 @@ export function mockSnapshot(): UiSnapshot {
       mute: true,
       meters: true,
       effects: true,
-      relay: false,
+      relay: true,
       recorders: true,
       video: true,
     },
@@ -128,7 +128,7 @@ export function mockSnapshot(): UiSnapshot {
     patchbayRecentPaths: [],
     patchbayReconcile: { connected: 0, alreadyPresent: 0, disconnected: 0, warnings: [] },
     videoFilters: [],
-    relay: defaultRelayStatus(),
+    relay: { ...defaultRelayStatus(), available: true },
     screenCast: { state: "Idle" },
     virtualDisplay: { active: false },
     settings: {

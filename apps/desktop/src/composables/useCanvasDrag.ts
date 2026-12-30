@@ -1,7 +1,8 @@
 import { computed, shallowRef, watchEffect } from "vue"
 import type { UiLink } from "@/bridge/types"
 import { useGraphStore } from "@/stores/graph"
-import { distanceToCubic, type Point } from "@/components/graph/graphGeometry"
+import { useAppStore } from "@/stores/app"
+import { distanceToCubic, dropCorrection, type Point, type Rect } from "@/components/graph/graphGeometry"
 import { useConnectionDrag, type ConnectionDrag, type ConnectionOrigin } from "./useConnectionDrag"
 import { useSelection, type BoxDrag } from "./useSelection"
 import { useVisibleGraph, type NodeMotion } from "./useVisibleGraph"
@@ -15,6 +16,7 @@ type Drag = PointerSession & Gesture
 
 export function useCanvasDrag({ screenToWorld, bounds }: ReturnType<typeof usePanZoom>, moveNodes: (motion: NodeMotion) => Promise<void>) {
   const graph = useGraphStore()
+  const app = useAppStore()
   const drag = shallowRef<Drag | null>(null)
   const visible = useVisibleGraph(bounds, computed(() => drag.value?.kind === "node" ? drag.value : null))
   const selection = useSelection(computed(() => drag.value?.kind === "box" ? drag.value : null), visible.views)
@@ -120,13 +122,23 @@ export function useCanvasDrag({ screenToWorld, bounds }: ReturnType<typeof usePa
   function finish(active: Drag, event?: PointerEvent) {
     if (active.kind === "box") selection.applyBox()
     if (active.kind !== "node") return
-    if (event && connection.through.value && active.origins.size === 1
+    if (event && connection.easy.value && active.origins.size === 1
       && Math.hypot(event.clientX - active.start.x, event.clientY - active.start.y) > 4) {
       const [id] = active.origins.keys()
       const target = document.elementsFromPoint(event.clientX, event.clientY)
         .find(element => element instanceof HTMLElement && element.dataset.graphNode && element.dataset.graphNode !== id)
       const targetId = target?.getAttribute("data-graph-node")
       if (targetId && connection.connectNodes(id, targetId)) return
+    }
+    if (app.repelOverlaps && (active.offset.x || active.offset.y)) {
+      const moving: Rect[] = []
+      const fixed: Rect[] = []
+      for (const [id, view] of visible.views.value) {
+        if (active.origins.has(id)) moving.push(view.rect)
+        else fixed.push(view.rect)
+      }
+      const correction = dropCorrection(moving, fixed, bounds.value)
+      active.offset = { x: active.offset.x + correction.x, y: active.offset.y + correction.y }
     }
     void moveNodes(active)
   }
