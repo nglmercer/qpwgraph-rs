@@ -75,7 +75,9 @@ fn owner_reconciles_while_idle_and_answers_client_requests() {
             node: "invalid".into(),
         });
         assert_eq!(invalid["ok"], false);
-        assert_eq!(invalid["error"], "invalid node id: invalid");
+        assert_eq!(invalid["error"]["message"], "invalid node id: invalid");
+        assert_eq!(invalid["error"]["requestId"], 8);
+        assert_eq!(invalid["error"]["code"], "backend");
         let snapshot = ask(UiRequest::GetSnapshot { id: 9 });
         assert_eq!(snapshot["ok"], true);
         assert_eq!(snapshot["id"], 9);
@@ -192,7 +194,8 @@ fn cancelled_effect_replies_only_to_its_request_and_leaves_no_node() {
     let response = finish_demo_effect(&mut state, true);
     assert_eq!(response["id"], 3);
     assert_eq!(response["ok"], false);
-    assert_eq!(response["error"], "effect creation cancelled");
+    assert_eq!(response["error"]["message"], "effect creation cancelled");
+    assert_eq!(response["error"]["requestId"], 3);
     assert!(response.get("snapshot").is_none());
     assert!(state.snapshot().effect_instances.is_empty());
 }

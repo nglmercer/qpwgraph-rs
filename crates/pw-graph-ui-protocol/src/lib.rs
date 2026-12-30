@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 
 pub const UI_PROTOCOL_VERSION: u32 = 1;
 
+mod messages;
+pub use messages::{ErrorCode, ServerMessage, Success};
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiCapabilities {

@@ -1,12 +1,30 @@
 //! Socket workers own the network I/O and send only owned messages to the service.
 
-use pw_graph_ui_protocol::{UiRequest, UI_PROTOCOL_VERSION};
-use serde_json::json;
+use pw_graph_ui_protocol::{ErrorCode, ServerMessage, UiRequest};
 use std::io::ErrorKind;
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::time::Duration;
 use tungstenite::{Message, WebSocket};
+
+pub(crate) fn encode(message: ServerMessage<'_>) -> String {
+    serde_json::to_string(&message).expect("server messages contain JSON-compatible fields")
+}
+
+fn decode_request(text: &str) -> Result<UiRequest, String> {
+    serde_json::from_str(text).map_err(|error| {
+        // Recover the correlation ID even if the command or its payload is invalid.
+        let id = serde_json::from_str::<serde_json::Value>(text)
+            .ok()
+            .and_then(|value| value["id"].as_u64())
+            .unwrap_or_default();
+        encode(ServerMessage::failure(
+            id,
+            ErrorCode::InvalidRequest,
+            &format!("invalid request: {error}"),
+        ))
+    })
+}
 
 pub(crate) enum ServiceCommand {
     Subscribe(Sender<String>),
@@ -53,12 +71,7 @@ fn handle_client(stream: TcpStream, commands: Sender<ServiceCommand>, backend_na
         return;
     }
 
-    let hello = json!({
-        "type": "hello",
-        "protocolVersion": UI_PROTOCOL_VERSION,
-        "backend": backend_name,
-    })
-    .to_string();
+    let hello = encode(ServerMessage::hello(&backend_name));
     if !send(&mut socket, hello) {
         return;
     }
@@ -88,19 +101,12 @@ fn handle_client(stream: TcpStream, commands: Sender<ServiceCommand>, backend_na
         let Message::Text(text) = message else {
             continue;
         };
-        let request = match serde_json::from_str::<UiRequest>(&text) {
+        let request = match decode_request(&text) {
             Ok(request) => request,
             Err(error) => {
-                send(
-                    &mut socket,
-                    json!({
-                        "type": "response",
-                        "id": 0,
-                        "ok": false,
-                        "error": format!("invalid request: {error}"),
-                    })
-                    .to_string(),
-                );
+                if !send(&mut socket, error) {
+                    break;
+                }
                 continue;
             }
         };
@@ -142,6 +148,23 @@ fn drain_outgoing(socket: &mut WebSocket<TcpStream>, incoming: &Receiver<String>
             }
             Err(TryRecvError::Empty) => return true,
             Err(TryRecvError::Disconnected) => return false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_request_preserves_any_recoverable_id() {
+        for (text, id) in [(r#"{"id":42,"type":"moveNode"}"#, 42), ("{", 0)] {
+            let reply = decode_request(text).unwrap_err();
+            let message: serde_json::Value = serde_json::from_str(&reply).unwrap();
+            assert_eq!(message["id"], id);
+            assert_eq!(message["ok"], false);
+            assert_eq!(message["error"]["requestId"], id);
+            assert_eq!(message["error"]["code"], "invalid_request");
         }
     }
 }

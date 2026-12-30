@@ -19,8 +19,8 @@ export interface UiAudioState {
   muteReadable: boolean
   muteWritable: boolean
   volumeMax: number
-  meterRms?: number
-  meterPeak?: number
+  meterRms: number
+  meterPeak: number
 }
 
 export interface UiPort {
@@ -28,7 +28,7 @@ export interface UiPort {
   nodeId: string
   name: string
   channel: string | null
-  direction: "Source" | "Sink" | string
+  direction: string
   portType: string
   color: string
 }
@@ -41,11 +41,11 @@ export interface UiNode {
   x: number
   y: number
   iconName: string | null
-  iconDataUrl?: string | null
-  applicationName?: string | null
-  processBinary?: string | null
-  processId?: number | null
-  collapsed?: boolean
+  iconDataUrl?: string
+  applicationName?: string
+  processBinary?: string
+  processId?: number
+  collapsed: boolean
   customName?: string
   customColor?: string
   audio: UiAudioState
@@ -84,8 +84,8 @@ export interface UiEffectInstance {
   parameters: Record<string, number>
   lifecycle: string
   health: string
-  error?: string | null
-  diagnostics?: string | null
+  error?: string
+  diagnostics?: string
 }
 
 export interface UiRecoveredRecording {
@@ -108,9 +108,9 @@ export interface UiRecorder {
   droppedFrames: number
   framesWritten: number
   fileBytes: number
-  temporaryPath?: string | null
-  finalPath?: string | null
-  error?: string | null
+  temporaryPath?: string
+  finalPath?: string
+  error?: string
 }
 
 export interface UiPatchbayRule {
@@ -121,8 +121,8 @@ export interface UiPatchbayRule {
   inputPort: string
   pinned: boolean
   status: string
-  statusKey?: string
-  detail?: string
+  statusKey: string
+  detail: string
 }
 
 export interface UiPatchbayReconcile {
@@ -157,7 +157,7 @@ export interface UiSettings {
   recordingSaveMode: string
   recordingFilenameTemplate: string
   recordingFormat: string
-  recordingDir?: string | null
+  recordingDir?: string
 }
 
 export interface UiVideoFilter {
@@ -167,20 +167,20 @@ export interface UiVideoFilter {
   enabled: boolean
   state: string
   previewState: string
-  summary?: string | null
+  summary?: string
 }
 
 export interface UiScreenCastStatus {
   state: string
-  nodeId?: string | null
-  source?: string | null
-  error?: string | null
+  nodeId?: string
+  source?: string
+  error?: string
 }
 
 export interface UiVirtualDisplayStatus {
-  supported?: boolean | null
+  supported?: boolean
   active: boolean
-  error?: string | null
+  error?: string
 }
 
 
@@ -204,11 +204,11 @@ export interface UiRelaySession {
   trusted: boolean
   transport: string
   link: string
-  localAddress?: string | null
+  localAddress?: string
   remoteAddress: string
   controlState: string
   audioChannelState: string
-  mode?: string | null
+  mode?: string
   level: number
 }
 
@@ -239,7 +239,7 @@ export interface UiRelayEndpoint {
 
 export interface UiRelayPlaybackStatus {
   state: string
-  sinkName?: string | null
+  sinkName?: string
   gain: number
   muted: boolean
   enabled: boolean
@@ -255,7 +255,7 @@ export interface UiRelayPlaybackStatus {
 export interface UiRelayConnectionAttempt {
   target: string
   session: string
-  peerId?: string | null
+  peerId?: string
   trusted: boolean
 }
 
@@ -279,8 +279,8 @@ export interface UiRelayStatus {
   devicesActive: boolean
   discoveryActive: boolean
   hostActive: boolean
-  hostPort?: number | null
-  hostAddress?: string | null
+  hostPort?: number
+  hostAddress?: string
   deviceName: string
   autoConnectTrusted: boolean
   clientTarget: string
@@ -289,21 +289,21 @@ export interface UiRelayStatus {
   transport: string
   mode: string
   hostPin?: string
-  qrPayload?: string | null
-  qrImageDataUrl?: string | null
+  qrPayload?: string
+  qrImageDataUrl?: string
   localLinks: UiRelayLocalLink[]
   peers: UiRelayPeer[]
   sessions: UiRelaySession[]
   trustedPeers: UiRelayTrustedPeer[]
-  pendingEnrollment?: UiRelayEnrollment | null
+  pendingEnrollment?: UiRelayEnrollment
   sendSource: string
   receiveSink: string
   sendSources: UiRelayEndpoint[]
   receiveSinks: UiRelayEndpoint[]
   playback: UiRelayPlaybackStatus
-  connecting?: UiRelayConnectionAttempt | null
-  reconnectPending?: UiRelayReconnectPending | null
-  directionSwitch?: UiRelayDirectionSwitch | null
+  connecting?: UiRelayConnectionAttempt
+  reconnectPending?: UiRelayReconnectPending
+  directionSwitch?: UiRelayDirectionSwitch
 }
 
 export interface UiSnapshot {
@@ -316,11 +316,11 @@ export interface UiSnapshot {
   effectInstances: UiEffectInstance[]
   recorders: UiRecorder[]
   patchbayActivated: boolean
-  patchbayPath?: string | null
-  patchbayActiveProfile?: string
-  patchbayProfiles?: string[]
-  patchbayRecentPaths?: string[]
-  patchbayReconcile?: UiPatchbayReconcile
+  patchbayPath?: string
+  patchbayActiveProfile: string
+  patchbayProfiles: string[]
+  patchbayRecentPaths: string[]
+  patchbayReconcile: UiPatchbayReconcile
   patchbayRules: UiPatchbayRule[]
   videoFilters: UiVideoFilter[]
   screenCast: UiScreenCastStatus
@@ -330,18 +330,6 @@ export interface UiSnapshot {
   relay: UiRelayStatus
 }
 
-type ResponseMessage = {
-  type: "response"
-  id: number
-  ok: boolean
-  error?: string
-  snapshot?: UiSnapshot
-}
-
-type SnapshotEvent = {
-  type: "event"
-  event: "snapshot"
-  snapshot: UiSnapshot
-}
-
-export type ServerMessage = ResponseMessage | SnapshotEvent | { type: "hello"; protocolVersion: number }
+export type { UiCommand, UiRequest, Payload } from "./requests"
+export { PROTOCOL_VERSION } from "./protocol"
+export type { ServerMessage, ResponseMessage, UiRequestError, UiPreview } from "./protocol"

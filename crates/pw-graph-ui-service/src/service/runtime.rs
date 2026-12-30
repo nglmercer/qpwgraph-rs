@@ -3,12 +3,11 @@
 use crate::service::relay::events::{poll_relay_usb_hotplug, relay_events_pending};
 use crate::service::requests::{process_request, Reply};
 use crate::service::ServiceState;
-use crate::socket::ServiceCommand;
+use crate::socket::{encode, ServiceCommand};
 use pw_graph_app_core::ApplicationDriver;
 use pw_graph_backend::{EffectEvent, EffectTicket};
 use pw_graph_core::{Graph, NodeId};
-use pw_graph_ui_protocol::{UiRequest, UiSnapshot};
-use serde_json::json;
+use pw_graph_ui_protocol::{ErrorCode, ServerMessage, Success, UiRequest, UiSnapshot};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
@@ -57,34 +56,38 @@ pub(super) fn respond(
         Ok(Reply::Snapshot) => {
             let snapshot = state.snapshot();
             state.last_snapshot_fingerprint = Some(snapshot_fingerprint(state.backend.driver()));
-            send_success(id, reply, "snapshot", &snapshot);
+            send_success(id, reply, Success::Snapshot(&snapshot));
             broadcast_snapshot(peers, &snapshot);
         }
-        Ok(Reply::Diagnostics(report)) => send_success(id, reply, "diagnostics", report),
+        Ok(Reply::Diagnostics(report)) => send_success(id, reply, Success::Diagnostics(&report)),
         Ok(Reply::Preview { image, status }) => {
             send_success(
                 id,
                 reply,
-                "preview",
-                json!({"image": image, "status": status}),
+                Success::Preview {
+                    image: image.as_deref(),
+                    status: &status,
+                },
             );
         }
         Err(error) => send_failure(id, reply, &error),
     }
 }
 
-fn send_success(id: u64, reply: Sender<String>, field: &str, value: impl serde::Serialize) {
-    let response = json!({"type": "response", "id": id, "ok": true, (field): value});
-    let _ = reply.send(response.to_string());
+fn send_success(id: u64, reply: Sender<String>, payload: Success<'_>) {
+    let _ = reply.send(encode(ServerMessage::success(id, payload)));
 }
 
 fn send_failure(id: u64, reply: Sender<String>, error: &str) {
-    let response = json!({"type": "response", "id": id, "ok": false, "error": error});
-    let _ = reply.send(response.to_string());
+    let _ = reply.send(encode(ServerMessage::failure(
+        id,
+        ErrorCode::Backend,
+        error,
+    )));
 }
 
 fn broadcast_snapshot(peers: &mut Peers, snapshot: &UiSnapshot) {
-    let text = json!({"type": "event", "event": "snapshot", "snapshot": snapshot}).to_string();
+    let text = encode(ServerMessage::snapshot_event(snapshot));
     peers.retain(|peer| peer.send(text.clone()).is_ok());
 }
 
@@ -204,7 +207,7 @@ pub(super) fn refresh(state: &mut ServiceState, peers: &mut Peers, pending: &mut
 
         let snapshot = state.snapshot();
         for (id, reply) in ready {
-            send_success(id, reply, "snapshot", &snapshot);
+            send_success(id, reply, Success::Snapshot(&snapshot));
         }
         broadcast_snapshot(peers, &snapshot);
     }
