@@ -119,7 +119,6 @@ async function loadPatchbayFrom() {
 }
 
 function setPatchbayActivated(activated: boolean) {
-  app.patchbayActivated = activated
   void graph.setPatchbayActivated(activated)
 }
 function scaleInput(event: Event, key: "uiTextScale" | "panelTextScale" | "nodeTextScale") {
@@ -142,7 +141,7 @@ function scaleInput(event: Event, key: "uiTextScale" | "panelTextScale" | "nodeT
         <div v-if="app.preferencesTab === 0" class="space-y-3">
           <section class="rounded border border-[#42505e] bg-[#252e38] p-2">
             <h3 class="px-2 py-1 text-[13px] font-semibold text-[#eef3f7]">{{ app.t("inspector.configuration") }}</h3>
-            <SelectRow v-model="app.languageIndex" :label="app.t('language.label')" :description="app.t('help.language')" :options="[app.t('language.english'), app.t('language.spanish'), app.t('language.french')]" @update="app.languageIndex = $event" />
+            <SelectRow v-model="app.languageIndex" :label="app.t('language.label')" :description="app.t('help.language')" :options="[app.t('language.english'), app.t('language.spanish'), app.t('language.french')]" />
             <div class="mt-2 flex items-center justify-between rounded bg-[#1d242c] p-2">
               <div class="min-w-0 text-[10px] text-[#8798a7]">{{ app.t("help.configuration") }}</div>
               <AppButton compact @click="app.action('save-config')">{{ app.t("inspector.save_configuration") }}</AppButton>
@@ -150,21 +149,21 @@ function scaleInput(event: Event, key: "uiTextScale" | "panelTextScale" | "nodeT
           </section>
           <section class="rounded border border-[#42505e] bg-[#252e38] p-2">
             <h3 class="px-2 py-1 text-[13px] font-semibold text-[#eef3f7]">{{ app.t("inspector.interface") }}</h3>
-            <ToggleRow v-model="app.showCommonActions" :label="app.t('inspector.toolbar_visible')" :description="app.t('help.toolbar_visible')" @update="app.showCommonActions = $event" />
-            <ToggleRow v-model="app.showStatusbar" :label="app.t('inspector.statusbar_visible')" :description="app.t('help.statusbar_visible')" @update="app.showStatusbar = $event" />
-            <ToggleRow v-model="app.showPatchbayToolbar" :label="app.t('inspector.patchbay_toolbar_visible')" :description="app.t('help.patchbay_toolbar_visible')" @update="app.showPatchbayToolbar = $event" />
-            <ToggleRow v-model="app.repelOverlaps" :label="app.t('inspector.repel_overlaps')" :description="app.t('help.repel_overlaps')" @update="app.repelOverlaps = $event" />
-            <ToggleRow v-model="app.connectThrough" :label="app.t('inspector.connect_through')" :description="app.t('help.connect_through')" @update="app.connectThrough = $event" />
-            <ToggleRow v-model="app.thumbnailView" :label="app.t('inspector.thumbnail_view')" :description="app.t('help.thumbnail_view')" @update="app.thumbnailView = $event" />
+            <ToggleRow v-model="app.showCommonActions" :label="app.t('inspector.toolbar_visible')" :description="app.t('help.toolbar_visible')" />
+            <ToggleRow v-model="app.showStatusbar" :label="app.t('inspector.statusbar_visible')" :description="app.t('help.statusbar_visible')" />
+            <ToggleRow v-model="app.showPatchbayToolbar" :label="app.t('inspector.patchbay_toolbar_visible')" :description="app.t('help.patchbay_toolbar_visible')" />
+            <ToggleRow v-model="app.repelOverlaps" :label="app.t('inspector.repel_overlaps')" :description="app.t('help.repel_overlaps')" />
+            <ToggleRow v-model="app.connectThrough" :label="app.t('inspector.connect_through')" :description="app.t('help.connect_through')" />
+            <ToggleRow v-model="app.thumbnailView" :label="app.t('inspector.thumbnail_view')" :description="app.t('help.thumbnail_view')" />
           </section>
           <section class="rounded border border-[#42505e] bg-[#252e38] p-2">
             <h3 class="px-2 py-1 text-[13px] font-semibold text-[#eef3f7]">{{ app.t("inspector.audio_metering") }}</h3>
-            <SelectRow v-model="app.meterPolicyIndex" :label="app.t('inspector.audio_metering_policy')" :description="app.t('help.audio_metering_policy')" :options="[app.t('meters.off'), app.t('meters.on_demand'), app.t('meters.always')]" @update="app.meterPolicyIndex = $event" />
+            <SelectRow v-model="app.meterPolicyIndex" :label="app.t('inspector.audio_metering_policy')" :description="app.t('help.audio_metering_policy')" :options="[app.t('meters.off'), app.t('meters.on_demand'), app.t('meters.always')]" />
             <div class="m-2 rounded border border-[#3f4c59] bg-[#1d242c] p-2 text-[10px] text-[#93a4b1]">{{ app.meterPolicyIndex === 0 ? app.t("meters.off_hint") : app.meterPolicyIndex === 1 ? app.t("meters.on_demand_hint") : app.t("meters.always_hint") }}</div>
           </section>
           <section class="rounded border border-[#42505e] bg-[#252e38] p-2">
             <h3 class="px-2 py-1 text-[13px] font-semibold text-[#eef3f7]">{{ app.t("recorder.settings") }}</h3>
-            <SelectRow v-model="app.recordingSaveModeIndex" :label="app.t('recorder.save_mode')" :description="app.t('recorder.save_mode_help')" :options="[app.t('recorder.ask_on_stop'), app.t('recorder.auto_save')]" @update="app.recordingSaveModeIndex = $event" />
+            <SelectRow v-model="app.recordingSaveModeIndex" :label="app.t('recorder.save_mode')" :description="app.t('recorder.save_mode_help')" :options="[app.t('recorder.ask_on_stop'), app.t('recorder.auto_save')]" />
             <div class="m-2 flex items-center justify-between rounded bg-[#1d242c] p-2">
               <span class="text-[10px] text-[#8798a7]">{{ app.recordingDirectory || app.t("recorder.default_folder") }}</span>
               <AppButton compact @click="chooseRecordingDirectory()">{{ app.t("recorder.choose_folder") }}</AppButton>
@@ -188,10 +187,10 @@ function scaleInput(event: Event, key: "uiTextScale" | "panelTextScale" | "nodeT
         <div v-else class="space-y-3">
           <section v-if="editingRule === -2" class="rounded border border-[#42505e] bg-[#252e38] p-2">
             <h3 class="px-2 py-1 text-[13px] font-semibold text-[#eef3f7]">{{ app.t("inspector.patchbay_options") }}</h3>
-            <ToggleRow v-model="app.patchbayExclusive" :label="app.t('inspector.exclusive')" :description="app.t('help.exclusive')" @update="app.patchbayExclusive = $event" />
-            <ToggleRow v-model="app.patchbayAutoDisconnect" :label="app.t('inspector.auto_disconnect')" :description="app.t('help.auto_disconnect')" @update="app.patchbayAutoDisconnect = $event" />
-            <ToggleRow v-model="app.patchbayAutoPin" :label="app.t('inspector.auto_pin')" :description="app.t('help.auto_pin')" @update="app.patchbayAutoPin = $event" />
-            <ToggleRow :model-value="graph.snapshot.patchbayActivated" :label="app.t('inspector.patchbay_activated')" :description="app.t('help.patchbay_activated')" @update="setPatchbayActivated" />
+            <ToggleRow v-model="app.patchbayExclusive" :label="app.t('inspector.exclusive')" :description="app.t('help.exclusive')" />
+            <ToggleRow v-model="app.patchbayAutoDisconnect" :label="app.t('inspector.auto_disconnect')" :description="app.t('help.auto_disconnect')" />
+            <ToggleRow v-model="app.patchbayAutoPin" :label="app.t('inspector.auto_pin')" :description="app.t('help.auto_pin')" />
+            <ToggleRow :model-value="graph.snapshot.patchbayActivated" :label="app.t('inspector.patchbay_activated')" :description="app.t('help.patchbay_activated')" @update:model-value="setPatchbayActivated" />
             <div class="flex justify-end p-2"><AppButton compact @click="app.open('patchbayDiagnostics')">{{ app.t("inspector.patchbay_debug") }}</AppButton></div>
           </section>
           <section v-if="editingRule === -2" class="rounded border border-[#42505e] bg-[#252e38] p-2">

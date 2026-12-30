@@ -93,6 +93,7 @@
   "relay.pin_regenerated": "Nouveau PIN: {pin}",
   "relay.playback_endpoint": "Destination de lecture",
   "relay.port": "Port de contrôle",
+  "relay.invalid_port": "Saisissez un nombre entier entre 0 et 65535.",
   "relay.port_help": "Port TCP ; la valeur par défaut détectable est 48123. Un 0 explicite choisit un port éphémère que le sondage USB ne peut pas trouver.",
   "relay.qr_hint": "Scannez avec l’application Android pour remplir l’adresse et le PIN automatiquement.",
   "relay.qr_no_link": "Aucune liaison IPv4 locale détectée ; le QR apparaîtra dès qu’une liaison sera disponible.",

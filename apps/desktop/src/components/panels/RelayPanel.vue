@@ -11,6 +11,7 @@ const relay = computed(() => graph.snapshot.relay)
 const deviceName = ref(relay.value.deviceName || "qpwgraph-rs")
 const hostPin = ref(relay.value.hostPin || "")
 const hostPort = ref(String(relay.value.hostPort ?? 48123))
+const validHostPort = computed(() => /^\d+$/.test(hostPort.value.trim()) && Number(hostPort.value) <= 65535)
 const target = ref(relay.value.clientTarget || "")
 const clientPin = ref("")
 const autoConnectTrusted = ref(relay.value.autoConnectTrusted)
@@ -73,10 +74,11 @@ function numberValue(event: Event) {
 }
 
 function startHost() {
+  if (!validHostPort.value) return
   void run(() => graph.startRelayHost({
     deviceName: deviceName.value,
     pin: hostPin.value,
-    port: Number(hostPort.value) || 0,
+    port: Number(hostPort.value),
     codec: codec.value,
     frameMs: Number(frameMs.value) || 10,
     transport: transport.value,
@@ -206,15 +208,19 @@ function updatePlaybackGain(event: Event) {
           </label>
           <div class="grid grid-cols-2 gap-3">
             <label><span class="mb-1 block text-[10px] text-[#8798a7]">{{ app.t("relay.pin") }}</span><input v-model="hostPin" :disabled="relay.hostActive" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3]" :placeholder="app.t('relay.pin_generated_placeholder')" /></label>
-            <label><span class="mb-1 block text-[10px] text-[#8798a7]">{{ app.t("relay.port") }}</span><input v-model="hostPort" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3]" /></label>
+            <label>
+              <span class="mb-1 block text-[10px] text-[#8798a7]">{{ app.t("relay.port") }}</span>
+              <input v-model="hostPort" inputmode="numeric" :disabled="relay.hostActive" :aria-invalid="!validHostPort" :aria-describedby="validHostPort ? undefined : 'relay-host-port-error'" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-3 text-[12px] text-[#e8eef3]" />
+              <span v-if="!validHostPort" id="relay-host-port-error" class="mt-1 block text-[10px] text-[#ff8888]">{{ app.t("relay.invalid_port") }}</span>
+            </label>
           </div>
           <div class="rounded border border-[#3d4a58] bg-[#1d252e] p-2">
             <div class="mb-2 flex items-center justify-between text-[11px] text-[#aebdca]">
               <span>{{ app.t("relay.local_playback_state", { state: playbackStateLabel(relay.playback.state) }) }}</span>
               <span>{{ relay.playback.sinkName || app.t("relay.default_output") }}</span>
             </div>
-            <ToggleRow :model-value="relay.playback.enabled" :label="app.t('relay.playback_enabled')" :description="app.t('relay.playback_enabled_help')" @update="run(() => graph.setRelayPlaybackEnabled($event))" />
-            <ToggleRow :model-value="relay.playback.muted" :label="app.t('relay.playback_muted')" :description="app.t('relay.playback_muted_help')" @update="run(() => graph.setRelayPlaybackMuted($event))" />
+            <ToggleRow :model-value="relay.playback.enabled" :label="app.t('relay.playback_enabled')" :description="app.t('relay.playback_enabled_help')" @update:model-value="run(() => graph.setRelayPlaybackEnabled($event))" />
+            <ToggleRow :model-value="relay.playback.muted" :label="app.t('relay.playback_muted')" :description="app.t('relay.playback_muted_help')" @update:model-value="run(() => graph.setRelayPlaybackMuted($event))" />
             <label class="mt-2 block px-2">
               <span class="mb-1 flex justify-between text-[10px] text-[#8798a7]"><span>{{ app.t("relay.playback_gain") }}</span><span>{{ Math.round(relay.playback.gain * 100) }}%</span></span>
               <input type="range" min="0" max="2" step="0.01" :value="relay.playback.gain" :disabled="!canUseRelay || busy" class="w-full accent-[#68a8d5]" @change="updatePlaybackGain" />
@@ -227,7 +233,7 @@ function updatePlaybackGain(event: Event) {
           <div class="flex justify-end gap-2 pt-1">
             <AppButton :enabled="Boolean(relay.qrPayload)" @click="app.open('qr')">{{ app.t("relay.show_qr") }}</AppButton>
             <AppButton v-if="relay.hostActive" :enabled="graph.connected && !busy && !directionSwitching" @click="run(() => graph.stopRelayHost())">{{ app.t("relay.stop_host") }}</AppButton>
-            <AppButton v-else selected :enabled="graph.connected && !busy && !directionSwitching" @click="startHost">{{ app.t("relay.start_host") }}</AppButton>
+            <AppButton v-else selected :enabled="graph.connected && !busy && !directionSwitching && validHostPort" @click="startHost">{{ app.t("relay.start_host") }}</AppButton>
           </div>
           <div class="text-[10px] leading-4" :class="relay.hostActive ? 'text-[#9bd9b3]' : 'text-[#8798a7]'">
             {{ relay.hostActive ? app.t("relay.listening_with_pin", { address: relay.hostAddress ?? "0.0.0.0", port: relay.hostPort ?? 48123, pin: relay.hostPin ?? "" }) : app.t("relay.host_stopped") }}
@@ -243,7 +249,7 @@ function updatePlaybackGain(event: Event) {
           <label><span class="mb-1 block text-[10px] text-[#8798a7]">{{ app.t("relay.transport") }}</span><select v-model="transport" class="h-9 w-full rounded border border-[#455464] bg-[#1b222a] px-2 text-[12px] text-[#e8eef3]"><option value="auto">{{ app.t("relay.transport_auto") }}</option><option value="usb">USB</option><option value="wifi">{{ app.t("relay.transport_wifi") }}</option><option value="bluetooth">{{ app.t("relay.transport_bluetooth_pan") }}</option><option value="lan">{{ app.t("relay.transport_lan") }}</option><option value="adb">{{ app.t("relay.transport_adb") }}</option></select></label>
         </div>
         <div class="mt-3">
-          <ToggleRow v-model="autoConnectTrusted" :label="app.t('relay.auto_connect_trusted')" :description="app.t('relay.auto_connect_trusted_help')" @update="autoConnectTrusted = $event" />
+          <ToggleRow v-model="autoConnectTrusted" :label="app.t('relay.auto_connect_trusted')" :description="app.t('relay.auto_connect_trusted_help')" />
         </div>
         <div class="mt-3 rounded border border-[#3d4a58] bg-[#1d252e] p-3 text-[10px] leading-5 text-[#8798a7]">
           {{ app.t("relay.advanced_help") }}

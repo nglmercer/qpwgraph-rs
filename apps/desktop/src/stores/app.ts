@@ -9,6 +9,8 @@ type HistoryEntry = {
   redo: () => void | Promise<void>
 }
 
+type NodePosition = { id: string; x: number; y: number }
+
 export type DialogName =
   | "preferences"
   | "history"
@@ -41,18 +43,16 @@ export const useAppStore = defineStore("app", {
     patchbayExclusive: false,
     patchbayAutoDisconnect: false,
     patchbayAutoPin: false,
-    patchbayActivated: false,
     preferencesTab: 0,
     languageIndex: 0,
     meterPolicyIndex: 1,
     recordingSaveModeIndex: 0,
     recordingDirectory: "",
+    recordingFormat: "wav-f32",
     uiTextScale: 1.1,
     panelTextScale: 1.2,
     nodeTextScale: 1.15,
     profileName: "default",
-    profileIndex: 0,
-    rules: [] as Array<{ outputNode: string; outputPort: string; inputNode: string; inputPort: string; pinned: boolean; status: string }>,
     openDialog: null as DialogName | null,
     showRelay: false,
     relayTab: 0,
@@ -136,27 +136,48 @@ export const useAppStore = defineStore("app", {
         this.notify(error instanceof Error ? error.message : String(error), true)
       }
     },
-    arrange() {
+    async recordNodeMoves(before: NodePosition[], after: NodePosition[], describe: (count: number) => string) {
       const graph = useGraphStore()
-      const before = new Map(graph.snapshot.nodes.map((node) => [node.id, { x: node.x, y: node.y }]))
-      const positions = computeArrangedPositions(graph.snapshot.nodes, graph.snapshot.links, this.sortType, this.sortOrder)
-      const after = new Map<string, { x: number; y: number }>()
-      for (const node of graph.snapshot.nodes) {
-        const position = positions.get(node.id)
-        if (!position) continue
-        after.set(node.id, position)
-        void graph.moveNode(node.id, position.x, position.y)
+      const move = ({ id, x, y }: NodePosition) => graph.moveNode(id, x, y)
+      const results = await Promise.all(after.map(move))
+      const confirmed = after.filter((_, index) => results[index])
+      if (confirmed.length) {
+        const ids = new Set(confirmed.map(({ id }) => id))
+        const replay = async (positions: NodePosition[]) => {
+          const applied = await Promise.all(positions.map(move))
+          if (applied.includes(false)) throw new Error(graph.status)
+        }
+        this.pushHistory({
+          description: describe(confirmed.length),
+          undo: () => replay(before.filter(({ id }) => ids.has(id))),
+          redo: () => replay(confirmed),
+        })
       }
+      return confirmed.length
+    },
+    async arrange() {
+      const graph = useGraphStore()
+      const before = graph.nodes.map(({ id, x, y }) => ({ id, x, y }))
+      const positions = computeArrangedPositions(graph.nodes, graph.links, this.sortType, this.sortOrder)
+      const after = [...positions].map(([id, position]) => ({ id, ...position }))
+      const count = await this.recordNodeMoves(before, after, (count) => this.t("history.arrange_graph", { count }))
+      if (count === after.length) this.notify(this.t("status.arranged", { count }))
+    },
+    async deleteSelectedLink() {
+      const graph = useGraphStore()
+      const selected = graph.links.find((link) => link.id === graph.selectedLinkId)
+      if (!selected || !await graph.disconnectLink(selected.id)) return
+      const { outputPort, inputPort } = selected
       this.pushHistory({
-        description: this.t("history.arrange_graph", { count: after.size }),
-        undo: () => {
-          for (const [node, position] of before) void graph.moveNode(node, position.x, position.y)
+        description: this.t("history.disconnect_ports"),
+        undo: async () => {
+          if (!await graph.connectPorts(outputPort, inputPort)) throw new Error(graph.status)
         },
-        redo: () => {
-          for (const [node, position] of after) void graph.moveNode(node, position.x, position.y)
+        redo: async () => {
+          const link = graph.links.find((link) => link.outputPort === outputPort && link.inputPort === inputPort)
+          if (link && !await graph.disconnectLink(link.id)) throw new Error(graph.status)
         },
       })
-      this.notify(this.t("status.arranged", { count: after.size }))
     },
     refresh() {
       const graph = useGraphStore()
@@ -215,6 +236,8 @@ export const useAppStore = defineStore("app", {
       this.meterPolicyIndex = settings.audioMeters === "off" ? 0 : settings.audioMeters === "always" ? 2 : 1
       this.recordingSaveModeIndex = settings.recordingSaveMode === "auto-save" ? 1 : 0
       this.recordingDirectory = settings.recordingDir ?? ""
+      this.recordingFormat = settings.recordingFormat ?? "wav-f32"
+      this.searchText = settings.graphSearch ?? ""
       this.uiTextScale = settings.uiTextScale || 1.1
       this.panelTextScale = settings.panelTextScale || 1.2
       this.nodeTextScale = settings.nodeTextScale || 1.15
@@ -260,7 +283,7 @@ export const useAppStore = defineStore("app", {
         patchbayExclusive: this.patchbayExclusive,
         recordingSaveMode: this.recordingSaveModeIndex === 1 ? "auto-save" : "ask-on-stop",
         recordingFilenameTemplate: graph.snapshot.settings?.recordingFilenameTemplate ?? "",
-        recordingFormat: graph.snapshot.settings?.recordingFormat ?? "FLAC · 48 kHz · source channels",
+        recordingFormat: this.recordingFormat,
         recordingDir: this.recordingDirectory || null,
       }
     },
@@ -306,7 +329,7 @@ export const useAppStore = defineStore("app", {
     action(name: string) {
       const graph = useGraphStore()
       switch (name) {
-        case "arrange": this.arrange(); break
+        case "arrange": void this.arrange(); break
         case "save-config": this.saveConfiguration(); break
         case "refresh": this.refresh(); break
         case "undo": void this.undo(); break
@@ -341,23 +364,7 @@ export const useAppStore = defineStore("app", {
         case "filter-midi": this.setFilter("midi"); break
         case "zoom-in": this.zoomAtCenter(1.1); break
         case "zoom-out": this.zoomAtCenter(1 / 1.1); break
-        case "delete-selection": {
-          const selected = graph.snapshot.links.find((link) => link.id === graph.selectedLinkId)
-          if (selected) {
-            const output = selected.outputPort
-            const input = selected.inputPort
-            this.pushHistory({
-              description: this.t("history.disconnect_ports"),
-              undo: async () => { await graph.connectPorts(output, input) },
-              redo: async () => {
-                const current = graph.snapshot.links.find((link) => link.outputPort === output && link.inputPort === input)
-                if (current) await graph.disconnectLink(current.id)
-              },
-            })
-          }
-          void graph.disconnectSelected()
-          break
-        }
+        case "delete-selection": void this.deleteSelectedLink(); break
         case "disconnect-all": void graph.disconnectAll(); break
         case "disconnect-node": {
           const node = [...graph.selectedNodeIds][0]

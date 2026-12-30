@@ -4,11 +4,11 @@ defineProps<{
   description?: string
   modelValue: boolean
 }>()
-const emit = defineEmits<{ update: [boolean] }>()
+const emit = defineEmits<{ "update:modelValue": [boolean] }>()
 </script>
 
 <template>
-  <button class="flex min-h-[42px] w-full items-center justify-between gap-4 rounded px-2 py-1.5 text-left hover:bg-[#29323c]" @click="emit('update', !modelValue)">
+  <button class="flex min-h-[42px] w-full items-center justify-between gap-4 rounded px-2 py-1.5 text-left hover:bg-[#29323c]" @click="emit('update:modelValue', !modelValue)">
     <span class="min-w-0">
       <span class="block text-[12px] text-[#e8eef3]">{{ label }}</span>
       <span v-if="description" class="mt-0.5 block text-[10px] leading-4 text-[#8798a7]">{{ description }}</span>

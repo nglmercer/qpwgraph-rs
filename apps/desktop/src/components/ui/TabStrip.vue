@@ -3,7 +3,7 @@ defineProps<{
   tabs: string[]
   modelValue: number
 }>()
-const emit = defineEmits<{ update: [number] }>()
+const emit = defineEmits<{ "update:modelValue": [number] }>()
 </script>
 
 <template>
@@ -13,7 +13,7 @@ const emit = defineEmits<{ update: [number] }>()
       :key="tab"
       class="h-8 rounded-t border border-b-0 px-3 text-[12px]"
       :class="index === modelValue ? 'border-[#617080] bg-[#29323c] text-[#f0f4f7]' : 'border-transparent text-[#8798a7] hover:text-[#aebdca]'"
-      @click="emit('update', index)"
+      @click="emit('update:modelValue', index)"
     >
       {{ tab }}
     </button>

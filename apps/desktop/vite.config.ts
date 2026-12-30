@@ -16,10 +16,7 @@ async function utilities(files: string[]) {
       const candidates = compiler.extractCandidates(source, path)
       compiler.updateSourceWithCandidates(path, source, path, candidates)
     }
-    const { css, diagnostics } = compiler.build()
-    for (const d of diagnostics)
-      if (d.severity === 'error') throw Error(d.source + ': ' + d.message)
-    return css
+    return compiler.build()
   } finally {
     compiler.free()
   }
@@ -39,7 +36,15 @@ function windrust(): Plugin {
         .filter((file) => file.endsWith('.vue'))
         .map((file) => resolve(src, file))
       for (const path of files) this.addWatchFile(path)
-      return utilities(files)
+      const { css, diagnostics } = await utilities(files)
+      const errors: string[] = []
+      for (const diagnostic of diagnostics) {
+        const message = diagnostic.source + ': ' + diagnostic.message
+        if (diagnostic.severity === 'error') errors.push(message)
+        else this.warn(message)
+      }
+      if (errors.length) this.error(errors.join('\n'))
+      return css
     },
     handleHotUpdate(ctx) {
       if (!ctx.file.endsWith('.vue')) return

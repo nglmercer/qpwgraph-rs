@@ -326,16 +326,7 @@ function endDrag() {
       const before = [...origins].filter(([id]) => store.nodeById(id))
         .map(([id, position]) => ({ id, ...position }))
       const after = before.map(({ id, x, y }) => ({ id, x: x + offset.x, y: y + offset.y }))
-      for (const moved of after) void store.moveNode(moved.id, moved.x, moved.y)
-      if (after.length) app.pushHistory({
-        description: after.length === 1 ? app.t("history.move_node") : app.t("history.move_nodes"),
-        undo: async () => {
-          for (const moved of before) await store.moveNode(moved.id, moved.x, moved.y)
-        },
-        redo: async () => {
-          for (const moved of after) await store.moveNode(moved.id, moved.x, moved.y)
-        },
-      })
+      void app.recordNodeMoves(before, after, (count) => app.t(count === 1 ? "history.move_node" : "history.move_nodes"))
     }
   }
   clearWindowDrag()

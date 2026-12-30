@@ -4,7 +4,6 @@ export const NODE_WIDTH = 244
 export const NODE_HEADER_HEIGHT = 42
 export const COLLAPSED_NODE_HEIGHT = 50
 export const THUMBNAIL_NODE_HEIGHT = 62
-export const HEADER_HEIGHT = 40
 export const BODY_TOP = 41
 export const AUDIO_BLOCK_HEIGHT = 45
 export const RECORDER_BLOCK_HEIGHT = 68
@@ -30,7 +29,8 @@ export function hasVideoPanel(node: UiNode) {
 }
 
 export function hasAudioPanel(node: UiNode) {
-  return node.ports.some((port) => port.portType === "Audio") && (node.audio.volumeReadable || node.audio.volumeWritable || node.audio.muteReadable || node.audio.muteWritable)
+  const audio = node.audio
+  return !!audio && node.ports.some((port) => port.portType === "Audio") && (audio.volumeReadable || audio.volumeWritable || audio.muteReadable || audio.muteWritable)
 }
 
 export function nodeHeight(node: UiNode, thumbnail = false, collapsed = false) {

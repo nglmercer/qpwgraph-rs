@@ -2,6 +2,7 @@ import { createPinia } from "pinia"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { mockSnapshot } from "@/bridge/mock"
 import type { UiSnapshot } from "@/bridge/types"
+import { useAppStore } from "./app"
 import { useGraphStore } from "./graph"
 
 // Adjacent ALSA namespace IDs that would be identical as JavaScript numbers.
@@ -24,11 +25,16 @@ class TestSocket {
   static OPEN = 1
   readyState = TestSocket.OPEN
   onopen!: () => void
+  onclose!: () => void
   onmessage!: (event: { data: string }) => void
   sent: Array<{ id: number; type: string; node?: string }> = []
 
   constructor() { socket = this }
   send(data: string) { this.sent.push(JSON.parse(data)) }
+  close() {
+    this.readyState = 3
+    this.onclose()
+  }
   emit(message: unknown) { this.onmessage({ data: JSON.stringify(message) }) }
   reply(result: UiSnapshot | string) {
     const id = this.sent.shift()!.id
@@ -40,10 +46,13 @@ class TestSocket {
 
 let socket: TestSocket
 let graph: ReturnType<typeof useGraphStore>
+let app: ReturnType<typeof useAppStore>
 
 beforeEach(() => {
   vi.stubGlobal("WebSocket", TestSocket)
-  graph = useGraphStore(createPinia())
+  const pinia = createPinia()
+  graph = useGraphStore(pinia)
+  app = useAppStore(pinia)
   graph.connectService("ws://example.invalid")
   socket.onopen()
   socket.reply(snapshot())
@@ -114,4 +123,52 @@ it("keeps the zoom anchor fixed at the pointer or viewport center and respects l
   expect([graph.panX, graph.panY, graph.zoom]).toEqual([-450, -475, 2.5])
   graph.zoomAt(0.01)
   expect(graph.zoom).toBe(0.35)
+})
+
+it("restores saved graph search and recording format", () => {
+  app.hydrateSettings({ ...graph.snapshot.settings, graphSearch: "MIDI", recordingFormat: "custom-format" })
+  expect(app.searchText).toBe("MIDI")
+  expect(app.settingsPayload()).toMatchObject({ graphSearch: "MIDI", recordingFormat: "custom-format" })
+})
+
+it("stores history only for moves confirmed by the service", async () => {
+  const before = graph.nodes.map(({ id, x, y }) => ({ id, x, y }))
+  const after = before.map((position) => ({ ...position, x: position.x + 100 }))
+  const record = app.recordNodeMoves(before, after, (count) => String(count))
+  expect(app.undoStack).toHaveLength(0)
+  socket.reply(snapshot(180))
+  socket.reply("move rejected")
+  await expect(record).resolves.toBe(1)
+  expect(app.undoStack.map(({ description }) => description)).toEqual(["1"])
+  expect(graph.nodes.map(({ x }) => x)).toEqual([180, 520])
+
+  const undo = app.undo()
+  expect(socket.sent.map(({ node }) => node)).toEqual([a])
+  socket.reply(snapshot())
+  await undo
+  expect(app.redoStack).toHaveLength(1)
+})
+
+it("keeps a rejected link deletion selected and out of history", async () => {
+  const linked = snapshot()
+  const output = linked.nodes.flatMap((node) => node.ports).find((port) => port.direction === "Source")!
+  const input = linked.nodes.flatMap((node) => node.ports).find((port) => port.direction === "Sink")!
+  linked.links = [{ id: "link", outputPort: output.id, inputPort: input.id, mutable: true }]
+  socket.publish(linked)
+  graph.selectedLinkId = linked.links[0].id
+  const deleteLink = app.deleteSelectedLink()
+  expect(app.undoStack).toHaveLength(0)
+  socket.reply("disconnect rejected")
+  await deleteLink
+  expect(graph.selectedLinkId).toBe(linked.links[0].id)
+  expect(app.undoStack).toHaveLength(0)
+})
+
+it("rolls back pending moves immediately when the socket closes", async () => {
+  const move = graph.moveNode(a, 200, 450)
+  socket.close()
+  await expect(move).resolves.toBe(false)
+  expect(graph.connected).toBe(false)
+  expect(graph.nodeById(a)).toMatchObject({ x: 80, y: 360 })
+  graph.disconnectService()
 })

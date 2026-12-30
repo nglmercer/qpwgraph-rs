@@ -3,9 +3,10 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "packageManager": "bun@1.5.0",
   "scripts": {
     "dev:web": "vite",
-    "build:web": "vite build",
+    "build:web": "vue-tsc --noEmit && vite build",
     "dev:native": "bun run build:web && cargo run -p pw-graph-app --",
     "dev:demo": "bun run build:web && cargo run -p pw-graph-app --no-default-features -- --demo",
     "build:native": "bun run build:web && cargo build -p pw-graph-app",

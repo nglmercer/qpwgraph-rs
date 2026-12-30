@@ -67,7 +67,10 @@ onMounted(() => {
   graph.connectService()
   window.addEventListener("keydown", onKeydown)
 })
-onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown))
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKeydown)
+  graph.disconnectService()
+})
 </script>
 
 <template>

@@ -10,7 +10,6 @@ const graph = useGraphStore()
 const tab = ref(0)
 const selectedDescriptorIndex = ref(0)
 const configuring = ref(false)
-const setupEnabled = ref(true)
 
 const videoCatalog = computed(() => [
   { id: "passthrough", name: app.t("video.name_passthrough") },
@@ -137,7 +136,6 @@ function selectTab(index: number) {
         <div v-else class="rounded-md border border-[#40505f] bg-[#29323c] p-3">
           <h3 class="text-[14px] font-semibold text-[#f0f4f7]">{{ app.t("effects.initial_settings") }}</h3>
           <p class="mt-1 text-[10px] text-[#aebdca]">{{ tab === 0 ? app.t("effects.initial_settings_backend_defaults") : app.t("effects.video_geometry_defaults") }}</p>
-          <label class="mt-3 flex items-center gap-2 text-[12px] text-[#e8eef3]"><input v-model="setupEnabled" type="checkbox" class="accent-[#62a8ff]" /> {{ app.t("effects.enabled") }}</label>
           <div v-if="tab === 0" v-for="parameter in setupParameters" :key="parameter.id" class="mt-3 flex h-9 items-center gap-3">
             <span class="w-40 truncate text-[10px] text-[#aebdca]">{{ parameter.name }}<template v-if="parameter.unit"> ({{ parameter.unit }})</template></span>
             <input type="range" class="min-w-20 flex-1 accent-[#62a8ff]" :min="parameter.minimum" :max="parameter.maximum" :value="parameter.default" disabled />

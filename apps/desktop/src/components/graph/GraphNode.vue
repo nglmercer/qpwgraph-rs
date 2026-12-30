@@ -37,7 +37,6 @@ const title = computed(() => app.customNodeNames.get(props.node.id) || props.nod
 const subtitle = computed(() => props.node.applicationName || props.node.processBinary || props.node.nodeType)
 const controlsVisible = computed(() => !props.compact && !app.isCollapsed(props.node.id))
 const recorder = computed(() => graph.recorderForNode(props.node.id))
-const videoFilter = computed(() => graph.videoFilterForNode(props.node.id))
 const audio = computed(() => props.node.audio ?? {
   volume: null,
   muted: null,

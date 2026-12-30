@@ -77,8 +77,11 @@ export const useGraphStore = defineStore("graph", {
       }
       client.connect(url)
     },
+    disconnectService() {
+      client.disconnect()
+    },
     async refresh() {
-      if (!this.connected) return
+      if (!this.connected) throw new Error("service is not connected")
       await client.request("getSnapshot", {})
     },
     async connectPorts(outputPort: string, inputPort: string) {
@@ -102,9 +105,9 @@ export const useGraphStore = defineStore("graph", {
         if (this.selectedLinkId === link) this.selectedLinkId = null
         return true
       }
-      if (this.selectedLinkId === link) this.selectedLinkId = null
       try {
         await client.request("disconnect", { link })
+        if (this.selectedLinkId === link) this.selectedLinkId = null
         return true
       } catch (error) {
         this.status = error instanceof Error ? error.message : String(error)
@@ -128,16 +131,18 @@ export const useGraphStore = defineStore("graph", {
     },
     async moveNode(node: string, x: number, y: number) {
       const target = this.nodeById(node)
-      if (!target) return
+      if (!target) return false
       const confirmed = this.pendingMoves.get(node)?.confirmed ?? { x: target.x, y: target.y }
       const move = { position: { x, y }, confirmed }
       Object.assign(target, move.position)
-      if (!this.connected) return
+      if (!this.connected) return true
       this.pendingMoves.set(node, move)
       try {
         await client.request("moveNode", { node, x, y })
+        return true
       } catch (error) {
         this.status = error instanceof Error ? error.message : String(error)
+        return false
       } finally {
         // GraphClient delivers the service snapshot before resolving. On
         // rejection the last confirmed position is the rollback target.
@@ -315,7 +320,7 @@ export const useGraphStore = defineStore("graph", {
       return client.request<{ preview?: { image?: string | null; status?: string } }>("getVideoPreview", { target })
     },
     async startScreenCast(source: "monitor" | "window" | "virtual") {
-      if (!this.connected) return
+      if (!this.connected) throw new Error("service is not connected")
       await client.request("startScreenCast", { source })
     },
     async stopScreenCast() {
@@ -323,11 +328,11 @@ export const useGraphStore = defineStore("graph", {
       await client.request("stopScreenCast", {})
     },
     async createVirtualDisplay() {
-      if (!this.connected) return
+      if (!this.connected) throw new Error("service is not connected")
       await client.request("createVirtualDisplay", {})
     },
     async stopVirtualDisplay() {
-      if (!this.connected) return
+      if (!this.connected) throw new Error("service is not connected")
       await client.request("stopVirtualDisplay", {})
     },
     async startRelayHost(options: { deviceName: string; pin: string; port: number; codec: string; frameMs: number; transport: string; autoConnectTrusted: boolean }) {
