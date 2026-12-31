@@ -1974,6 +1974,7 @@ dependencies = [
  "deep_filter",
  "ndarray",
  "realfft",
+ "sha2",
  "wasm-bindgen",
 ]
 

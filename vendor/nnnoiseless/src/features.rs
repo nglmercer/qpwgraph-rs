@@ -200,7 +200,6 @@ impl DenoiseFeatures {
     /// `pitch_interval` frames.
     pub(crate) fn compute_frame_features_with(&mut self, pitch_interval: usize) -> bool {
         let mut ly = [0.0; NB_BANDS];
-        let mut tmp = [0.0; NB_BANDS];
 
         {
             let hist_start = self.end - PITCH_BUF_SIZE;
@@ -235,17 +234,20 @@ impl DenoiseFeatures {
         for i in 0..NB_BANDS {
             self.exp[i] /= (0.001 + self.ex[i] * self.ep[i]).sqrt();
         }
-        crate::dct(&mut tmp[..], &self.exp[..]);
-        for (i, &value) in tmp.iter().take(NB_DELTA_CEPS).enumerate() {
-            self.features[NB_BANDS + 2 * NB_DELTA_CEPS + i] = value;
+        // Preserve the public energy and correlation results even on silence.
+        if self.ex.iter().sum::<f32>() < 0.04 {
+            self.features.fill(0.0);
+            return true;
         }
+        let offset = NB_BANDS + 2 * NB_DELTA_CEPS;
+        self.features[offset..offset + NB_DELTA_CEPS]
+            .copy_from_slice(&crate::dct::<NB_DELTA_CEPS>(&self.exp));
 
         self.features[NB_BANDS + 2 * NB_DELTA_CEPS] -= 1.3;
         self.features[NB_BANDS + 2 * NB_DELTA_CEPS + 1] -= 0.9;
         self.features[NB_BANDS + 3 * NB_DELTA_CEPS] = 0.01 * (pitch_idx as f32 - 300.0);
         let mut log_max = -2.0;
         let mut follow = -2.0;
-        let mut e = 0.0;
         for (i, value) in ly.iter_mut().enumerate() {
             *value = (1e-2 + self.ex[i])
                 .log10()
@@ -253,17 +255,8 @@ impl DenoiseFeatures {
                 .max(follow - 1.5);
             log_max = log_max.max(*value);
             follow = (follow - 1.5).max(*value);
-            e += self.ex[i];
         }
-
-        if e < 0.04 {
-            /* If there's no audio, avoid messing up the state. */
-            for i in 0..NB_FEATURES {
-                self.features[i] = 0.0;
-            }
-            return true;
-        }
-        crate::dct(&mut self.features, &ly[..]);
+        self.features[..NB_BANDS].copy_from_slice(&crate::dct::<NB_BANDS>(&ly));
         self.features[0] -= 12.0;
         self.features[1] -= 4.0;
         let ceps_0_idx = self.mem_id;
@@ -323,6 +316,29 @@ impl DenoiseFeatures {
         false
     }
 
+    pub(crate) fn compensate_phase(&mut self) {
+        // H(z) at each bin centre. Rotate by conj(H)/|H|, without inverting
+        // its attenuation. DC has no phase and Nyquist must stay real.
+        static ROTATIONS: std::sync::OnceLock<[Complex; FREQ_SIZE]> = std::sync::OnceLock::new();
+        let rotations = ROTATIONS.get_or_init(|| {
+            let hp = crate::util::BIQUAD_HP;
+            std::array::from_fn(|k| {
+                if k == 0 || k == FREQ_SIZE - 1 {
+                    return Complex::new(1., 0.);
+                }
+                let angle = -std::f64::consts::TAU * k as f64 / WINDOW_SIZE as f64;
+                let z = realfft::num_complex::Complex64::from_polar(1., angle);
+                let poly = |c: [f32; 2]| 1. + z * (c[0] as f64 + z * c[1] as f64);
+                let h = poly(hp.b) / poly(hp.a);
+                let r = h.conj() / h.norm();
+                Complex::new(r.re as f32, r.im as f32)
+            })
+        });
+        for (x, r) in self.x.iter_mut().zip(rotations) {
+            *x *= r;
+        }
+    }
+
     /// Applies a filter to the audio, attenuating pitches that have poor correlation with the
     /// pitch-lagged signal.
     pub fn pitch_filter(&mut self, gain: &[f32; NB_BANDS]) {
@@ -380,12 +396,12 @@ impl DenoiseFeatures {
             .process_with_scratch(&mut self.x, &mut self.window_buf, &mut self.fft_scratch)
             .expect("inverse FFT buffers are sized at construction");
 
-        // The synthesis window carries the inverse transform's normalization, so no separate
-        // scaling pass is needed here.
-        crate::apply_synthesis_window_in_place(&mut self.window_buf[..]);
+        // Fold the normalized synthesis window into overlap-add so the inverse
+        // FFT buffer is read just once and never written back.
+        let window = &common().synthesis_window;
         for (i, sample) in out.iter_mut().enumerate() {
-            *sample = self.window_buf[i] + self.synthesis_mem[i];
-            self.synthesis_mem[i] = self.window_buf[FRAME_SIZE + i];
+            *sample = self.window_buf[i] * window[i] + self.synthesis_mem[i];
+            self.synthesis_mem[i] = self.window_buf[FRAME_SIZE + i] * window[FRAME_SIZE + i];
         }
     }
 }

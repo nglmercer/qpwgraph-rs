@@ -123,13 +123,10 @@ const LANES: usize = 8;
 #[inline(always)]
 fn dot_body(xs: &[f32], ys: &[f32]) -> f32 {
     debug_assert_eq!(xs.len(), ys.len());
-    let n = xs.len();
-    let n_lanes = n - n % LANES;
-
+    let (x_blocks, x_tail) = xs.as_chunks::<LANES>();
+    let (y_blocks, y_tail) = ys.as_chunks::<LANES>();
     let mut acc = [0.0f32; LANES];
-    let (x_chunks, _) = xs[..n_lanes].as_chunks::<LANES>();
-    let (y_chunks, _) = ys[..n_lanes].as_chunks::<LANES>();
-    for (x, y) in x_chunks.iter().zip(y_chunks) {
+    for (x, y) in x_blocks.iter().zip(y_blocks) {
         for k in 0..LANES {
             acc[k] += x[k] * y[k];
         }
@@ -139,72 +136,38 @@ fn dot_body(xs: &[f32], ys: &[f32]) -> f32 {
     for &a in &acc {
         sum += a;
     }
-    for (&x, &y) in xs[n_lanes..].iter().zip(&ys[n_lanes..]) {
+    for (&x, &y) in x_tail.iter().zip(y_tail) {
         sum += x * y;
     }
     sum
 }
 
+// Accumulate neighbouring lags in parallel, retaining the original addition
+// order within each lag. The coarse search has 144 such lags plus a dot tail.
+#[inline(always)]
+fn xcorr_block<const N: usize>(xs: &[f32], ys: &[f32], out: &mut [f32]) {
+    let mut sums = [0.0; N];
+    for (&x, window) in xs.iter().zip(ys.windows(N)) {
+        for j in 0..N {
+            sums[j] += x * window[j];
+        }
+    }
+    out.copy_from_slice(&sums);
+}
+
 #[inline(always)]
 fn xcorr_body(xs: &[f32], ys: &[f32], xcorr: &mut [f32]) {
-    // Computing four lags at a time lets each loaded `ys` value be reused four times, which
-    // is what makes this memory-bound loop fast.
-    let xcorr_len_4 = xcorr.len() - xcorr.len() % 4;
-    let xs_len_4 = xs.len() - xs.len() % 4;
-
-    for i in (0..xcorr_len_4).step_by(4) {
-        let mut c0 = 0.0;
-        let mut c1 = 0.0;
-        let mut c2 = 0.0;
-        let mut c3 = 0.0;
-
-        let mut y0 = ys[i];
-        let mut y1 = ys[i + 1];
-        let mut y2 = ys[i + 2];
-        let mut y3 = ys[i + 3];
-
-        let (x_chunks, _) = xs.as_chunks::<4>();
-        let (y_chunks, _) = ys[(i + 4)..].as_chunks::<4>();
-        for (x, y) in x_chunks.iter().zip(y_chunks) {
-            c0 += x[0] * y0;
-            c1 += x[0] * y1;
-            c2 += x[0] * y2;
-            c3 += x[0] * y3;
-
-            y0 = y[0];
-            c0 += x[1] * y1;
-            c1 += x[1] * y2;
-            c2 += x[1] * y3;
-            c3 += x[1] * y0;
-
-            y1 = y[1];
-            c0 += x[2] * y2;
-            c1 += x[2] * y3;
-            c2 += x[2] * y0;
-            c3 += x[2] * y1;
-
-            y2 = y[2];
-            c0 += x[3] * y3;
-            c1 += x[3] * y0;
-            c2 += x[3] * y1;
-            c3 += x[3] * y2;
-
-            y3 = y[3];
-        }
-
-        for j in xs_len_4..xs.len() {
-            c0 += xs[j] * ys[i + j];
-            c1 += xs[j] * ys[i + 1 + j];
-            c2 += xs[j] * ys[i + 2 + j];
-            c3 += xs[j] * ys[i + 3 + j];
-        }
-        xcorr[i] = c0;
-        xcorr[i + 1] = c1;
-        xcorr[i + 2] = c2;
-        xcorr[i + 3] = c3;
+    let mut i = 0;
+    while i + 48 <= xcorr.len() {
+        xcorr_block::<48>(xs, &ys[i..], &mut xcorr[i..i + 48]);
+        i += 48;
     }
-
-    for i in xcorr_len_4..xcorr.len() {
+    while i + 4 <= xcorr.len() {
+        xcorr_block::<4>(xs, &ys[i..], &mut xcorr[i..i + 4]);
+        i += 4;
+    }
+    // Keep the eight-lane reduction of the original final one to three lags.
+    for i in i..xcorr.len() {
         xcorr[i] = dot_body(xs, &ys[i..(i + xs.len())]);
     }
 }
@@ -213,9 +176,23 @@ fn xcorr_body(xs: &[f32], ys: &[f32], xcorr: &mut [f32]) {
 fn matvec_body(w: &[f32], stride: usize, offset: usize, out: &mut [f32], input: &[f32]) {
     let n = out.len();
     debug_assert!(offset + n <= stride);
-    for (col, &inp) in w.chunks_exact(stride).zip(input) {
-        let col = &col[offset..(offset + n)];
-        for (&x, o) in col.iter().zip(out.iter_mut()) {
+    // Keep each output in a register across four input rows. The additions for
+    // each neuron stay in input order, with independent neurons in SIMD lanes.
+    let rows = w.chunks_exact(4 * stride);
+    let remaining = rows.remainder();
+    let (inputs, tail) = input.as_chunks::<4>();
+    for (block, v) in rows.zip(inputs) {
+        let row = |i: usize| &block[i * stride + offset..][..n];
+        let (a, b, c, d) = (row(0), row(1), row(2), row(3));
+        for j in 0..n {
+            out[j] += a[j] * v[0];
+            out[j] += b[j] * v[1];
+            out[j] += c[j] * v[2];
+            out[j] += d[j] * v[3];
+        }
+    }
+    for (col, &inp) in remaining.chunks_exact(stride).zip(tail) {
+        for (&x, o) in col[offset..][..n].iter().zip(out.iter_mut()) {
             *o += x * inp;
         }
     }
@@ -329,6 +306,51 @@ mod tests {
                 ((s >> 16) as i32 - 32768) as f32 / 32768.0
             })
             .collect()
+    }
+
+    #[test]
+    fn matvec_preserves_row_order_and_partial_blocks() {
+        let kernels = Kernels::detect();
+        for (inputs, width, stride, offset) in [
+            (1, 1, 1, 0),
+            (7, 13, 39, 26),
+            (42, 24, 24, 0),
+            (90, 144, 144, 0),
+            (96, 192, 288, 0),
+            (114, 288, 288, 0),
+        ] {
+            let weights = pseudo_random(inputs * stride, 19);
+            let input = pseudo_random(inputs, 20);
+            let mut expected = pseudo_random(width, 21);
+            let mut got = expected.clone();
+            for (row, &value) in weights.chunks_exact(stride).zip(&input) {
+                for j in 0..width {
+                    expected[j] += row[offset + j] * value;
+                }
+            }
+            (kernels.matvec)(&weights, stride, offset, &mut got, &input);
+            assert_eq!(got, expected);
+        }
+    }
+
+    #[test]
+    fn xcorr_preserves_lag_reduction_order() {
+        let kernels = Kernels::detect();
+        for (n, lags) in [(860, 5), (240, 147), (61, 56)] {
+            let x = pseudo_random(n, 16);
+            let y = pseudo_random(n + lags - 1, 17);
+            let mut got = vec![0.0; lags];
+            (kernels.xcorr)(&x, &y, &mut got);
+            for i in 0..lags {
+                let window = &y[i..i + n];
+                let expected = if i < lags - lags % 4 {
+                    x.iter().zip(window).fold(0.0, |sum, (a, b)| sum + a * b)
+                } else {
+                    dot_body(&x, window)
+                };
+                assert_eq!(got[i], expected);
+            }
+        }
     }
 
     /// The dispatched kernels must agree with the portable bodies. If the CPU has no SIMD

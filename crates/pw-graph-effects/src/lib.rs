@@ -28,6 +28,7 @@ mod hush_overload;
 mod hush_queue;
 mod hush_worker;
 pub mod lifecycle;
+mod neural_model;
 pub mod resources;
 pub mod wasm;
 pub use adaptive_noise::AdaptiveNoiseSuppressor;
@@ -557,7 +558,10 @@ impl EffectHost {
         dsp::register(&mut host);
         host.register(Box::new(NoiseGateFactory));
         host.register(Box::new(AdaptiveNoiseSuppressorFactory));
-        host.register(hush_noise::HushNoiseSuppressor::factory());
+        host.register(hush_noise::HushNoiseSuppressor::factory(None));
+        for model in neural_model::STUDENTS {
+            host.register(hush_noise::HushNoiseSuppressor::factory(Some(model)));
+        }
         host
     }
 

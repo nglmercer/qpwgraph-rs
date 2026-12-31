@@ -1,6 +1,19 @@
 # Vendored provenance
 
-This directory is synchronized from `https://github.com/nglmercer/nnnoiseless`
+The library and pure-Rust FastEnhancer engine are synchronized from
+[RemakeLive/nnnoiseless](https://github.com/RemakeLive/nnnoiseless/tree/d8c02e9b8cb7e8b53f536d028a2315b0f5e2520f)
+at revision `d8c02e9b8cb7e8b53f536d028a2315b0f5e2520f` (0.2.0).
+The local library feature set retains the Hush adapter and resampler
+reserve/reset methods. The ONNX Runtime backend and CLI presets are excluded.
+
+FastEnhancer ONNX files and model notices in
+`crates/pw-graph-effects/resources/fastenhancer` come from
+[the apps catalog](https://github.com/RemakeLive/nnnoiseless-apps/tree/30788a91eaf2ff5bdb09afc10973eb3fc10bb835/web/public).
+Their SHA-256 values and timings match the pinned crate's FastEnhancer registry.
+
+## Legacy Hush adapter
+
+The Hush module and tests come from `https://github.com/nglmercer/nnnoiseless`
 at commit `2a1ea16e1429d71b553f0b084cd6e14694d197d1` (Hush backend merge).
 
 The Hush adapter expects the Hush model bundle from the `weya-ai/hush`

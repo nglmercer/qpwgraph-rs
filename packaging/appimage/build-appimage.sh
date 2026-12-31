@@ -37,6 +37,9 @@ install -Dm644 "$repo_root/vendor/libspa/LICENSE" \
     "$app_dir/usr/share/licenses/qpwgraph-rs/libspa-LICENSE"
 install -Dm644 "$repo_root/vendor/nnnoiseless/COPYING" \
     "$app_dir/usr/share/licenses/qpwgraph-rs/nnnoiseless-COPYING"
+install -Dm644 "$repo_root/vendor/nnnoiseless/NOTICE" "$app_dir/usr/share/licenses/qpwgraph-rs/nnnoiseless-NOTICE"
+install -Dm644 "$repo_root/crates/pw-graph-effects/resources/fastenhancer/FastEnhancer-MIT.txt" "$app_dir/usr/share/licenses/qpwgraph-rs/nnnoiseless-FastEnhancer-MIT.txt"
+install -Dm644 "$repo_root/crates/pw-graph-effects/resources/fastenhancer/models.txt" "$app_dir/usr/share/licenses/qpwgraph-rs/nnnoiseless-models.txt"
 
 mkdir -p "$output_dir"
 (

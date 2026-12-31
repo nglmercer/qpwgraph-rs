@@ -1,5 +1,12 @@
 //! Tunable knobs for the denoiser.
 
+/// The most frames of lookahead [`DenoiseParams::lookahead`] accepts, ten seconds worth.
+///
+/// Onset protection needs a frame or two; even this generous ceiling costs only a few
+/// megabytes, while an uncapped value — one bad calculation away in any caller — could
+/// abort the process on allocation failure.
+pub const MAX_LOOKAHEAD: usize = 1000;
+
 /// Controls how the per-band gains produced by the neural network are turned into the gains
 /// that actually get applied.
 ///
@@ -29,6 +36,7 @@ pub struct DenoiseParams {
     vad_threshold: f32,
     silence_gain_decay: f32,
     pitch_filter: bool,
+    phase: bool,
     pitch_interval: usize,
     lookahead: usize,
 }
@@ -43,6 +51,7 @@ impl Default for DenoiseParams {
             vad_threshold: 0.0,
             silence_gain_decay: 1.0,
             pitch_filter: true,
+            phase: false,
             pitch_interval: 1,
             lookahead: 0,
         }
@@ -128,6 +137,17 @@ impl DenoiseParams {
         self
     }
 
+    /// Compensates the analysis high-pass phase per FFT bin during synthesis.
+    ///
+    /// This keeps the high-pass magnitude response and the model features unchanged, but
+    /// reduces the phase distortion the original signal path adds to low frequencies. It is
+    /// disabled by default because it is a recent, opt-in quality improvement rather than the
+    /// historical RNNoise behaviour.
+    pub fn phase_compensation(mut self, enabled: bool) -> DenoiseParams {
+        self.phase = enabled;
+        self
+    }
+
     /// Runs the pitch search only every `interval` frames, reusing the last result in between.
     ///
     /// The pitch search is roughly a third of the total cost, and the pitch period changes
@@ -146,9 +166,12 @@ impl DenoiseParams {
     /// onset through intact. The cost is `lookahead` extra frames of latency, so this is meant
     /// for offline processing; it defaults to `0`.
     ///
+    /// Values beyond [`MAX_LOOKAHEAD`] are clamped: every frame of lookahead costs memory and
+    /// latency, and a window that long serves no purpose the parameter was designed for.
+    ///
     /// See [`crate::DenoiseState::latency_frames`] for the resulting delay.
     pub fn lookahead(mut self, frames: usize) -> DenoiseParams {
-        self.lookahead = frames;
+        self.lookahead = frames.min(MAX_LOOKAHEAD);
         self
     }
 
@@ -173,6 +196,9 @@ impl DenoiseParams {
     pub(crate) fn pitch_interval_value(&self) -> usize {
         self.pitch_interval
     }
+    pub(crate) fn phase_compensation_enabled(&self) -> bool {
+        self.phase
+    }
     pub(crate) fn lookahead_value(&self) -> usize {
         self.lookahead
     }
@@ -192,6 +218,7 @@ mod tests {
         assert_eq!(p.vad_threshold_value(), 0.0);
         assert_eq!(p.silence_gain_decay_value(), 1.0);
         assert!(p.pitch_filter_enabled());
+        assert!(!p.phase_compensation_enabled());
         assert_eq!(p.pitch_interval_value(), 1);
         assert_eq!(p.lookahead_value(), 0);
     }
@@ -252,6 +279,12 @@ mod tests {
                 .pitch_interval(0)
                 .pitch_interval_value(),
             1
+        );
+        assert_eq!(
+            DenoiseParams::default()
+                .lookahead(usize::MAX)
+                .lookahead_value(),
+            crate::MAX_LOOKAHEAD
         );
     }
 }

@@ -8,6 +8,7 @@ readme = "README.md"
 
 [features]
 default = []
+engine = ["dep:sha2"]
 # Force the portable scalar kernels even when the CPU supports SIMD. Use this
 # when bit-for-bit reproducibility across machines matters more than speed.
 reference = []
@@ -28,6 +29,7 @@ path = "src/lib.rs"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+sha2 = { version = "0.10", optional = true }
 realfft = "3.5.0"
 df = { git = "https://github.com/Rikorose/DeepFilterNet.git", rev = "10d947c2b183934f34a8852a082e8a0f3c53fbb1", package = "deep_filter", default-features = false, features = ["tract", "transforms"], optional = true }
 ndarray = { version = "0.15", optional = true }

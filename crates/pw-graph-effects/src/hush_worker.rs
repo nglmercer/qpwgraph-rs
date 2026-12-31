@@ -14,7 +14,8 @@ pub(crate) use crate::hush_overload::{
     HUSH_REALTIME_FACTOR_LIMIT, HUSH_RECOVERY_LEAD_MS, HUSH_SCHEDULING_MS,
 };
 pub(crate) use crate::hush_queue::{read_timeline, AudioBlock, BlockQueue, HUSH_QUEUE_CAPACITY};
-use nnnoiseless::{HushDenoiser, HushModel, Resampler, HUSH_FRAME_SIZE, HUSH_SAMPLE_RATE};
+use crate::neural_model::{Denoiser, WorkerModel};
+use nnnoiseless::Resampler;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -101,7 +102,7 @@ pub(crate) struct HushRuntime {
 
 impl HushRuntime {
     pub fn spawn(
-        model: Arc<HushModel>,
+        model: WorkerModel,
         sample_rate: u32,
         channels: u16,
         max_frames: u32,
@@ -127,7 +128,7 @@ impl HushRuntime {
         let retry_generation = Arc::new(AtomicBool::new(false));
         let accept_input = Arc::new(AtomicBool::new(true));
         let attenuation_bits = Arc::new(AtomicU32::new(attenuation_db.to_bits()));
-        let model_info = crate::hush_noise::hush_model_load_info();
+        let model_info = model.info();
         let diagnostics = Arc::new(HushDiagnostics {
             model: model_info,
             attenuation_bits: attenuation_bits.clone(),
@@ -158,8 +159,7 @@ impl HushRuntime {
         }
         let base_schedule_frames =
             (sample_rate as usize * HUSH_SCHEDULING_MS as usize).div_ceil(1000);
-        let synthesis_delay_frames =
-            (sample_rate as usize * nnnoiseless::HUSH_SYNTHESIS_DELAY_SAMPLES).div_ceil(16_000);
+        let synthesis_delay_frames = model.synthesis_frames(sample_rate);
         diagnostics
             .scheduling_frames
             .store(base_schedule_frames as u64, Ordering::Relaxed);
@@ -712,7 +712,7 @@ fn hush_worker_reaper() -> Option<&'static SyncSender<JoinHandle<()>>> {
 }
 
 struct HushWorker {
-    denoisers: Vec<HushDenoiser>,
+    denoisers: Vec<Denoiser>,
     input_resamplers: Vec<Resampler>,
     output_resamplers: Vec<Resampler>,
     input_pending: Vec<Vec<f32>>,
@@ -741,7 +741,7 @@ struct HushWorker {
 
 impl HushWorker {
     fn new(
-        model: Arc<HushModel>,
+        model: WorkerModel,
         sample_rate: u32,
         channels: u16,
         max_frames: u32,
@@ -754,37 +754,32 @@ impl HushWorker {
         };
         let channels = channels as usize;
         let max_frames = max_frames as usize;
-        let mut denoisers = Vec::with_capacity(channels);
+        let denoisers = (0..channels)
+            .map(|_| model.channel(attenuation_db))
+            .collect::<Result<Vec<_>, _>>()?;
+        let hop = denoisers[0].hop();
+        let model_rate = model.rate();
         let mut input_resamplers = Vec::with_capacity(channels);
         let mut output_resamplers = Vec::with_capacity(channels);
         let mut input_pending = Vec::with_capacity(channels);
         let mut output_pending = Vec::with_capacity(channels);
         let mut output_offsets = Vec::with_capacity(channels);
 
-        let converted_capacity = (max_frames as f64 * HUSH_SAMPLE_RATE as f64 / sample_rate as f64)
-            .ceil() as usize
-            + HUSH_FRAME_SIZE * 2;
-        let output_capacity = (max_frames as f64 * sample_rate as f64 / HUSH_SAMPLE_RATE as f64)
-            .ceil() as usize
-            + HUSH_FRAME_SIZE * 2;
+        let converted_capacity =
+            (max_frames as f64 * model_rate as f64 / sample_rate as f64).ceil() as usize + hop * 2;
+        let output_capacity =
+            (max_frames as f64 * sample_rate as f64 / model_rate as f64).ceil() as usize + hop * 2;
         for _ in 0..channels {
-            denoisers.push(
-                model
-                    .denoiser_with_attenuation_db(attenuation_db)
-                    .map_err(|error| error.to_string())?,
-            );
-            let mut input_resampler =
-                Resampler::new(sample_rate as f64, HUSH_SAMPLE_RATE as f64, 1);
-            input_resampler.reserve(max_frames + HUSH_FRAME_SIZE);
-            let mut output_resampler =
-                Resampler::new(HUSH_SAMPLE_RATE as f64, sample_rate as f64, 1);
-            output_resampler.reserve(converted_capacity + HUSH_FRAME_SIZE);
+            let mut input_resampler = Resampler::new(sample_rate as f64, model_rate as f64, 1);
+            input_resampler.reserve(max_frames + hop);
+            let mut output_resampler = Resampler::new(model_rate as f64, sample_rate as f64, 1);
+            output_resampler.reserve(converted_capacity + hop);
             input_resamplers.push(input_resampler);
             output_resamplers.push(output_resampler);
-            let mut input = Vec::with_capacity(converted_capacity + HUSH_FRAME_SIZE);
-            input.reserve(converted_capacity + HUSH_FRAME_SIZE);
+            let mut input = Vec::with_capacity(converted_capacity + hop);
+            input.reserve(converted_capacity + hop);
             input_pending.push(input);
-            output_pending.push(Vec::with_capacity(output_capacity + HUSH_FRAME_SIZE));
+            output_pending.push(Vec::with_capacity(output_capacity + hop));
             output_offsets.push(0);
         }
         Ok(Self {
@@ -795,10 +790,10 @@ impl HushWorker {
             output_pending,
             output_offsets,
             input_mono: vec![0.0; max_frames],
-            at_model_rate: Vec::with_capacity(converted_capacity + HUSH_FRAME_SIZE),
-            frame_input: vec![0.0; HUSH_FRAME_SIZE],
-            frame_output: vec![0.0; HUSH_FRAME_SIZE],
-            at_host_rate: Vec::with_capacity(output_capacity + HUSH_FRAME_SIZE),
+            at_model_rate: Vec::with_capacity(converted_capacity + hop),
+            frame_input: vec![0.0; hop],
+            frame_output: vec![0.0; hop],
+            at_host_rate: Vec::with_capacity(output_capacity + hop),
 
             channels,
             sample_rate,
@@ -807,10 +802,8 @@ impl HushWorker {
             generation: 0,
             wet_epoch: 0,
             pristine: true,
-            synthesis_frames: (sample_rate as usize * nnnoiseless::HUSH_SYNTHESIS_DELAY_SAMPLES)
-                .div_ceil(HUSH_SAMPLE_RATE),
-            warmup_remaining: (sample_rate as usize * nnnoiseless::HUSH_SYNTHESIS_DELAY_SAMPLES)
-                .div_ceil(HUSH_SAMPLE_RATE),
+            synthesis_frames: model.synthesis_frames(sample_rate),
+            warmup_remaining: model.synthesis_frames(sample_rate),
             input_position: 0,
             output_position: 0,
             performance: HushPerformanceState::default(),
@@ -966,12 +959,13 @@ impl HushWorker {
             self.input_pending[channel].extend_from_slice(&self.at_model_rate);
             input_resample_ns = input_resample_ns
                 .saturating_add(input_started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
-            while self.input_pending[channel].len() >= HUSH_FRAME_SIZE {
+            let hop = self.frame_input.len();
+            while self.input_pending[channel].len() >= hop {
                 self.frame_input
-                    .copy_from_slice(&self.input_pending[channel][..HUSH_FRAME_SIZE]);
+                    .copy_from_slice(&self.input_pending[channel][..hop]);
                 let pending_len = self.input_pending[channel].len();
-                self.input_pending[channel].copy_within(HUSH_FRAME_SIZE.., 0);
-                self.input_pending[channel].truncate(pending_len - HUSH_FRAME_SIZE);
+                self.input_pending[channel].copy_within(hop.., 0);
+                self.input_pending[channel].truncate(pending_len - hop);
                 self.frame_output.fill(0.0);
                 let hush_started = Instant::now();
                 #[cfg(test)]
@@ -999,7 +993,7 @@ impl HushWorker {
                     .fetch_add(1, Ordering::Relaxed);
                 diagnostics
                     .hush_channel_frames_processed
-                    .fetch_add(HUSH_FRAME_SIZE as u64, Ordering::Relaxed);
+                    .fetch_add(hop as u64, Ordering::Relaxed);
                 if self.frame_output.iter().any(|sample| !sample.is_finite()) {
                     diagnostics
                         .inference_errors_total
@@ -1017,7 +1011,7 @@ impl HushWorker {
                     output_peak = output_peak.max(output.abs());
                 }
                 inference_calls = inference_calls.saturating_add(1);
-                metric_samples = metric_samples.saturating_add(HUSH_FRAME_SIZE as u64);
+                metric_samples = metric_samples.saturating_add(hop as u64);
                 let output_started = Instant::now();
                 self.at_host_rate.clear();
                 self.output_resamplers[channel].process(&self.frame_output, &mut self.at_host_rate);
@@ -1559,7 +1553,10 @@ fn worker_loop(
                 let effective = requested.max(0.01);
                 if (effective - worker.attenuation_db).abs() > f32::EPSILON {
                     for denoiser in &mut worker.denoisers {
-                        if let Err(error) = denoiser.set_attenuation_limit_db(effective) {
+                        let Denoiser::Hush(hush) = denoiser else {
+                            continue;
+                        };
+                        if let Err(error) = hush.set_attenuation_limit_db(effective) {
                             *diagnostics.error.lock().unwrap_or_else(|e| e.into_inner()) =
                                 Some(error.to_string());
                             diagnostics
@@ -1702,7 +1699,7 @@ mod tests {
 
         // Exercise the real reset boundary: only the worker's DSP-owned
         // state is rebuilt, while the persistent estimator remains intact.
-        let model = crate::hush_noise::shared_hush_model().unwrap();
+        let model = WorkerModel::load(None).unwrap();
         let diagnostics = HushDiagnostics::default();
         let mut worker = HushWorker::new(model, 48_000, 1, 128, 25.0).unwrap();
         worker.performance = performance.clone();

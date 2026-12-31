@@ -6,18 +6,20 @@
 //! bounded SPSC queue operations.
 
 use crate::hush_delay::DryDelay;
-pub(crate) use crate::hush_model::{hush_model_load_info, shared_hush_model, HushModelLoadInfo};
+pub(crate) use crate::hush_model::HushModelLoadInfo;
 #[cfg(test)]
-pub(crate) use crate::hush_model::{load_hush_model_with_override, HUSH_MODEL_SHA256};
+pub(crate) use crate::hush_model::{
+    load_hush_model_with_override, shared_hush_model, HUSH_MODEL_SHA256,
+};
 use crate::hush_worker::{HushDiagnostics, HushRuntime, HUSH_MAX_BACKLOG_MS, HUSH_SCHEDULING_MS};
+use crate::neural_model::{Student, WorkerModel};
 use crate::{
     apply_parameters,
     gain::{rms_db, GainCompensation},
     AudioSpec, EffectDescriptor, EffectError, EffectIoCapabilities, EffectParameter,
     EffectPrepareRequest, EffectProcessor, EffectProvider, PreparedEffect,
 };
-use nnnoiseless::HUSH_SYNTHESIS_DELAY_SAMPLES;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -94,16 +96,28 @@ fn descriptor() -> EffectDescriptor {
     }
 }
 
-struct HushNoiseSuppressorFactory;
+struct NeuralFactory {
+    descriptor: EffectDescriptor,
+    student: Option<&'static Student>,
+}
 
-impl EffectProvider for HushNoiseSuppressorFactory {
+impl NeuralFactory {
+    fn processor(&self) -> HushNoiseSuppressor {
+        HushNoiseSuppressor {
+            descriptor: self.descriptor.clone(),
+            student: self.student,
+            ..Default::default()
+        }
+    }
+}
+
+impl EffectProvider for NeuralFactory {
     fn descriptor(&self) -> &EffectDescriptor {
-        static DESCRIPTOR: OnceLock<EffectDescriptor> = OnceLock::new();
-        DESCRIPTOR.get_or_init(descriptor)
+        &self.descriptor
     }
 
     fn create(&self) -> Box<dyn EffectProcessor> {
-        Box::new(HushNoiseSuppressor::default())
+        Box::new(self.processor())
     }
 
     fn io_capabilities(&self) -> EffectIoCapabilities {
@@ -122,7 +136,7 @@ impl EffectProvider for HushNoiseSuppressorFactory {
         if request.cancellation.is_cancelled() {
             return Err(EffectError::PreparationCancelled);
         }
-        let mut processor = HushNoiseSuppressor::default();
+        let mut processor = self.processor();
         processor.prepare(request.spec)?;
         apply_parameters(&mut processor, &request.parameters)?;
         if request.cancellation.is_cancelled() {
@@ -170,6 +184,7 @@ impl EffectProvider for HushNoiseSuppressorFactory {
 
 /// A Hush processor with a shared immutable model and one worker per effect.
 pub struct HushNoiseSuppressor {
+    student: Option<&'static Student>,
     descriptor: EffectDescriptor,
     spec: Option<AudioSpec>,
     runtime: Option<HushRuntime>,
@@ -192,6 +207,7 @@ impl Default for HushNoiseSuppressor {
     fn default() -> Self {
         Self {
             descriptor: descriptor(),
+            student: None,
             spec: None,
             runtime: None,
             diagnostics: None,
@@ -212,8 +228,18 @@ impl Default for HushNoiseSuppressor {
 }
 
 impl HushNoiseSuppressor {
-    pub(crate) fn factory() -> Box<dyn EffectProvider> {
-        Box::new(HushNoiseSuppressorFactory)
+    pub(crate) fn factory(student: Option<&'static Student>) -> Box<dyn EffectProvider> {
+        let mut descriptor = descriptor();
+        if let Some(model) = student {
+            descriptor.id = format!("builtin.nnnoiseless-{}", model.alias);
+            descriptor.name = format!("FastEnhancer {}", model.name);
+            descriptor.vendor = "RemakeLive / nnnoiseless".into();
+            descriptor.version = "0.2.0".into();
+        }
+        Box::new(NeuralFactory {
+            descriptor,
+            student,
+        })
     }
 
     fn parameter(&self, id: &str) -> Option<(f32, f32)> {
@@ -265,7 +291,8 @@ impl EffectProcessor for HushNoiseSuppressor {
                 .bypass
                 .load(std::sync::atomic::Ordering::Acquire);
         }
-        let model = shared_hush_model().map_err(EffectError::ModelUnavailable)?;
+        let model = WorkerModel::load(self.student).map_err(EffectError::ModelUnavailable)?;
+        let synthesis_delay_frames = model.synthesis_frames(spec.sample_rate);
         let channels = spec.channels as usize;
         let channel_mask = if channels >= 16 {
             u16::MAX
@@ -287,14 +314,11 @@ impl EffectProcessor for HushNoiseSuppressor {
         self.channel_mask = channel_mask;
         self.generation = generation;
         // Resamplers center sample zero on source sample zero; their
-        // lookahead delays availability, not sample position. Streaming Hush
-        // contains 160 native samples of synthesis delay. The scheduling
+        // lookahead delays availability, not sample position. The scheduling
         // allowance starts at 40 ms and grows from the observed host quantum;
         // worker cost is measured independently for overload/recovery. Reserve
         // enough capacity for any callback up to max_frames without making
         // that capacity the logical latency.
-        let synthesis_delay_frames =
-            (spec.sample_rate as usize * HUSH_SYNTHESIS_DELAY_SAMPLES).div_ceil(16_000);
         self.scheduling_frames =
             (spec.sample_rate as usize * HUSH_SCHEDULING_MS as usize).div_ceil(1000);
         let logical_delay_frames = synthesis_delay_frames + self.scheduling_frames;
@@ -444,7 +468,22 @@ impl EffectProcessor for HushNoiseSuppressor {
                     }
                 }
             }
-            buffer.copy_from_slice(&self.wet[..expected]);
+            if self.student.is_some() {
+                // Students have no native attenuation control. Mix back the
+                // aligned dry signal to set the residual floor in dB.
+                let db = f32::from_bits(
+                    runtime
+                        .diagnostics()
+                        .attenuation_bits
+                        .load(std::sync::atomic::Ordering::Acquire),
+                );
+                let dry = 10.0_f32.powf(-db / 20.0);
+                for (sample, wet) in buffer.iter_mut().zip(&self.wet) {
+                    *sample = *wet + dry * (*sample - *wet);
+                }
+            } else {
+                buffer.copy_from_slice(&self.wet[..expected]);
+            }
             runtime
                 .diagnostics()
                 .wet_blocks_output
@@ -937,6 +976,94 @@ mod tests {
             resumed_wet,
             "wet output did not resume after host re-enable"
         );
+    }
+
+    #[test]
+    fn fastenhancer_catalog_loads_all_embedded_exports() {
+        let host = crate::EffectHost::new();
+        for model in crate::neural_model::STUDENTS {
+            let id = format!("builtin.nnnoiseless-{}", model.alias);
+            assert!(host.descriptors().iter().any(|entry| entry.id == id));
+            let model = WorkerModel::load(Some(model)).unwrap();
+            let mut state = model.channel(25.0).unwrap();
+            let input = vec![0.1; state.hop()];
+            let mut output = vec![f32::NAN; state.hop()];
+            state.process_frame(&mut output, &input).unwrap();
+            assert!(output.iter().all(|sample| sample.is_finite()));
+        }
+    }
+
+    #[test]
+    fn fastenhancer_worker_aligns_wet_and_bypass_with_irregular_blocks() {
+        for model in [
+            &crate::neural_model::STUDENTS[0],
+            &crate::neural_model::STUDENTS[3],
+        ] {
+            let mut processor = HushNoiseSuppressor {
+                student: Some(model),
+                ..Default::default()
+            };
+            processor
+                .prepare(AudioSpec {
+                    sample_rate: 48_000,
+                    channels: 1,
+                    max_frames: 512,
+                })
+                .unwrap();
+            let mut direct = WorkerModel::load(Some(model))
+                .unwrap()
+                .channel(25.0)
+                .unwrap();
+            let input: Vec<_> = (0..12_288)
+                .map(|i| 0.12 * (i as f32 * 0.031).sin() + 0.03 * (i as f32 * 0.377).sin())
+                .collect();
+            let mut reference = vec![0.0; input.len()];
+            for (frame, target) in input
+                .chunks_exact(direct.hop())
+                .zip(reference.chunks_exact_mut(direct.hop()))
+            {
+                direct.process_frame(target, frame).unwrap();
+            }
+
+            let mut pos = 0;
+            let mut wet_blocks = 0;
+            let dry_mix = 10.0_f32.powf(-25.0 / 20.0);
+            for frames in [256, 128, 512, 480].into_iter().cycle() {
+                if pos + frames > input.len() {
+                    break;
+                }
+                let bypass = pos >= 8_000;
+                let mut block = input[pos..pos + frames].to_vec();
+                crate::allocations::assert_none(|| {
+                    processor.set_host_bypass(bypass);
+                    processor.process(&mut block, frames as u32)
+                })
+                .unwrap();
+                processor.runtime.as_ref().unwrap().wait_idle();
+                let scheduling = processor.scheduling_frames;
+                let delay = processor.synthesis_delay_frames;
+                if pos >= scheduling + delay {
+                    wet_blocks += usize::from(!bypass);
+                    for (i, actual) in block.into_iter().enumerate() {
+                        let dry = input[pos + i - scheduling - delay];
+                        let wet = reference[pos + i - scheduling];
+                        let expected = if bypass {
+                            dry
+                        } else {
+                            wet + dry_mix * (dry - wet)
+                        };
+                        assert!(
+                            (actual - expected).abs() < 1e-3,
+                            "{} at {}: {actual} != {expected}",
+                            model.name,
+                            pos + i
+                        );
+                    }
+                }
+                pos += frames;
+            }
+            assert!(wet_blocks > 0, "{}", model.name);
+        }
     }
 
     #[test]

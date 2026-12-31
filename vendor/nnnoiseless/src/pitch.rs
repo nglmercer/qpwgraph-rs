@@ -15,34 +15,19 @@ pub(crate) struct PitchFinder {
     last_gain: f32,
     // A buffer of size PITCH_BUF_SIZE / 2.
     pitch_buf: Vec<f32>,
-    // Scratch buffer of size PITCH_MAX_PERIOD + 1. We'll also use it for a scratch buffer of size
-    // PITCH_FRAME_SIZE  / 4 + (PITCH_MAX_PERIOD - 3 * PITCH_MIN_PERIOD) / 4,
-    // which is smaller.
+    // Shared by the coarse search and the sliding energy lookup.
     scratch: Vec<f32>,
-    // Scratch buffer of size PITCH_FRAME_SIZE / 4.
-    scratch2: Vec<f32>,
-    // Scratch buffer of length (PITCH_MAX_PERIOD - 3 * PITCH_MIN_PERIOD) / 2.
-    scratch3: Vec<f32>,
+    xcorr: Vec<f32>,
 }
 
 impl PitchFinder {
     pub(crate) fn new() -> PitchFinder {
-        assert!(
-            PITCH_MAX_PERIOD + 1
-                >= PITCH_FRAME_SIZE / 4 + (PITCH_MAX_PERIOD - 3 * PITCH_MIN_PERIOD) / 4
-        );
-
-        let pitch_buf = vec![0.0; PITCH_BUF_SIZE / 2];
-        let scratch = vec![0.0; PITCH_MAX_PERIOD + 1];
-        let scratch2 = vec![0.0; PITCH_FRAME_SIZE / 4];
-        let scratch3 = vec![0.0; (PITCH_MAX_PERIOD - 3 * PITCH_MIN_PERIOD) / 2];
         PitchFinder {
             last_period: 0,
             last_gain: 0.0,
-            pitch_buf,
-            scratch,
-            scratch2,
-            scratch3,
+            pitch_buf: vec![0.0; PITCH_BUF_SIZE / 2],
+            scratch: vec![0.0; (PITCH_MAX_PERIOD / 2 + 1).max(PITCH_BUF_SIZE / 4)],
+            xcorr: vec![0.0; (PITCH_MAX_PERIOD - 3 * PITCH_MIN_PERIOD) / 2],
         }
     }
 
@@ -82,37 +67,31 @@ impl PitchFinder {
         let y = &self.pitch_buf[..];
         let len = PITCH_FRAME_SIZE;
         let max_pitch = PITCH_MAX_PERIOD - 3 * PITCH_MIN_PERIOD;
-        let x_lp4 = &mut self.scratch2[..(len / 4)];
-        let y_lp4 = &mut self.scratch[..(len / 4 + max_pitch / 4)];
-        let xcorr = &mut self.scratch3[..];
+        let xcorr = &mut self.xcorr[..];
         let k = &crate::common().kernels;
 
-        // The signal in `self.pitch_buf` was already downsampled by a factor of 2. Downsample it
-        // again.
-        for j in 0..x_lp4.len() {
-            x_lp4[j] = x_lp[2 * j];
+        // Both coarse windows are views of the same 4x downsampled history.
+        let coarse = &mut self.scratch[..PITCH_BUF_SIZE / 4];
+        for (sample, pair) in coarse.iter_mut().zip(y.as_chunks::<2>().0) {
+            *sample = pair[0];
         }
-        for j in 0..y_lp4.len() {
-            y_lp4[j] = y[2 * j];
-        }
+        let x_lp4 = &coarse[PITCH_MAX_PERIOD / 4..];
+        let lags = &mut xcorr[..max_pitch / 4];
+        (k.xcorr)(x_lp4, coarse, lags);
+        let (first, second) = find_best_pitch(lags, coarse, len / 4);
 
-        // Use brute-force for the 4x downsampled data.
-        (k.xcorr)(&x_lp4, &y_lp4, &mut xcorr[0..(max_pitch / 4)]);
-        let (best_pitch, second_best_pitch) =
-            find_best_pitch(&xcorr[0..(max_pitch / 4)], &y_lp4, len / 4);
-
-        // Do a finer search on the 2x downsampled data. We still do pitch_search by brute force,
-        // but this time we only compute a few candidate values of the cross-correlation.
-        for i in 0..(max_pitch / 2) {
-            xcorr[i] = 0.0;
-            if (i as isize - 2 * best_pitch as isize).abs() > 2
-                && (i as isize - 2 * second_best_pitch as isize).abs() > 2
-            {
-                continue;
+        // Visit only the union of the two candidate neighbourhoods. Clear the
+        // rest for normalization and interpolation, including skipped neighbours.
+        xcorr.fill(0.0);
+        let mut end = 0;
+        for centre in [2 * first.min(second), 2 * first.max(second)] {
+            let start = centre.saturating_sub(2).max(end);
+            end = (centre + 3).min(xcorr.len());
+            for i in start..end {
+                xcorr[i] = inner_prod(x_lp, &y[i..], len / 2).max(-1.0);
             }
-            xcorr[i] = inner_prod(&x_lp[..], &y[i..], len / 2).max(-1.0);
         }
-        let (best_pitch, _) = find_best_pitch(&xcorr, &y, len / 2);
+        let (best_pitch, _) = find_best_pitch(xcorr, y, len / 2);
 
         // Use pseudo-interpolation to get the final pitch for the original signal.
         let offset: isize = if best_pitch > 0 && best_pitch < (max_pitch / 2) - 1 {
