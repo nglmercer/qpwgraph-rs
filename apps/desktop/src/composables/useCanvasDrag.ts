@@ -55,6 +55,10 @@ export function useCanvasDrag({ screenToWorld, bounds }: ReturnType<typeof usePa
     const hit = visible.renderedLinks.value.find(({ start, end }) => distanceToCubic(point, start, end) <= 9 / graph.zoom)
     if (hit) return graph.selectLink(hit.link)
     if (!event.shiftKey) graph.clearSelection()
+    if (event.pointerType === "touch") {
+      begin(event, { kind: "pan", origin: { x: graph.panX - event.clientX, y: graph.panY - event.clientY } })
+      return
+    }
     begin(event, { kind: "box", start: point, point, active: false, additive: event.shiftKey })
   }
 

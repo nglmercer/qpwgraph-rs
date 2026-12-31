@@ -30,7 +30,9 @@ beforeEach(() => {
   app = useAppStore(pinia)
   graph.connectService("ws://example.invalid")
   socket.hello()
+  expect(graph.snapshotReady).toBe(false)
   socket.reply(snapshot())
+  expect(graph.snapshotReady).toBe(true)
 })
 
 afterEach(() => {
@@ -145,6 +147,7 @@ it("rolls back pending moves immediately when the socket closes", async () => {
   socket.close()
   await expect(move).resolves.toBe(false)
   expect(graph.connected).toBe(false)
+  expect(graph.snapshotReady).toBe(false)
   expect(graph.nodeById(a)).toMatchObject({ x: 80, y: 360 })
   graph.disconnectService()
 })

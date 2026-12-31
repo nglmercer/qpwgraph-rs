@@ -175,4 +175,11 @@
     <string name="cd_info">More information</string>
     <string name="cd_dropdown">Dropdown</string>
     <string name="cd_level_meter">Audio level meter</string>
+    <string name="remote_title">Remote control</string>
+    <string name="remote_address">Desktop address</string>
+    <string name="remote_invalid">Use a host or ws:// address with a valid port</string>
+    <string name="remote_connect">Connect</string>
+    <string name="remote_relay">Phone audio relay</string>
+    <string name="remote_disconnect">Disconnect</string>
+    <string name="remote_error">Unable to display the graph. Update Android System WebView and try again.</string>
 </resources>

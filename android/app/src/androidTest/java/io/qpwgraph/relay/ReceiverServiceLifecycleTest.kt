@@ -21,6 +21,7 @@ class ReceiverServiceLifecycleTest {
         // foreground service. This is a service lifecycle test, not a test
         // of Android's background-start restriction.
         val activity = ActivityScenario.launch(MainActivity::class.java)
+        NativeRuntime.requireAvailable()
 
         try {
             repeat(10) {

@@ -1,8 +1,45 @@
-# qpwgraph Relay Android client
+# qpwgraph Android
 
-This directory contains the Android client for the qpwgraph audio relay. It
-reuses the Rust relay engine through `crates/pw-graph-relay-sdk` and a JNI
-bridge in `crates/pw-graph-relay-android`.
+## Remote control
+
+The launcher opens **Remote control**. The APK bundles the desktop Vue app
+and connects its WebSocket transport directly to the desktop service. This
+mode requires Android System WebView and works without the audio JNI library.
+
+1. Start the service on the computer. For example, replace the example IP
+   with the computer's address on a trusted private network.
+
+   ```bash
+   cargo run -p pw-graph-ui-service --features pipewire --bin qpwgraph-ui-service -- --listen 192.168.1.10:48124
+   ```
+
+   The socket grants graph control without authentication. Restrict access
+   to the phone using a firewall. Plain WS traffic is unencrypted. For USB
+   testing keep the default loopback listener, run
+   `adb reverse tcp:48124 tcp:48124` and enter `127.0.0.1` on the phone.
+2. Enter the host, `host:port`, or a full `ws://` or `wss://` address.
+   The default WS port is 48124. WSS requires a TLS proxy. Tap **Connect**.
+3. Drag the canvas to pan and use +/− to zoom. Tap a link and use the
+   disconnect action in the sidebar to remove it. Drag between ports to
+   reconnect. **Disconnect** in the top bar returns to the address form.
+   The app remembers the address and reconnects when returning to the graph.
+
+### WebView integration check
+
+Start a disposable service from the repository root with
+`cargo run -p pw-graph-ui-service -- --demo --listen 127.0.0.1:48125`.
+With the debug and test APKs installed on an emulator, run the following
+to change node 1's volume and read it back through a fresh WebView.
+
+```bash
+adb reverse tcp:48125 tcp:48125
+adb shell am instrument -w -e class io.qpwgraph.relay.RemoteGraphTest -e rustDemo true io.qpwgraph.relay.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+## Phone audio relay
+
+Open **Phone audio relay** to use the existing capture and playback controls.
+These require the native library below.
 
 ## Build the native library
 
@@ -25,6 +62,10 @@ CMake toolchain.
 Do not commit generated `.so` files.
 
 ## Build the app
+
+Install Bun 1.5 and Node.js 24. Run `bun install --frozen-lockfile` in
+`apps/desktop` first. Gradle builds the Vue assets into the app build directory
+with Bun on PATH. Run the Gradle commands below from `android/`.
 
 Open `android/` in Android Studio, or run the Gradle task from a machine with
 the Android SDK configured:

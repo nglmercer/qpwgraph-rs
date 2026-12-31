@@ -781,7 +781,7 @@ class RelayService : Service() {
     private fun contentIntent(): android.app.PendingIntent = android.app.PendingIntent.getActivity(
         this,
         0,
-        Intent(this, MainActivity::class.java)
+        Intent(this, RelayActivity::class.java)
             .setAction(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_LAUNCHER)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),

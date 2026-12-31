@@ -4,7 +4,23 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val desktop = rootProject.file("../apps/desktop")
+val webAssets = layout.buildDirectory.dir("generated/remoteWeb")
+val buildRemoteWeb by tasks.registering(Exec::class) {
+    workingDir(desktop)
+    inputs.dir(desktop.resolve("../../crates/pw-graph-i18n/locales"))
+    inputs.files(fileTree(desktop) {
+        include("src/**", "public/**", "*.ts", "index.html", "package.json", "bun.lock")
+    })
+    outputs.dir(webAssets)
+    environment("VITE_GRAPH_TRANSPORT", "ws")
+    commandLine("bun", "run", "vite", "build", "--outDir", webAssets.get().asFile, "--emptyOutDir")
+}
+
+tasks.named("preBuild").configure { dependsOn(buildRemoteWeb) }
+
 android {
+    sourceSets["main"].assets.srcDir(webAssets)
     namespace = "io.qpwgraph.relay"
     compileSdk = 35
 
@@ -47,6 +63,7 @@ android {
 }
 
 dependencies {
+    implementation("androidx.webkit:webkit:1.12.1")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.core:core-ktx:1.15.0")

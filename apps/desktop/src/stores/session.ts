@@ -71,6 +71,7 @@ export const useSessionStore = defineStore("session", () => {
     return (id: string) => index.get(id)
   })
   const connected = ref(false)
+  const snapshotReady = ref(false)
   const statusKind = ref<"demo" | "connected" | "message">("demo")
   const status = ref("")
   let client: Client | undefined
@@ -97,12 +98,14 @@ export const useSessionStore = defineStore("session", () => {
       effectUpdates.prune(next.effectInstances)
       selection.prune(next)
       confirmed.value = next
+      snapshotReady.value = true
       statusKind.value = next.backend === "browser-mock" ? "demo" : "connected"
       status.value = next.backend
     }
     active.onStatus = report
     active.onConnection = (online) => {
       connected.value = online
+      if (!online) snapshotReady.value = false
     }
     active.connect(url)
   }
@@ -121,6 +124,7 @@ export const useSessionStore = defineStore("session", () => {
     recorderForNode,
     videoFilterForNode,
     connected,
+    snapshotReady,
     status,
     statusKind,
     connectService,

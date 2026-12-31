@@ -41,4 +41,11 @@
     <string name="alert_success">Éxito</string>
     <string name="alert_warning">Advertencia</string>
     <string name="alert_error">Error</string>
+    <string name="remote_title">Control remoto</string>
+    <string name="remote_address">Dirección del PC</string>
+    <string name="remote_invalid">Usa un host o una dirección ws:// con un puerto válido</string>
+    <string name="remote_connect">Conectar</string>
+    <string name="remote_relay">Relay de audio del teléfono</string>
+    <string name="remote_disconnect">Desconectar</string>
+    <string name="remote_error">No se pudo mostrar el grafo. Actualiza Android System WebView y vuelve a intentarlo.</string>
 </resources>
