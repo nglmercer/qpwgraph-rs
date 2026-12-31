@@ -19,6 +19,7 @@ lists the frame sizes and synthesis delays. FastEnhancer processes each active
 channel independently with the native Rust engine at 48 kHz. Its loader checks
 the embedded weights and waits for the worker to initialize before publishing
 the node. The aligned delay includes at least 40 ms of scheduling headroom.
+That allowance can grow up to the history reserved for the dry path.
 
 Input and output carry generation and absolute host-frame positions. Native
 frame assembly and both sinc resamplers remain continuous across callbacks.
@@ -97,6 +98,8 @@ insertion derives the source layout, while an unresolved standalone node
 safely starts mono. The policy, rather than that first runtime resolution, is
 persisted, so restoration does not accidentally turn `Auto` into `Fixed(1)`.
 RNNoise uses `builtin.adaptive-noise-suppressor` to preserve saved parameters.
+Saved Hush effects migrate to Nano with their routes, enabled state, channel
+policy, and parameter values.
 
 Windows currently supports the built-in effect registry in the user-mode
 realtime router. A persisted `module_path` is rejected explicitly because no

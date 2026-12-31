@@ -285,6 +285,59 @@ fn effect_configuration_round_trips() {
 }
 
 #[test]
+fn saved_hush_effects_migrate_to_nano_with_their_original_settings() {
+    let directory = std::env::temp_dir().join(format!(
+        "pw-graph-config-noise-suppressor-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("config.toml");
+    let mut legacy = AppConfig::default();
+    let mut instance = EffectInstanceConfig {
+        instance_id: "voice-filter".into(),
+        effect_id: "builtin.hush-noise-suppressor".into(),
+        module_path: None,
+        enabled: false,
+        parameters: [("reduction-db".into(), 30.0), ("bypass".into(), 1.0)].into(),
+        channel_policy: ChannelPolicy::Fixed(2),
+    };
+    legacy.effects.push(PersistedEffect {
+        instance: instance.clone(),
+        source: None,
+        destination: None,
+        position: [10.0, 20.0],
+    });
+    legacy
+        .windows_application_routes
+        .push(WindowsApplicationRoute {
+            effect_chain: vec![instance.effect_id.clone()],
+            effect_instances: vec![instance.clone()],
+            ..Default::default()
+        });
+    std::fs::write(&path, toml::to_string(&legacy).unwrap()).unwrap();
+    instance.effect_id = pw_graph_effects::NANO_ID.into();
+    let mut expected = legacy.clone();
+    expected.effects[0].instance = instance.clone();
+    expected.windows_application_routes[0].effect_chain[0] = instance.effect_id.clone();
+    expected.windows_application_routes[0].effect_instances[0] = instance.clone();
+
+    let loaded = AppConfig::load_from(&path).unwrap();
+    assert_eq!(loaded, expected);
+    assert_eq!(
+        loaded.windows_application_routes[0]
+            .restorable_effect_instances()
+            .unwrap(),
+        [instance]
+    );
+    legacy.save_to(&path).unwrap();
+    assert_eq!(
+        toml::from_str::<AppConfig>(&std::fs::read_to_string(&path).unwrap()).unwrap(),
+        expected
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn channel_policy_round_trips_and_legacy_channels_migrate_without_losing_intent() {
     let mut config = AppConfig::default();
     config.effects.push(PersistedEffect {

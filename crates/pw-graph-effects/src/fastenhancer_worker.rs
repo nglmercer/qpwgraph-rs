@@ -455,7 +455,7 @@ impl FastEnhancerRuntime {
     /// discontinuity. The effective scheduling allowance only grows: a
     /// larger quantum or measured worker cost can never make the wet request
     /// move earlier in time. This is allocation-free and uses atomics only.
-    pub fn observe_quantum(&self, frames: u32) -> usize {
+    pub fn observe_quantum(&self, frames: u32, max_scheduling_frames: usize) -> usize {
         let frames = frames as usize;
         self.diagnostics
             .host_quantum
@@ -485,7 +485,8 @@ impl FastEnhancerRuntime {
         // Once several worker observations exist, use the stable p99 rather
         // than one cold outlier as the timing budget. The schedule is
         // grow-only for the lifetime of this prepared stream, so the dry/wet
-        // timeline cannot move earlier during normal operation.
+        // timeline cannot move earlier during normal operation. Bound it by
+        // the same preallocated history used for dry fallback and bypass.
         let stable_p99_frames = if self.diagnostics.performance_windows.load(Ordering::Acquire)
             >= FASTENHANCER_OVERLOAD_OBSERVATIONS as u64
         {
@@ -502,7 +503,8 @@ impl FastEnhancerRuntime {
         let target = frames
             .saturating_add(minimum_headroom)
             .max(stable_p99_frames.saturating_add(frames))
-            .max((sample_rate * FASTENHANCER_SCHEDULING_MS as usize).div_ceil(1000));
+            .max((sample_rate * FASTENHANCER_SCHEDULING_MS as usize).div_ceil(1000))
+            .min(max_scheduling_frames);
         let mut current = self.diagnostics.scheduling_frames.load(Ordering::Acquire) as usize;
         while current < target {
             match self.diagnostics.scheduling_frames.compare_exchange_weak(

@@ -7,7 +7,7 @@ use super::windows::{
     WindowsApplicationRoute, WindowsApplicationSelector, WindowsConfig, WindowsRelayReceiveTarget,
 };
 use pw_graph_core::{NodeAppearance, PortKey};
-use pw_graph_effects::EffectInstanceConfig;
+use pw_graph_effects::{EffectInstanceConfig, NANO_ID};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -496,10 +496,39 @@ impl AppConfig {
         }
     }
 
+    fn migrate_noise_suppressor(&mut self) {
+        fn replace_legacy_builtin(instance: &mut EffectInstanceConfig) -> Option<String> {
+            if instance.effect_id == "builtin.hush-noise-suppressor"
+                && instance.module_path.is_none()
+            {
+                return Some(std::mem::replace(&mut instance.effect_id, NANO_ID.into()));
+            }
+            None
+        }
+
+        for effect in &mut self.effects {
+            replace_legacy_builtin(&mut effect.instance);
+        }
+        for route in &mut self.windows_application_routes {
+            for (index, instance) in route.effect_instances.iter_mut().enumerate() {
+                if let Some(previous_id) = replace_legacy_builtin(instance) {
+                    if let Some(chain_id) = route
+                        .effect_chain
+                        .get_mut(index)
+                        .filter(|id| **id == previous_id)
+                    {
+                        *chain_id = NANO_ID.into();
+                    }
+                }
+            }
+        }
+    }
+
     pub fn load_from(path: impl AsRef<Path>) -> Result<Self, ConfigError> {
         let text = std::fs::read_to_string(path).map_err(ConfigError::Read)?;
         let mut config: Self = toml::from_str(&text)?;
         config.migrate_relay_mode();
+        config.migrate_noise_suppressor();
         Ok(config)
     }
 
@@ -515,6 +544,7 @@ impl AppConfig {
         // while it is being saved.
         let mut config = self.clone();
         config.migrate_relay_mode();
+        config.migrate_noise_suppressor();
         let text = toml::to_string_pretty(&config)?;
         pw_graph_utils::atomic_write(path.as_ref(), text.as_bytes(), true)
             .map_err(ConfigError::Write)

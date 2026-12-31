@@ -383,10 +383,12 @@ impl EffectProcessor for FastEnhancerNoiseSuppressor {
         // callbacks may vary, but scheduling only grows so the wet timeline
         // never moves earlier and never asks the worker for the callback it
         // has just received.
-        self.scheduling_frames = runtime.observe_quantum(frames);
         if let Some(delay) = &mut self.dry_delay {
+            let channels = spec.channels as usize;
+            let max_scheduling_frames = delay.capacity() / channels - self.synthesis_delay_frames;
+            self.scheduling_frames = runtime.observe_quantum(frames, max_scheduling_frames);
             let delay_frames = self.scheduling_frames + self.synthesis_delay_frames;
-            delay.set_delay_preserve(delay_frames * spec.channels as usize);
+            delay.set_delay_preserve(delay_frames * channels);
         }
         for sample in buffer.iter_mut() {
             if !sample.is_finite() {
@@ -713,7 +715,7 @@ mod tests {
             .unwrap();
             let mut dry =
                 DryDelay::new((p.scheduling_frames + p.synthesis_delay_frames) * channels as usize);
-            dry.set_delay(dry.samples.len());
+            dry.set_delay(dry.capacity());
             let mut changed = false;
             let mut position = 0;
             for index in 0..80 {
@@ -849,7 +851,7 @@ mod tests {
         assert!(host_disabled.set_host_bypass(true));
 
         let mut dry = DryDelay::new(wet.scheduling_frames + wet.synthesis_delay_frames);
-        dry.set_delay(dry.samples.len());
+        dry.set_delay(dry.capacity());
         let mut wet_changed = false;
         for block_index in 0..70 {
             let input: Vec<f32> = (0..256)
@@ -1359,6 +1361,53 @@ mod tests {
     }
 
     #[test]
+    fn worker_headroom_is_bounded_by_the_aligned_dry_history() {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let mut processor = FastEnhancerNoiseSuppressor::default();
+        processor
+            .prepare(AudioSpec {
+                sample_rate: 48_000,
+                channels: 1,
+                max_frames: 256,
+            })
+            .unwrap();
+        processor.set_host_bypass(true);
+        let diagnostics = processor.diagnostics.as_ref().unwrap().clone();
+        diagnostics.paused.store(true, Relaxed);
+        diagnostics.performance_windows.store(100, Relaxed);
+        diagnostics
+            .stable_worker_p99_ns
+            .store(1_000_000_000, Relaxed);
+
+        let capacity = processor.dry_delay.as_ref().unwrap().capacity();
+        let mut first = [0.0; 256];
+        first[0] = 0.25;
+        processor.process(&mut first, 256).unwrap();
+        assert!(first.iter().all(|sample| *sample == 0.0));
+        assert_eq!(
+            processor.scheduling_frames + processor.synthesis_delay_frames,
+            capacity
+        );
+        assert_eq!(
+            diagnostics.total_latency_frames.load(Relaxed),
+            capacity as u64
+        );
+
+        let mut output = Vec::new();
+        while output.len() + 256 <= capacity {
+            let mut block = [0.0; 256];
+            processor.process(&mut block, 256).unwrap();
+            output.extend(block);
+        }
+        assert_eq!(
+            output.iter().position(|sample| *sample != 0.0),
+            Some(capacity - 256)
+        );
+        assert_eq!(output[capacity - 256], 0.25);
+    }
+
+    #[test]
     fn realtime_process_keeps_prepared_buffer_capacities() {
         let mut processor = FastEnhancerNoiseSuppressor::default();
         processor
@@ -1374,7 +1423,6 @@ mod tests {
             .dry_delay
             .as_ref()
             .expect("prepared dry delay")
-            .samples
             .capacity();
         for _ in 0..16 {
             let mut block = vec![0.0; 960];
@@ -1387,7 +1435,6 @@ mod tests {
                 .dry_delay
                 .as_ref()
                 .expect("prepared dry delay")
-                .samples
                 .capacity(),
             delay_capacity
         );

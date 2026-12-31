@@ -5,7 +5,7 @@
 //! recovery use the same timeline without allocating in `process()`.
 
 pub(crate) struct DryDelay {
-    pub(crate) samples: Vec<f32>,
+    samples: Vec<f32>,
     position: usize,
     delay: usize,
 }
@@ -22,6 +22,10 @@ impl DryDelay {
     pub(crate) fn reset(&mut self) {
         self.samples.fill(0.0);
         self.position = 0;
+    }
+
+    pub(crate) fn capacity(&self) -> usize {
+        self.samples.len()
     }
 
     pub(crate) fn set_delay(&mut self, delay: usize) {
