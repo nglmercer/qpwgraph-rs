@@ -16,6 +16,61 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class TransmitterTest {
     @Test
+    fun switchingOneEmitterKeepsTheOtherSessionPlaying() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as RelayApplication
+        val relay = app.relay
+        val ids = List(2) { UUID.randomUUID().toString() }
+        val clients = mutableListOf<Long>()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            runBlocking {
+                try {
+                    val request = JSONObject().put("action", "start").put("mode", "receiver")
+                        .put("transport", "auto").put("port", 48128).put("pin", "123456")
+                    relay.command(request).join()
+                    val address = JSONObject(relay.state.value).getJSONArray("addresses").getString(0)
+                    val sessions = ids.mapIndexed { index, id ->
+                        val client = RelayJson.createdHandle(
+                            NativeBridge.createMode("PC $index", id, "[]", "emitter", 0L, "opus", "auto", 48000, 2, 20),
+                        ) { "Client creation failed" }
+                        clients.add(client)
+                        JSONObject(NativeBridge.connect(client, address, "123456")).getLong("session")
+                    }
+                    val samples = FloatArray(1920) { 0.25f }
+                    withTimeout(8000) {
+                        while (true) {
+                            clients.forEach { NativeBridge.pushCapture(it, samples, samples.size) }
+                            val peers = JSONObject(relay.state.value).getJSONArray("sessions")
+                            if (peers.length() == 2) break
+                            delay(20)
+                        }
+                    }
+                    val offer = JSONObject(NativeBridge.offerMode(clients.first(), sessions.first(), "receiver", 1L))
+                    check(offer.getString("type") == "mode_offered")
+                    withTimeout(8000) {
+                        while (true) {
+                            val state = JSONObject(relay.state.value)
+                            check(state.getBoolean("active") && state.getString("mode") == "receiver")
+                            val live = state.getJSONArray("sessions")
+                            val queued = NativeBridge.pushCapture(clients.last(), samples, samples.size)
+                            if (state.getBoolean("awaitingCapture") && live.length() == 1 &&
+                                live.getJSONObject(0).getString("name") == "PC 1" && queued == samples.size
+                            ) break
+                            delay(20)
+                        }
+                    }
+                } finally {
+                    clients.forEach { client ->
+                        NativeBridge.disconnect(client)
+                        NativeBridge.release(client)
+                    }
+                    relay.command(JSONObject().put("action", "stop")).join()
+                    ids.forEach { id -> relay.command(JSONObject().put("action", "forget").put("id", id)).join() }
+                }
+            }
+        }
+    }
+
+    @Test
     fun microphoneFramesReachReceiverAfterPinAndTrustedHandshake() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val app = instrumentation.targetContext.applicationContext as RelayApplication

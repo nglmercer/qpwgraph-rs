@@ -126,7 +126,7 @@ function receive(event: MessageEvent<string>) {
       pin.value = qr.pin ?? ""
     }
   } else if (typeof data.active === "boolean") {
-    if (data.awaitingCapture && !state.value?.awaitingCapture) {
+    if (data.awaitingCapture && !data.active && state.value?.active) {
       mode.value = "emitter"
       reset()
     }
@@ -180,6 +180,12 @@ defineExpose({ open, active: computed(() => state.value?.active) })
       <p v-if="!state.sessions.length">{{ t("Esperando conexión…", "Waiting for connection…") }}</p>
       <p v-for="session in state.sessions" :key="session.address">
         {{ session.name }} · {{ session.link }} {{ session.control }} {{ session.audio }}
+      </p>
+      <p v-if="state.awaitingCapture" role="status">
+        {{ t(
+          "Un PC cambió a receptor. Para transmitir, detén primero la recepción de todos los PC.",
+          "A desktop switched to receiver. To transmit, first stop receiving from all desktops.",
+        ) }}
       </p>
       <button id="phone-stop" class="primary" @click="send('stop')">{{ t("Detener", "Stop") }}</button>
       <template v-if="mode === 'receiver'">

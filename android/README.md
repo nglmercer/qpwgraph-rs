@@ -56,7 +56,9 @@ still operates the computer. Both endpoints use Opus at 48 kHz stereo.
 
 When the desktop switches to transmitting, the phone replaces its capture
 worker with a receiver on the last listening port (48123 by default).
-When the desktop switches to receiving, select it on the phone and tap
+When a desktop switches to receiving, only its session ends. The phone keeps
+playing the other desktops. To transmit, stop the receiver on the phone,
+select the desktop and tap
 **Start audio** to authorize transmission.
 
 The foreground service runs independently of the WebView. Grant notification

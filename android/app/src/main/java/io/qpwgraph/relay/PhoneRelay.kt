@@ -254,14 +254,15 @@ internal class PhoneRelay(application: Application) {
         for (i in 0 until events.length()) {
             val event = events.getJSONObject(i)
             when (event.optString("type")) {
-                "mode_resolved", "direction_resolved" -> {
-                    val next = when (event.optString("direction")) {
-                        "mobile_to_desktop" -> "emitter"
-                        "desktop_to_mobile" -> "receiver"
-                        else -> event.getString("mode")
-                    }
-                    if ((receiver && next == "emitter") || (!receiver && next == "receiver")) {
-                        changeMode(transport)
+                "mode_resolved" -> {
+                    val next = event.getString("mode")
+                    if (receiver && next == "emitter") {
+                        // A listener may serve several PCs. Only the user may
+                        // stop it to start capturing audio on the phone.
+                        NativeBridge.hostDisconnectSession(handle, event.getLong("session"))
+                        awaitingCapture = true
+                    } else if (!receiver && next == "receiver") {
+                        switchToReceiver(transport)
                         return
                     }
                 }
@@ -291,14 +292,9 @@ internal class PhoneRelay(application: Application) {
     // The desktop retires the old connection after a flow change. Retire its
     // matching Android worker before starting the new listener. Opening a
     // microphone or a projection always requires a local user action.
-    private suspend fun changeMode(transport: String) {
+    private suspend fun switchToReceiver(transport: String) {
         closeSession()
         message = ""
-        if (receiver) {
-            receiver = false
-            awaitingCapture = true
-            return
-        }
         start(
             JSONObject()
                 .put("mode", "receiver")
