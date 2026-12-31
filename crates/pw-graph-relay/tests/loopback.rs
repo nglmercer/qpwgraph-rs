@@ -328,19 +328,17 @@ fn receiver_host_mixes_multiple_emitters() {
     );
 
     let mut received = Vec::new();
-    for index in 0..8usize {
-        client_a_handle.push_capture(&[0.25f32; FRAME]);
-        client_b_handle.push_capture(&[0.5f32; FRAME]);
-        let settled = index.saturating_sub(PIPELINE_SLACK) * FRAME;
-        wait_until(|| {
-            drain_playback(&host_handle, &mut received);
-            received.len() >= settled
-        });
-    }
-    assert!(wait_until(|| {
+    // The mixer consumes whichever inputs have arrived. Wait for both
+    // producers to deliver each bounded batch before draining either one.
+    for _ in 0..4 {
+        for _ in 0..2 {
+            client_a_handle.push_capture(&[0.25f32; FRAME]);
+            client_b_handle.push_capture(&[0.5f32; FRAME]);
+        }
+        assert!(wait_until(|| host_handle.playback_levels().0 == 4 * FRAME));
         drain_playback(&host_handle, &mut received);
-        received.len() >= FRAME * 8
-    }));
+    }
+    assert_eq!(received.len(), FRAME * 8);
     assert!(received[..FRAME * 8]
         .iter()
         .all(|sample| (*sample - 0.75).abs() < 0.01));
