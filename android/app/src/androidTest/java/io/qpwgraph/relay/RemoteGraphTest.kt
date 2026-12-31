@@ -28,6 +28,42 @@ class RemoteGraphTest {
         awaitScript(webView(scenario), "document.querySelector('#address')?.value === 'ws://127.0.0.1:48126'")
     }
 
+    @Test
+    fun receiverSurvivesBackgroundAndRecreationUntilNotificationStop() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext.applicationContext as RelayApplication
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            instrumentation.uiAutomation.grantRuntimePermission(app.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+        withGraph { scenario, view ->
+            val show = "document.querySelector('.phone').click()"
+            val stop = "!!document.querySelector('#phone-stop')"
+            evaluate(view, show)
+            awaitScript(view, "!!document.querySelector('#phone-start:enabled')")
+            evaluate(view, "document.querySelector('#phone-start').click()")
+            try {
+                awaitScript(view, stop)
+                val initial = org.json.JSONObject(app.relay.state.value)
+                val manager = app.getSystemService(android.app.NotificationManager::class.java)
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                SystemClock.sleep(1200)
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                scenario.recreate()
+                val next = webView(scenario)
+                awaitScript(next, "!!document.querySelector('.phone')")
+                evaluate(next, show)
+                awaitScript(next, stop)
+                check(initial.getString("pin") == org.json.JSONObject(app.relay.state.value).getString("pin"))
+                val notification = manager.activeNotifications.single { it.id == 48123 }
+                notification.notification.actions.single().actionIntent.send()
+                awaitScript(next, "!document.querySelector('#phone-stop')")
+                check(manager.activeNotifications.none { it.id == 48123 })
+            } finally {
+                kotlinx.coroutines.runBlocking { app.relay.command(org.json.JSONObject().put("action", "stop")).join() }
+            }
+        }
+    }
+
     // Opt in only with a disposable Rust --demo service (see android/README.md).
     @Test
     fun demoVolumeSurvivesNewConnection() {
@@ -97,7 +133,7 @@ class RemoteGraphTest {
             if (evaluate(view, script) == "true") return
             SystemClock.sleep(200)
         }
-        error("Timed out waiting for $script. Body: " + evaluate(view, "document.body?.innerText"))
+        error("Timed out waiting for $script. Body: " + evaluate(view, "document.querySelector('[role=alert]')?.innerText"))
     }
 
     private fun evaluate(view: WebView, script: String): String {

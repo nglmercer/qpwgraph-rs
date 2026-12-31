@@ -35,12 +35,42 @@ adb reverse tcp:48125 tcp:48125
 adb shell am instrument -w -e class io.qpwgraph.relay.RemoteGraphTest -e rustDemo true io.qpwgraph.relay.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
+## This phone
+
+Open **This phone** from the launcher or graph toolbar. The desktop relay panel
+still operates the computer. Both endpoints use Opus at 48 kHz stereo.
+
+- **Receiver** plays desktop audio on Android. Choose a port (48123 by
+  default), start audio and enter the displayed address and PIN on the PC
+  transmitter. The QR encodes the first address. Select a different address
+  manually if needed. The slider adjusts phone playback gain.
+- **Transmitter** sends the microphone or eligible app playback to the PC.
+  Start the desktop receiver first. Select a discovered receiver, enter its
+  address and PIN, paste its QR payload or photograph the QR with the system
+  camera. Android requires audio permission and, for app capture, Android 10+
+  and a fresh screen capture grant. Select the entire screen when required.
+  Apps may opt out. Stop and restart to change sources.
+- For ADB set both endpoints to ADB and use loopback. With a phone receiver
+  run `adb forward tcp:48123 tcp:48123`. With a PC receiver run
+  `adb reverse tcp:48123 tcp:48123`. Normal Wi-Fi and USB tethering use Auto.
+
+The foreground service runs independently of the WebView. Grant notification
+permission for the **Stop** action. Reopening the app subscribes to the same
+session. Active sessions use the relay engine's authenticated resume and
+discovery for link changes. After a terminal disconnect, select a paired
+receiver and start again. Android Keystore protects the pairing credentials.
+Use **Paired devices** while stopped to forget one. The PIN stays in memory.
+
 ## Build the app
 
 With JDK 17, Android SDK 35, Node.js 24 and Bun 1.5 on PATH:
 
 ```bash
 (cd apps/desktop && bun install --frozen-lockfile)
+sdkmanager "ndk;28.2.13676358"
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+cargo install cargo-ndk --version 4.1.2 --locked
+android/build-audio.sh
 (cd android && ./gradlew :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest)
 ```
 
@@ -49,5 +79,6 @@ hosts the WebView and handles system insets, back navigation and renderer
 cleanup. The address form, connection, graph and settings all run in Vue.
 The address is saved in WebView local storage.
 
-The WebView controls the remote desktop, including its existing relay panel.
-Phone capture and playback would need a WebView-based relay implementation.
+Run the audio build from the repository root with ANDROID_HOME set after
+changing the relay engine. Without the JNI libraries the APK supports remote
+graph control only. The phone panel needs WebMessageListener support.

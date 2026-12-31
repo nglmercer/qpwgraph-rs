@@ -553,15 +553,13 @@ impl RelayClientPrepared {
 
         // Wait for the handshake outcome so callers get synchronous errors.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-        let mut trusted_peer = None;
+        let trusted_peer = std::sync::OnceLock::new();
         loop {
-            for event in handle.events() {
+            let events = handle.events();
+            // A fast host can acknowledge enrollment in the same batch as establishment.
+            remember_enrollment(&trusted_peer, &events);
+            for event in events {
                 match event {
-                    RelayEvent::TrustedPeerAvailable {
-                        peer_id, secret, ..
-                    } => {
-                        trusted_peer = Some(TrustedPeer { peer_id, secret });
-                    }
                     RelayEvent::SessionEstablished { id, peer, .. } if id == session => {
                         return Ok(RelayClient {
                             _engine: engine,
@@ -609,7 +607,7 @@ impl RelayClientPrepared {
                             handle,
                             session,
                             host_name: peer.name,
-                            trusted_peer: None,
+                            trusted_peer: std::sync::OnceLock::new(),
                         });
                     }
                     RelayEvent::SessionLost { id, reason } if id == session => {
@@ -628,13 +626,27 @@ impl RelayClientPrepared {
     }
 }
 
+fn remember_enrollment(slot: &std::sync::OnceLock<TrustedPeer>, events: &[RelayEvent]) {
+    for event in events {
+        if let RelayEvent::TrustedPeerAvailable {
+            peer_id, secret, ..
+        } = event
+        {
+            let _ = slot.set(TrustedPeer {
+                peer_id: peer_id.clone(),
+                secret: *secret,
+            });
+        }
+    }
+}
+
 /// A connected relay client.
 pub struct RelayClient {
     _engine: RelayEngine,
     handle: RelayHandle,
     session: SessionId,
     host_name: String,
-    trusted_peer: Option<TrustedPeer>,
+    trusted_peer: std::sync::OnceLock<TrustedPeer>,
 }
 
 impl RelayClient {
@@ -648,9 +660,10 @@ impl RelayClient {
 
     /// Credential created by an explicit PIN pairing, if enabled in the
     /// builder. Store it in owner-only application storage and pass it to a
-    /// later trusted connect.
+    /// later trusted connect. Poll [Self::events] for asynchronous enrollment
+    /// acknowledgments after the audio connection has started.
     pub fn trusted_peer(&self) -> Option<TrustedPeer> {
-        self.trusted_peer.clone()
+        self.trusted_peer.get().cloned()
     }
 
     pub fn handle(&self) -> RelayHandle {
@@ -695,7 +708,9 @@ impl RelayClient {
     }
 
     pub fn events(&self) -> Vec<RelayEvent> {
-        self.handle.events()
+        let events = self.handle.events();
+        remember_enrollment(&self.trusted_peer, &events);
+        events
     }
 
     /// Disconnect from the host.

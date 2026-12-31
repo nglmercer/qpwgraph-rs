@@ -19,10 +19,7 @@ val buildRemoteWeb by tasks.registering(Exec::class) {
 tasks.named("preBuild").configure { dependsOn(buildRemoteWeb) }
 
 android {
-    sourceSets["main"].apply {
-        assets.srcDir(webAssets)
-        jniLibs.setSrcDirs(emptyList<String>())
-    }
+    sourceSets["main"].assets.srcDir(webAssets)
     namespace = "io.qpwgraph.relay"
     compileSdk = 35
 
@@ -46,6 +43,10 @@ android {
 }
 
 dependencies {
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("com.google.zxing:core:3.5.3")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20260814")
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.activity:activity:1.10.0")
     implementation("androidx.core:core-ktx:1.15.0")

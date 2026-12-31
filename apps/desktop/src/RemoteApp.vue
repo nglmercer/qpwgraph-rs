@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from "vue"
+import PhoneAudio from "./PhoneAudio.vue"
 import App from "./App.vue"
 import AppIcon from "@/components/ui/AppIcon.vue"
 import { remoteEndpoint } from "@/bridge/remoteEndpoint"
 
+const phone = ref<InstanceType<typeof PhoneAudio>>()
 const es = navigator.language.startsWith("es")
 const address = ref(localStorage.getItem("remoteAddress") ?? "")
 const endpoint = ref("")
@@ -39,6 +41,7 @@ onBeforeUnmount(() => window.removeEventListener("popstate", leaveGraph))
       <AppIcon name="brand" alt="qpwgraph" />
       <strong>{{ host }}</strong>
       <button type="button" @click="disconnect">{{ es ? "Desconectar" : "Disconnect" }}</button>
+      <button type="button" class="phone" @click="phone?.open()">{{ phone?.active ? "● " : "" }}{{ es ? "Este teléfono" : "This phone" }}</button>
     </header>
     <div class="min-h-0 flex-1"><App :endpoint="endpoint" /></div>
   </div>
@@ -58,8 +61,10 @@ onBeforeUnmount(() => window.removeEventListener("popstate", leaveGraph))
           : (es ? "Introduce una IP o URL WebSocket de tu red privada." : "Enter an IP or WebSocket URL on your private network.") }}
       </p>
       <button type="submit" :disabled="!address.trim()">{{ es ? "Conectar" : "Connect" }}</button>
+      <button type="button" class="phone" @click="phone?.open()">{{ phone?.active ? "● " : "" }}{{ es ? "Este teléfono" : "This phone" }}</button>
     </form>
   </main>
+  <PhoneAudio ref="phone" />
 </template>
 
 <style scoped>
@@ -83,6 +88,7 @@ input { margin-top: 8px; background: var(--field); border: 1px solid var(--borde
 p { margin: 8px 0 24px; font-size: 13px; color: var(--text-secondary); }
 [role=alert] { color: #ff9999; }
 form button { font-weight: 600; background: var(--accent); color: #101923; }
+form .phone { background: var(--surface); color: var(--accent); margin-top: 12px; }
 button:disabled { opacity: .5; }
 header { background: var(--surface); padding: 0 14px; font-size: 14px; }
 strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

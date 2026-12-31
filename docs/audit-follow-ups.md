@@ -1,7 +1,6 @@
 # Audit follow-ups — resolved and extended relay UX
 
-> Historical record of the original relay audit. The Android JNI app and NDK
-> checks described here were subsequently removed. See the
+> Historical record of the original relay audit. The Android UI now runs in Vue. See the
 > [Android WebView client](../android/README.md) for current setup and validation.
 
 The original audit findings and the broader trusted-cable follow-ups are

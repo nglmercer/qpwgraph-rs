@@ -16,6 +16,7 @@ import androidx.core.view.updatePadding
 import androidx.webkit.WebViewAssetLoader
 
 class MainActivity : ComponentActivity() {
+    private val bridge = PhoneBridge(this)
     private var browser: WebView? = null
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -32,6 +33,7 @@ class MainActivity : ComponentActivity() {
             .build()
         val web = WebView(this)
         browser = web
+        bridge.attach(web)
         web.settings.apply {
             allowFileAccess = false
             allowContentAccess = false
@@ -75,6 +77,7 @@ class MainActivity : ComponentActivity() {
     private fun releaseBrowser() {
         val web = browser ?: return
         browser = null
+        bridge.detach()
         (web.parent as? ViewGroup)?.removeView(web)
         web.destroy()
     }

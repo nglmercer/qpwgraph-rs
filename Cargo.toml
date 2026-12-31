@@ -14,6 +14,7 @@ members = [
     "crates/pw-graph-app",
     "crates/pw-graph-relay",
     "crates/pw-graph-relay-sdk",
+    "crates/pw-graph-relay-android",
     "crates/pw-graph-video",
     "crates/pw-graph-ui-protocol",
     "crates/pw-graph-ui-service",

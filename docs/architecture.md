@@ -33,7 +33,10 @@ Two further crates carry the relay:
 - `pw-graph-relay-sdk`: the stable third-party API over that engine.
 
 [Android](../android/README.md) bundles the desktop Vue frontend in WebView and
-connects to the UI service over WebSocket.
+connects to the UI service over WebSocket. The phone panel uses an
+origin-restricted WebMessageListener for commands and session state. The
+foreground service pumps PCM between Android audio APIs and the Rust relay
+SDK via JNI independently of the WebView lifetime.
 
 The optional Windows driver is a separate nested workspace at
 `drivers/windows-audio`; it is deliberately excluded from normal application

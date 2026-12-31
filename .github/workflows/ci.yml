@@ -99,9 +99,20 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Build Rust audio for Android
+        run: |
+          sdkmanager "ndk;28.2.13676358"
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          cargo install cargo-ndk --version 4.1.2 --locked
+          android/build-audio.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-audio
+          path: android/app/src/main/jniLibs
+          if-no-files-found: error
       - name: Android lint
         working-directory: android
-        run: ./gradlew --no-daemon :app:lintDebug
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug
       - name: Compile Android instrumentation tests
         working-directory: android
         run: ./gradlew --no-daemon :app:assembleDebugAndroidTest
@@ -114,10 +125,9 @@ jobs:
           apk=app/build/outputs/apk/debug/app-debug.apk
           unzip -p "$apk" assets/index.html | grep 'type="module"'
           unzip -t "$apk" 'assets/assets/*.js'
-          if unzip -Z1 "$apk" | grep '^lib/'; then
-            echo "Unexpected native libraries in the WebView APK" >&2
-            exit 1
-          fi
+          for abi in x86_64 arm64-v8a armeabi-v7a; do
+            unzip -t "$apk" "lib/$abi/libpw_graph_relay_android.so"
+          done
 
   android-emulator:
     name: Android API 35 emulator
@@ -135,6 +145,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-audio
+          path: android/app/src/main/jniLibs
       - name: Build app and instrumentation APKs
         working-directory: android
         run: ./gradlew --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest

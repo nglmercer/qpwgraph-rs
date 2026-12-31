@@ -1,0 +1,6 @@
+<resources>
+    <string name="relay_app_title">qpwgraph</string>
+    <string name="relay_notification_channel">Audio</string>
+    <string name="relay_notification_active">Phone audio relay active</string>
+    <string name="relay_stop">Stop</string>
+</resources>
