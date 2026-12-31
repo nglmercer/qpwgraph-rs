@@ -47,6 +47,8 @@ internal class PhoneRelay(application: Application) {
     val state = publicState.asStateFlow()
     private var handle = 0L
     private var receiver = false
+    private var receiverPort = DEFAULT_HOST_PORT
+    private var awaitingCapture = false
     private var pin = ""
     private var target = ""
     private var source = CaptureSource.MICROPHONE
@@ -116,6 +118,7 @@ internal class PhoneRelay(application: Application) {
             "start" -> {
                 check(handle == 0L) { "Audio is already active" }
                 message = ""
+                awaitingCapture = false
                 try {
                     start(request, projection)
                 } catch (error: Exception) {
@@ -159,6 +162,7 @@ internal class PhoneRelay(application: Application) {
             pin = entered.ifEmpty { (100000 + SecureRandom().nextInt(900000)).toString() }
             val port = request.optInt("port", DEFAULT_HOST_PORT)
             require(port in 1..65535)
+            receiverPort = port
             val created = NativeBridge.hostCreateMode(
                 device, deviceId, credentials, pin, port, "opus", transport, mode, 0L,
                 geometry.sampleRate, geometry.channels, geometry.frameMs,
@@ -183,7 +187,12 @@ internal class PhoneRelay(application: Application) {
                 else NativeBridge.connectTrusted(handle, target, peer.peerId, peer.secret)
             val connected = JSONObject(response)
             check(connected.optString("type") == "connected") { connected.optString("message") }
-            if (peer == null) rememberClient(connected.optString("host"))
+            val host = connected.optString("host")
+            if (peer == null) {
+                rememberClient(host)
+            } else if (target != peer.address) {
+                saveClient(peer.peerId, peer.secret, host)
+            }
         }
         service.start(
             if (receiver) RelayService.MODE_HOST else RelayService.MODE_CLIENT,
@@ -213,7 +222,11 @@ internal class PhoneRelay(application: Application) {
     private fun rememberClient(name: String) {
         val record = JSONObject(NativeBridge.clientTrustedPeer(handle))
         if (record.optString("type") != "trusted_peer") return
-        val result = trusted.save(record.getString("peer_id"), record.getString("secret"), name, target)
+        saveClient(record.getString("peer_id"), record.getString("secret"), name)
+    }
+
+    private fun saveClient(id: String, secret: String, name: String) {
+        val result = trusted.save(id, secret, name, target)
         if (result is TrustedPeerRepository.Saved.Failed) message = result.message
         saved = trusted.summaries()
     }
@@ -241,6 +254,17 @@ internal class PhoneRelay(application: Application) {
         for (i in 0 until events.length()) {
             val event = events.getJSONObject(i)
             when (event.optString("type")) {
+                "mode_resolved", "direction_resolved" -> {
+                    val next = when (event.optString("direction")) {
+                        "mobile_to_desktop" -> "emitter"
+                        "desktop_to_mobile" -> "receiver"
+                        else -> event.getString("mode")
+                    }
+                    if ((receiver && next == "emitter") || (!receiver && next == "receiver")) {
+                        changeMode(transport)
+                        return
+                    }
+                }
                 "trusted_enrollment_requested" -> if (receiver) enroll(event)
                 "trusted_peer_available" -> if (!receiver) rememberClient(event.optString("name"))
                 "error" -> message = event.optString("message")
@@ -262,6 +286,26 @@ internal class PhoneRelay(application: Application) {
                 hadUsb = usb
             }
         }
+    }
+
+    // The desktop retires the old connection after a flow change. Retire its
+    // matching Android worker before starting the new listener. Opening a
+    // microphone or a projection always requires a local user action.
+    private suspend fun changeMode(transport: String) {
+        closeSession()
+        message = ""
+        if (receiver) {
+            receiver = false
+            awaitingCapture = true
+            return
+        }
+        start(
+            JSONObject()
+                .put("mode", "receiver")
+                .put("port", receiverPort)
+                .put("transport", transport),
+            null,
+        )
     }
 
     private suspend fun syncDiscovery() {
@@ -308,9 +352,12 @@ internal class PhoneRelay(application: Application) {
     }
 
     private fun updateAddresses(port: Int, transport: String, advertised: String) {
-        addresses = if (transport == "adb") listOf("127.0.0.1:$port")
-            else (listOf(advertised).filter { it.isNotBlank() && it != "null" }.map { "${it.substringBefore(':')}:$port" } +
-                RelayJson.localLinks(NativeBridge.localLinks()).orEmpty().map { "${it.addr}:$port" }).distinct()
+        // The relay binds one IPv4 interface and reports it again after migration.
+        addresses = when {
+            transport == "adb" -> listOf("127.0.0.1:$port")
+            advertised.isBlank() || advertised == "null" -> emptyList()
+            else -> listOf("$advertised:$port")
+        }
         val address = addresses.firstOrNull().orEmpty()
         if (address == qrTarget) return
         qrTarget = address
@@ -329,6 +376,7 @@ internal class PhoneRelay(application: Application) {
     private fun publish() {
         publicState.value = JSONObject()
             .put("active", handle != 0L)
+            .put("awaitingCapture", awaitingCapture)
             .put("mode", if (receiver) "receiver" else "emitter")
             .put("source", if (source == CaptureSource.DEVICE_PLAYBACK) "playback" else "mic")
             .put("volume", (RelayService.volume * 100).roundToInt())

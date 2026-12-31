@@ -35,7 +35,8 @@ function fillTarget(address: string) {
 
 <template>
   <aside
-    class="absolute inset-y-0 right-0 z-30 flex w-[50%] min-w-[430px] flex-col border-l border-[var(--divider)] bg-[#202833fa] shadow-2xl shadow-black/50"
+    style="min-width: min(430px, 100%)"
+    class="absolute inset-y-0 right-0 z-30 flex w-[50%] flex-col border-l border-[var(--divider)] bg-[#202833fa] shadow-2xl shadow-black/50"
   >
     <header class="flex min-h-11 py-2 shrink-0 items-center justify-between border-b border-[var(--divider)] bg-[var(--surface-raised)] px-4">
       <div>
@@ -48,7 +49,7 @@ function fillTarget(address: string) {
         <img src="/icons/close.svg" class="h-4 w-4" :alt="app.t('relay.close_panel')" />
       </button>
     </header>
-    <TabStrip v-model="tab" class="shrink-0" :tabs="tabs" />
+    <TabStrip v-model="tab" class="shrink-0 overflow-x-auto" :tabs="tabs" />
     <div class="min-h-0 flex-1 overflow-y-auto p-3">
       <RelayStatusBanners :controller="controller" />
       <RelayEmitterTab v-if="tab === 0" :controller="controller" />

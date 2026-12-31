@@ -63,6 +63,18 @@ class TransmitterTest {
                         withTimeout(8000) {
                             while (NativeBridge.hostPullPlayback(host, samples) <= 0) delay(20)
                         }
+                        if (attempt == 1) {
+                            val sessions = JSONObject(NativeBridge.hostStatus(host)).getJSONArray("sessions")
+                            val session = sessions.getJSONObject(sessions.length() - 1).getLong("id")
+                            val offer = JSONObject(NativeBridge.hostOfferMode(host, session, "emitter", 1L))
+                            check(offer.getString("type") == "mode_offered")
+                            withTimeout(8000) {
+                                while (JSONObject(relay.state.value).getString("mode") != "receiver") delay(25)
+                            }
+                            val switched = JSONObject(relay.state.value)
+                            check(switched.getBoolean("active")) { switched.optString("message") }
+                            check(switched.getJSONArray("addresses").getString(0) == "127.0.0.1:48123")
+                        }
                         relay.command(stop).join()
                         request.put("peerId", id).remove("pin")
                     }

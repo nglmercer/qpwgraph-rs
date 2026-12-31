@@ -17,7 +17,8 @@ Vue app connects directly to the desktop service using its WebSocket transport.
    testing keep the default loopback listener, run
    `adb reverse tcp:48124 tcp:48124` and enter `127.0.0.1` on the phone.
 2. Enter the host, `host:port`, or a full `ws://` or `wss://` address.
-   The default WS port is 48124. WSS requires a TLS proxy. Tap **Connect**.
+   The default WS port is 48124. For a non-loopback WS address confirm
+   unencrypted control on your trusted network before connecting. WSS requires a TLS proxy. Tap **Connect**.
 3. Drag the canvas to pan and use +/− to zoom. Tap a link and use the
    disconnect action in the sidebar to remove it. Drag between ports to
    reconnect. **Disconnect** in the top bar returns to the address form.
@@ -42,8 +43,7 @@ still operates the computer. Both endpoints use Opus at 48 kHz stereo.
 
 - **Receiver** plays desktop audio on Android. Choose a port (48123 by
   default), start audio and enter the displayed address and PIN on the PC
-  transmitter. The QR encodes the first address. Select a different address
-  manually if needed. The slider adjusts phone playback gain.
+  transmitter. The QR follows the active listener address. The slider adjusts phone playback gain.
 - **Transmitter** sends the microphone or eligible app playback to the PC.
   Start the desktop receiver first. Select a discovered receiver, enter its
   address and PIN, paste its QR payload or photograph the QR with the system
@@ -53,6 +53,11 @@ still operates the computer. Both endpoints use Opus at 48 kHz stereo.
 - For ADB set both endpoints to ADB and use loopback. With a phone receiver
   run `adb forward tcp:48123 tcp:48123`. With a PC receiver run
   `adb reverse tcp:48123 tcp:48123`. Normal Wi-Fi and USB tethering use Auto.
+
+When the desktop switches to transmitting, the phone replaces its capture
+worker with a receiver on the last listening port (48123 by default).
+When the desktop switches to receiving, select it on the phone and tap
+**Start audio** to authorize transmission.
 
 The foreground service runs independently of the WebView. Grant notification
 permission for the **Stop** action. Reopening the app subscribes to the same

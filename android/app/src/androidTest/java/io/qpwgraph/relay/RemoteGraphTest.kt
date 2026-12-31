@@ -17,10 +17,20 @@ import java.util.concurrent.TimeUnit
 class RemoteGraphTest {
     @Test
     fun invalidOfflineAndBack() = withGraph { scenario, view ->
+        enterAddress(view, "192.168.1.10")
+        awaitScript(view, "!!document.querySelector('.consent input') && document.querySelector('form button').disabled")
+        evaluate(view, "document.querySelector('.consent input').click()")
+        awaitScript(view, "!document.querySelector('form button').disabled")
+        enterAddress(view, "192.168.1.11")
+        awaitScript(view, "document.querySelector('form button').disabled")
         submitAddress(view, "http://127.0.0.1")
         awaitScript(view, "document.querySelector('#address')?.getAttribute('aria-invalid') === 'true'")
         connect(view, "ws://127.0.0.1:48126")
         awaitScript(view, "!!document.querySelector('[role=status]')?.textContent && !document.querySelector('[data-graph-node]')")
+        evaluate(view, "document.querySelector('.phone').click()")
+        awaitScript(view, "!!document.querySelector('dialog[open]')")
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        awaitScript(view, "!document.querySelector('dialog[open]') && location.hash === '#graph'")
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         SystemClock.sleep(1_000)
         awaitScript(view, "document.querySelector('#address')?.value === 'ws://127.0.0.1:48126'")
@@ -71,9 +81,13 @@ class RemoteGraphTest {
         val address = "127.0.0.1:48125"
         val slider = """document.querySelector('[data-graph-node="1"] input[type=range]')"""
         var target = "0.42"
-        withGraph { _, view ->
+        withGraph { scenario, view ->
             connect(view, address)
             awaitScript(view, "!!$slider")
+            evaluate(view, """document.querySelector('aside button[aria-label="Preferences"]').click()""")
+            awaitScript(view, "!!document.querySelector('[role=dialog]')")
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitScript(view, "!document.querySelector('[role=dialog]') && !!$slider")
             if (evaluate(view, "$slider.value === '0.42'") == "true") target = "0.68"
             val script = """
                 (() => {
@@ -115,7 +129,7 @@ class RemoteGraphTest {
         awaitScript(view, "!!document.querySelector('header button')")
     }
 
-    private fun submitAddress(view: WebView, address: String) {
+    private fun enterAddress(view: WebView, address: String) {
         evaluate(view, """
             (() => {
                 const field = document.querySelector('#address')
@@ -123,6 +137,10 @@ class RemoteGraphTest {
                 field.dispatchEvent(new Event('input', { bubbles: true }))
             })()
         """.trimIndent())
+    }
+
+    private fun submitAddress(view: WebView, address: String) {
+        enterAddress(view, address)
         awaitScript(view, "document.querySelector('#address')?.value === '$address' && !document.querySelector('form button')?.disabled")
         evaluate(view, "document.querySelector('#address').form.requestSubmit()")
     }

@@ -9,13 +9,20 @@ const phone = ref<InstanceType<typeof PhoneAudio>>()
 const es = navigator.language.startsWith("es")
 const address = ref(localStorage.getItem("remoteAddress") ?? "")
 const endpoint = ref("")
+const allowCleartext = ref(false)
+const needsConsent = computed(() => {
+  const url = remoteEndpoint(address.value)
+  if (!url) return false
+  const { protocol, hostname } = new URL(url)
+  return protocol === "ws:" && !["localhost", "127.0.0.1", "[::1]"].includes(hostname)
+})
 const invalid = ref(false)
 const host = computed(() => endpoint.value && new URL(endpoint.value).host)
 
 function connect() {
   const url = remoteEndpoint(address.value)
   invalid.value = !url
-  if (!url) return
+  if (!url || (needsConsent.value && !allowCleartext.value)) return
   localStorage.setItem("remoteAddress", address.value.trim())
   history.pushState(null, "", "#graph")
   endpoint.value = url
@@ -53,14 +60,20 @@ onBeforeUnmount(() => window.removeEventListener("popstate", leaveGraph))
       <input
         id="address" v-model="address" inputmode="url" autocomplete="off" autocapitalize="none"
         :spellcheck="false" placeholder="192.168.1.10:48124" :aria-invalid="invalid"
-        aria-describedby="hint" @input="invalid = false"
+        aria-describedby="hint" @input="invalid = false; allowCleartext = false"
       />
       <p id="hint" :role="invalid ? 'alert' : undefined">
         {{ invalid
           ? (es ? "Revisa la dirección y el puerto." : "Check the address and port.")
           : (es ? "Introduce una IP o URL WebSocket de tu red privada." : "Enter an IP or WebSocket URL on your private network.") }}
       </p>
-      <button type="submit" :disabled="!address.trim()">{{ es ? "Conectar" : "Connect" }}</button>
+      <label v-if="needsConsent" class="consent">
+        <input v-model="allowCleartext" type="checkbox" />
+        {{ es
+          ? "Permitir control sin cifrar en esta red de confianza. Usa wss:// para cifrar la conexión."
+          : "Allow unencrypted control on this trusted network. Use wss:// for encryption." }}
+      </label>
+      <button type="submit" :disabled="!address.trim() || (needsConsent && !allowCleartext)">{{ es ? "Conectar" : "Connect" }}</button>
       <button type="button" class="phone" @click="phone?.open()">{{ phone?.active ? "● " : "" }}{{ es ? "Este teléfono" : "This phone" }}</button>
     </form>
   </main>
@@ -82,6 +95,8 @@ form { margin: auto; width: min(100%, 380px); }
 .brand { font-size: 20px; }
 svg { width: 26px; height: 26px; color: var(--accent); }
 h1 { font-size: 28px; margin: 28px 0; }
+.consent { display: flex; align-items: baseline; gap: 8px; margin-bottom: 16px; }
+.consent input { width: auto; }
 label { font-size: 14px; }
 input, form button { width: 100%; padding: 13px; border-radius: 9px; }
 input { margin-top: 8px; background: var(--field); border: 1px solid var(--border); }

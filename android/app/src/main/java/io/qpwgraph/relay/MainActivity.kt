@@ -61,14 +61,32 @@ class MainActivity : ComponentActivity() {
             WindowInsetsCompat.CONSUMED
         }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-                override fun handleOnBackPressed() {
-                    if (web.url?.endsWith("#graph") == true) {
-                        web.evaluateJavascript("history.back()", null)
-                    } else if (web.canGoBack()) {
-                        web.goBack()
-                    } else {
-                        finish()
+            override fun handleOnBackPressed() {
+                web.evaluateJavascript(
+                    """
+                    (() => {
+                        const dialog = document.querySelector('dialog[open]');
+                        if (dialog) {
+                            dialog.close();
+                            return true;
+                        }
+                        const modal = document.querySelector('[role="dialog"][aria-modal="true"]');
+                        if (modal) {
+                            modal.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+                            return true;
+                        }
+                        if (location.hash === '#graph') {
+                            history.back();
+                            return true;
+                        }
+                        return false;
+                    })()
+                    """.trimIndent(),
+                ) { handled ->
+                    if (handled != "true" && browser === web && !isFinishing) {
+                        if (web.canGoBack()) web.goBack() else finish()
                     }
+                }
             }
         })
         web.loadUrl("http://${WebViewAssetLoader.DEFAULT_DOMAIN}/index.html")

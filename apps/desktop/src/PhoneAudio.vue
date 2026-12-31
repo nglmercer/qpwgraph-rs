@@ -9,6 +9,7 @@ interface Peer {
 }
 interface AudioState {
   active: boolean
+  awaitingCapture: boolean
   mode: "receiver" | "emitter"
   source: "mic" | "playback"
   addresses: string[]
@@ -125,6 +126,10 @@ function receive(event: MessageEvent<string>) {
       pin.value = qr.pin ?? ""
     }
   } else if (typeof data.active === "boolean") {
+    if (data.awaitingCapture && !state.value?.awaitingCapture) {
+      mode.value = "emitter"
+      reset()
+    }
     const changed = data.active !== state.value?.active
     state.value = data
     if (data.active) {
@@ -156,6 +161,7 @@ defineExpose({ open, active: computed(() => state.value?.active) })
   <dialog
     ref="dialog"
     aria-labelledby="phone-heading"
+    @keydown.stop
     @close="resetAndBrowse"
   >
     <header>
@@ -254,6 +260,12 @@ defineExpose({ open, active: computed(() => state.value?.active) })
         <button id="phone-start" class="primary" :disabled="!ready">{{ t("Iniciar audio", "Start audio") }}</button>
       </fieldset>
     </form>
+    <p v-if="state?.awaitingCapture && mode === 'emitter'" role="status">
+      {{ t(
+        "El PC cambió a receptor. Elige el PC y pulsa Iniciar audio para transmitir.",
+        "The desktop switched to receiver. Select it and tap Start audio to transmit.",
+      ) }}
+    </p>
     <p v-if="error || state?.message" role="alert">{{ error || state?.message }}</p>
     <details v-if="state?.saved.length && !state.active">
       <summary>{{ t("Dispositivos vinculados", "Paired devices") }}</summary>
