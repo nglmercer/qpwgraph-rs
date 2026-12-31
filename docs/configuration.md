@@ -26,14 +26,7 @@ revokes the live credential before removing the config record. The stable
 installation ID is independent of this list, so forgetting a peer does not
 regenerate identity; only an explicit reset/reinstall does.
 
-Android stores the equivalent installation ID separately from encrypted trusted
-credentials. The credentials are protected by Android Keystore AES-GCM, while
-the `relay` preferences file (`sharedpref/relay.xml`) is excluded from cloud
-backup and device-to-device transfer. Existing plaintext records are migrated
-only after the encrypted replacement commits successfully; a failed migration
-leaves the old record recoverable for retry. Android's global trusted
-auto-connect switch defaults on for trusted USB candidates, while trusted
-Wi-Fi reconnect is separately opt-in.
+The Android WebView remembers the last remote service address in local storage.
 
 ## Patchbay files
 

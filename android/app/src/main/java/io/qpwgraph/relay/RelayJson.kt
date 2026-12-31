@@ -8,7 +8,7 @@ import org.json.JSONObject
  *
  * These are pure functions over strings, so they are unit-testable without an
  * Android runtime — which is the point of having them here rather than inline
- * in the ViewModel, where every parse was also entangled with state updates.
+ * in the session manager, where every parse was also entangled with state updates.
  */
 object RelayJson {
 

@@ -71,9 +71,22 @@ const text = computed(() => {
   }, null, 2)
 })
 
+const report = ref<HTMLElement>()
 async function copy() {
   try {
-    await navigator.clipboard.writeText(text.value)
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(text.value)
+    } else {
+      // Android serves the bundled page over HTTP for local WS connections.
+      const selection = window.getSelection()
+      if (!selection || !report.value) throw new Error("Clipboard unavailable")
+      try {
+        selection.selectAllChildren(report.value)
+        if (!document.execCommand("copy")) throw new Error("Copy failed")
+      } finally {
+        selection.removeAllRanges()
+      }
+    }
     app.notify(app.t("status.diagnostics_copied"))
   } catch (error) {
     app.notifyError(error)
@@ -83,7 +96,7 @@ async function copy() {
 
 <template>
   <DialogShell :title="title" v-model:open="open" :close-label="app.t('app.close')" size="lg">
-    <pre class="h-full overflow-auto whitespace-pre-wrap break-words p-4 font-mono text-[11px] leading-5 text-[#c8d5de]">{{ text }}</pre>
+    <pre ref="report" style="user-select: text" class="h-full overflow-auto whitespace-pre-wrap break-words p-4 font-mono text-[11px] leading-5 text-[#c8d5de]">{{ text }}</pre>
     <template #footer>
       <AppButton @click="copy">{{ app.t("app.copy") }}</AppButton>
       <AppButton selected @click="open = false">{{ app.t("app.close") }}</AppButton>

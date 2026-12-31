@@ -161,10 +161,7 @@ A host configured for PIN-only operation answers with sealed
 `TrustRejected` and does not retain the credential.
 
 Desktop persistence is an owner-only atomic config write (temporary sibling,
-flush, rename, and parent-directory sync). Android encrypts the credential with
-a non-exportable Android Keystore AES-256-GCM key and stores only the version,
-nonce, ciphertext, peer ID, and display metadata in `relay.xml`. `relay.xml` is
-excluded from backup and device transfer. PINs are never persisted.
+flush, rename, and parent-directory sync). PINs are never persisted.
 
 For subsequent connections the client proves the credential without a PIN:
 

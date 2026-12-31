@@ -30,10 +30,11 @@ internal object TrustedCredentialCrypto {
         key: SecretKey,
         random: SecureRandom,
     ): EncryptedCredential {
-        val nonce = ByteArray(NONCE_BYTES)
-        random.nextBytes(nonce)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, nonce))
+        // Android Keystore requires the provider to generate the IV for encryption.
+        cipher.init(Cipher.ENCRYPT_MODE, key, random)
+        val nonce = cipher.iv
+        check(nonce.size == NONCE_BYTES)
         cipher.updateAAD(peerId.toByteArray(Charsets.UTF_8))
         return EncryptedCredential(nonce, cipher.doFinal(clear))
     }

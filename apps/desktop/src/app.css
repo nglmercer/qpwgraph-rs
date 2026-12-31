@@ -99,3 +99,19 @@ textarea {
 ::-webkit-scrollbar-thumb:hover {
   background: #4d5d6c;
 }
+
+.remote-zoom {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  z-index: 10;
+}
+
+.remote-zoom button {
+  width: 44px;
+  height: 44px;
+  font-size: 20px;
+}

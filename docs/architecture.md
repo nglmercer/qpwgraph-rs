@@ -27,11 +27,16 @@ The code is split into focused crates:
 - `pw-graph-utils`: shared helpers — atomic file writes, hex, string-enum
   macros — depended on across the workspace.
 
-Three further crates carry the relay:
+Two further crates carry the relay:
 
 - `pw-graph-relay`: the relay engine, session handling, crypto, and codecs.
 - `pw-graph-relay-sdk`: the stable third-party API over that engine.
-- `pw-graph-relay-android`: the JNI bindings that expose the SDK to Android.
+
+[Android](../android/README.md) bundles the desktop Vue frontend in WebView and
+connects to the UI service over WebSocket. The phone panel uses an
+origin-restricted WebMessageListener for commands and session state. The
+foreground service pumps PCM between Android audio APIs and the Rust relay
+SDK via JNI independently of the WebView lifetime.
 
 The optional Windows driver is a separate nested workspace at
 `drivers/windows-audio`; it is deliberately excluded from normal application

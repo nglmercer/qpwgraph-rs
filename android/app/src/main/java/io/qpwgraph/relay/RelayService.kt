@@ -23,6 +23,7 @@ import android.media.audiofx.NoiseSuppressor
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.PowerManager
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -57,14 +58,14 @@ internal sealed interface RelayServiceEvent {
         val message: String,
     ) : RelayServiceEvent
 
-    /** The service was destroyed outside the ViewModel's normal stop path. */
+    /** The service was destroyed outside the session manager's normal stop path. */
     data class ServiceStopped(
         val mode: String,
         val handle: Long,
     ) : RelayServiceEvent
 }
 
-/** Small in-process coordination bridge between the ViewModel and Service. */
+/** Small in-process coordination bridge between the session manager and Service. */
 internal object RelayServiceBridge {
     private val starts = ConcurrentHashMap<String, CompletableDeferred<RelayServiceStartResult>>()
     private val stopWaiters = CopyOnWriteArrayList<CompletableDeferred<Unit>>()
@@ -112,11 +113,13 @@ internal object RelayServiceBridge {
  *
  * There is intentionally one active immutable [AudioRequest]. A second mode
  * is rejected while it is running; live workers never observe their handle or
- * mode replaced underneath them. The ViewModel stops the current mode and
+ * mode replaced underneath them. The session manager stops the current mode and
  * waits for [onDestroy] before starting the other one.
  */
 class RelayService : Service() {
     companion object {
+        internal const val STOP = "io.qpwgraph.relay.STOP"
+        @Volatile var volume = 1f
         const val EXTRA_MODE = "mode"
         const val EXTRA_HANDLE = "handle"
         const val EXTRA_ROLE = "role"
@@ -160,6 +163,7 @@ class RelayService : Service() {
         }
     }
 
+    private var wakeLock: PowerManager.WakeLock? = null
     private val running = AtomicBoolean(false)
     private val startupRemaining = AtomicInteger(0)
     private val startupFinished = AtomicBoolean(false)
@@ -178,6 +182,10 @@ class RelayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val request = intent?.let { audioRequest(it) }
         if (request == null || request.handle == 0L) {
             if (activeRequest == null && !running.get()) {
@@ -230,6 +238,10 @@ class RelayService : Service() {
             }
             Log.i(TAG, "RELAY AUDIO START mode=${request.mode} handle=${request.handle} role=${request.role} source=${request.captureSource} sampleRate=${request.sampleRate} channels=${request.channels} frameMs=${request.frameMs}")
             startForegroundForRequest(request)
+            // The Rust transport needs CPU time even during gaps in the audio stream.
+            wakeLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "qpwgraph:relay")
+            wakeLock?.acquire()
             startAudio(request)
         } catch (error: Throwable) {
             Log.e(TAG, "RELAY AUDIO FAILURE during start: ${error.message}", error)
@@ -553,7 +565,7 @@ class RelayService : Service() {
                     failAudio(request, "Device playback capture stopped: projection revoked")
                 }
             }
-        }, null)
+        }, android.os.Handler(mainLooper))
 
         val inMask = if (request.channels == 2) {
             AudioFormat.CHANNEL_IN_STEREO
@@ -639,8 +651,9 @@ class RelayService : Service() {
                     Thread.sleep(2)
                     continue
                 }
+                val gain = volume
                 for (index in 0 until count) {
-                    pcm[index] = (floats[index].coerceIn(-1f, 1f) * Short.MAX_VALUE)
+                    pcm[index] = ((floats[index] * gain).coerceIn(-1f, 1f) * Short.MAX_VALUE)
                         .roundToInt().toShort()
                 }
                 var offset = 0
@@ -706,6 +719,8 @@ class RelayService : Service() {
 
     override fun onDestroy() {
         val request = activeRequest
+        wakeLock?.takeIf { it.isHeld }?.release()
+        wakeLock = null
         running.set(false)
         Log.i(TAG, "RELAY AUDIO STOP mode=${request?.mode} handle=${request?.handle} captureSource=${request?.captureSource}")
         runCatching { activeRecorder?.stop() }
@@ -768,14 +783,12 @@ class RelayService : Service() {
     }
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL,
-                getString(R.string.relay_notification_channel),
-                NotificationManager.IMPORTANCE_LOW,
-            )
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        }
+        val channel = NotificationChannel(
+            CHANNEL,
+            getString(R.string.relay_notification_channel),
+            NotificationManager.IMPORTANCE_LOW,
+        )
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
     private fun contentIntent(): android.app.PendingIntent = android.app.PendingIntent.getActivity(
@@ -795,6 +808,14 @@ class RelayService : Service() {
         .setCategory(NotificationCompat.CATEGORY_SERVICE)
         .setForegroundServiceBehavior(androidx.core.app.NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         .setContentIntent(contentIntent())
+        .addAction(
+            R.drawable.ic_relay_notification,
+            getString(R.string.relay_stop),
+            android.app.PendingIntent.getService(
+                this, 1, Intent(this, RelayService::class.java).setAction(STOP),
+                android.app.PendingIntent.FLAG_IMMUTABLE,
+            ),
+        )
         .setOngoing(true)
         .setShowWhen(false)
         .build()

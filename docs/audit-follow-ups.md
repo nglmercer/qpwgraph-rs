@@ -1,5 +1,8 @@
 # Audit follow-ups — resolved and extended relay UX
 
+> Historical record of the original relay audit. The Android UI now runs in Vue. See the
+> [Android WebView client](../android/README.md) for current setup and validation.
+
 The original audit findings and the broader trusted-cable follow-ups are
 implemented in code and covered by regression tests where they are testable
 without hardware. This file is a short map to the implementation; physical

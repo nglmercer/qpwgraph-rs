@@ -7,7 +7,7 @@ import org.json.JSONObject
  * [TrustedCredentialStore].
  *
  * Every operation returns its outcome instead of writing an error into the UI
- * state, so the ViewModel stays the only thing that mutates state and this
+ * state, so the session manager stays the only thing that mutates state and this
  * class stays unit-testable without an Android runtime.
  */
 internal class TrustedPeerRepository(private val store: TrustedCredentialStore) {

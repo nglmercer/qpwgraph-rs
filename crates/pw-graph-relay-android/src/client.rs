@@ -455,16 +455,19 @@ pub extern "system" fn Java_io_qpwgraph_relay_NativeBridge_pollEvents(
 ) -> jni::sys::jstring {
     let result = catch_native(|| {
         (|| -> Result<Vec<serde_json::Value>, String> {
-            let engine = client_engine_handle(handle)?;
-            Ok(engine
-                .map(|engine| {
-                    engine
-                        .events()
-                        .into_iter()
-                        .map(event_json)
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default())
+            // Drain via the SDK client to retain late pairing acknowledgments.
+            // JSON conversion stays outside the registry lock.
+            let events = {
+                let guard = clients()
+                    .lock()
+                    .map_err(|_| "client store poisoned".to_string())?;
+                match guard.get(&handle) {
+                    Some(ClientSlot::Connected(client)) => client.events(),
+                    Some(_) => Vec::new(),
+                    None => return Err("unknown client handle".into()),
+                }
+            };
+            Ok(events.into_iter().map(event_json).collect())
         })()
     });
     json_response(&mut env, result.map(serde_json::Value::Array))

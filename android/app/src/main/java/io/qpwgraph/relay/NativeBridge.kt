@@ -11,6 +11,8 @@ package io.qpwgraph.relay
  * neither persists nor silently regenerates them.
  */
 internal object NativeBridge {
+    init { NativeRuntime.requireAvailable() }
+
     // Emitter client ------------------------------------------------------
     external fun create(
         deviceName: String,

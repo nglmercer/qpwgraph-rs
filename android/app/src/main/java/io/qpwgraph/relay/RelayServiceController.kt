@@ -10,7 +10,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * Starting and stopping the foreground audio service, and waiting for it.
  *
- * The service pumps audio through the same native handle the ViewModel owns,
+ * The service pumps audio through the same native handle the session manager owns,
  * so the ordering rules here are safety-critical: nothing may invalidate a
  * handle while a service worker can still be inside a JNI call.
  */

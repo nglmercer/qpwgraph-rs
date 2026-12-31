@@ -19,7 +19,7 @@ import org.json.JSONObject
  * the poll that replaces the whole peer snapshot each tick.
  *
  * The controller decides nothing about connecting. It hands each snapshot to
- * [onSnapshot] and the ViewModel — the only owner of the UI state and of the
+ * [onSnapshot] and the session manager — the only owner of the UI state and of the
  * client handle — decides what to do with it.
  */
 internal class DiscoveryController(
