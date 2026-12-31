@@ -59,8 +59,14 @@ class MainActivity : ComponentActivity() {
             WindowInsetsCompat.CONSUMED
         }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (web.canGoBack()) web.goBack() else finish()
+                override fun handleOnBackPressed() {
+                    if (web.url?.endsWith("#graph") == true) {
+                        web.evaluateJavascript("history.back()", null)
+                    } else if (web.canGoBack()) {
+                        web.goBack()
+                    } else {
+                        finish()
+                    }
             }
         })
         web.loadUrl("http://${WebViewAssetLoader.DEFAULT_DOMAIN}/index.html")

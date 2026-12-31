@@ -22,6 +22,7 @@ class RemoteGraphTest {
         connect(view, "ws://127.0.0.1:48126")
         awaitScript(view, "!!document.querySelector('[role=status]')?.textContent && !document.querySelector('[data-graph-node]')")
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        SystemClock.sleep(1_000)
         awaitScript(view, "document.querySelector('#address')?.value === 'ws://127.0.0.1:48126'")
         scenario.recreate()
         awaitScript(webView(scenario), "document.querySelector('#address')?.value === 'ws://127.0.0.1:48126'")
@@ -80,11 +81,14 @@ class RemoteGraphTest {
 
     private fun submitAddress(view: WebView, address: String) {
         evaluate(view, """
-            const field = document.querySelector('#address')
-            field.value = '$address'
-            field.dispatchEvent(new Event('input', { bubbles: true }))
-            field.form.dispatchEvent(new Event('submit', { cancelable: true }))
+            (() => {
+                const field = document.querySelector('#address')
+                field.value = '$address'
+                field.dispatchEvent(new Event('input', { bubbles: true }))
+            })()
         """.trimIndent())
+        awaitScript(view, "document.querySelector('#address')?.value === '$address' && !document.querySelector('form button')?.disabled")
+        evaluate(view, "document.querySelector('#address').form.requestSubmit()")
     }
 
     private fun awaitScript(view: WebView, script: String) {
