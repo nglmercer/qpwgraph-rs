@@ -51,10 +51,9 @@ After a successful explicit PIN pairing, both sides receive a random
 per-peer credential. Applications store it in owner-only storage together
 with the peer's stable device ID. A later mDNS/USB result for that same ID can
 auto-connect without another PIN; an unknown or mismatched peer is never
-auto-connected. The desktop panel exposes a global trusted auto-connect switch;
-Android enables trusted USB reconnect by default and keeps Wi-Fi reconnect
-opt-in. Both clients keep multiple candidates per identity, back off a failed
-address independently, and prefer the last successful path followed by USB,
+auto-connected. The desktop panel exposes a global trusted auto-connect switch.
+Clients keep multiple candidates per identity, back off a failed address
+independently, and prefer the last successful path followed by USB,
 same-subnet, Wi-Fi, Bluetooth PAN, and LAN. Users can forget a trusted device
 without restarting; forgetting removes the live credential, stored credential,
 and future automatic reconnect permission. The client also associates resume
@@ -64,8 +63,8 @@ from Wi-Fi to USB.
 ADB-only cables are supported through the explicit **ADB** transport. The
 connecting endpoint uses `adb reverse tcp:48123 tcp:48123` when the receiver
 host is the desktop and `adb forward tcp:48123 tcp:48123` when the receiver
-host is Android. Select ADB, target `127.0.0.1:48123`, and create the tunnel
-first. ADB forwarding is not peer discovery; USB tethering remains the
+host is a peer running on an ADB-connected device. Select ADB, target
+`127.0.0.1:48123`, and create the tunnel first. ADB forwarding is not peer discovery; USB tethering remains the
 zero-configuration network workflow. The ADB audio stream has its own
 supervisor: loss of the TCP audio connection leaves a healthy control session
 alive while the client retries with a fresh authenticated nonce/proof.
@@ -77,24 +76,6 @@ The relay status reports the active transport and link (for example, `udp / usb`
 healthy Wi-Fi session is intentionally not proactively migrated just because
 USB appears; authenticated resume/failover performs the interface-scoped UDP
 switch and keeps the old path available if rebinding fails.
-
-Android platform audio endpoints run stereo PCM16 by default; the mono
-geometry stays accepted for callers that explicitly ask for it. Stereo keeps
-left/right separation when capturing device playback instead of folding the
-mix to one channel. `RECORD_AUDIO` is requested only when an Emitter selects
-the microphone. Device-playback Emitter mode uses the system capture consent;
-Receiver mode uses no microphone permission.
-
-## Voice-call audio is not capturable
-
-Device-playback capture cannot pick up protected call audio — Discord,
-WhatsApp, Meet, and ordinary phone calls — on any Android version. Those apps play through the
-protected voice-communication channel, and Android's playback-capture API is
-not allowed to record it: its usage filter accepts only media, game, and
-unknown usages, and everything else is excluded by OS privacy policy. This is
-a platform rule, not a relay defect, and no app without privileged access can
-work around it. To carry a call, select an available local source or run the
-call on the other endpoint itself.
 
 ## Windows
 
@@ -136,7 +117,6 @@ cargo run -p pw-graph-app --no-default-features --features pipewire,relay
 
 `pw-graph-relay-sdk` is the stable API for third-party applications, with
 `RelayHostBuilder` and `RelayClientBuilder` as the entry points.
-`pw-graph-relay-android` wraps that SDK in JNI bindings for Android.
 
 SDK hosts receive `RelayEvent::TrustedPeerEnrollmentRequested`. They must call
 `trusted_enrollment_secret`, persist the secret in their own durable private

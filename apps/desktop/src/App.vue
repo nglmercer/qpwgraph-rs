@@ -104,12 +104,12 @@ watch(() => graph.snapshot.recoveredRecordings?.length ?? 0, (count) => {
   }
 })
 
-const remote = location.hostname === "appassets.androidplatform.net"
-const endpoint = remote ? decodeURIComponent(location.hash.slice(1)) : undefined
+const props = defineProps<{ endpoint?: string }>()
+const remote = Boolean(props.endpoint)
 
 function syncConnection() {
   if (remote && document.hidden) graph.disconnectService()
-  else graph.connectService(endpoint)
+  else graph.connectService(props.endpoint)
 }
 
 onMounted(() => {
@@ -125,7 +125,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="relative flex h-screen w-screen flex-col overflow-hidden bg-[var(--canvas)] text-[var(--text)]" :style="{ fontSize: `${12 * app.uiTextScale}px` }">
+  <main class="relative flex h-full w-full flex-col overflow-hidden bg-[var(--canvas)] text-[var(--text)]" :style="{ fontSize: `${12 * app.uiTextScale}px` }">
     <div v-if="remote && !graph.snapshotReady" role="status" class="m-auto p-4 text-center">
       {{ graph.status }}
     </div>

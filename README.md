@@ -30,6 +30,8 @@ For performance measurements, use a release build.
   MIDI, direct media and the two connection modes.
 - [Desktop development](docs/desktop.md) explains the browser mock, WebSocket
   service and embedded WebView.
+- [Android remote control](android/README.md) explains how to build the
+  WebView app and connect it to the desktop over Wi-Fi or USB.
 - [Windows application routing](docs/windows-app-routing.md) covers process
   loopback, relay endpoints and virtual audio devices.
 - [Documentation index](docs/README.md) links to configuration, effects,

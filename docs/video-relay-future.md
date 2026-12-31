@@ -3,8 +3,7 @@
 > **Status: TODO / FUTURE IMPLEMENTATION.** Nothing in this document is
 > implemented. Network video transport, Android video, and relay protocol v4
 > do not exist yet. Relay protocol v3 audio framing is untouched by the video
-> work, and `android/` plus `crates/pw-graph-relay-android/` contain no video
-> code.
+> work.
 
 ## Intended Linux-to-Android direction
 

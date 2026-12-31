@@ -16,5 +16,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "qpwgraph-relay-android"
+rootProject.name = "qpwgraph-android"
 include(":app")
