@@ -1,20 +1,25 @@
-//! Bounded, non-realtime Hush processing.
+//! Bounded, non-realtime FastEnhancer processing.
 //!
 //! The PipeWire and Windows callbacks only enqueue sanitized blocks and read
-//! already-produced blocks from this module.  DeepFilterNet/Tract, model
+//! already-produced blocks from this module.  FastEnhancer, model
 //! state, resampling, and frame assembly all live on the worker thread.
 
-pub(crate) use crate::hush_diagnostics::record_maximum;
+pub(crate) use crate::fastenhancer_diagnostics::record_maximum;
 #[cfg(test)]
-pub(crate) use crate::hush_overload::HushHealth;
-pub(crate) use crate::hush_overload::{
-    overload_cooldown_for_attempt, HushOverloadReason, HushPerformanceState, HushWorkerState,
-    HUSH_HEALTHY_OBSERVATIONS, HUSH_HEALTHY_REALTIME_FACTOR_LIMIT, HUSH_MAX_AUTOMATIC_RETRIES,
-    HUSH_MAX_BACKLOG_MS, HUSH_MIN_WORKER_HEADROOM_MS, HUSH_OVERLOAD_OBSERVATIONS,
-    HUSH_REALTIME_FACTOR_LIMIT, HUSH_RECOVERY_LEAD_MS, HUSH_SCHEDULING_MS,
+pub(crate) use crate::fastenhancer_overload::FastEnhancerHealth;
+pub(crate) use crate::fastenhancer_overload::{
+    overload_cooldown_for_attempt, FastEnhancerOverloadReason, FastEnhancerPerformanceState,
+    FastEnhancerWorkerState, FASTENHANCER_HEALTHY_OBSERVATIONS,
+    FASTENHANCER_HEALTHY_REALTIME_FACTOR_LIMIT, FASTENHANCER_MAX_AUTOMATIC_RETRIES,
+    FASTENHANCER_MAX_BACKLOG_MS, FASTENHANCER_MIN_WORKER_HEADROOM_MS,
+    FASTENHANCER_OVERLOAD_OBSERVATIONS, FASTENHANCER_REALTIME_FACTOR_LIMIT,
+    FASTENHANCER_RECOVERY_LEAD_MS, FASTENHANCER_SCHEDULING_MS,
 };
-pub(crate) use crate::hush_queue::{read_timeline, AudioBlock, BlockQueue, HUSH_QUEUE_CAPACITY};
-use crate::neural_model::{Denoiser, WorkerModel};
+pub(crate) use crate::fastenhancer_queue::{
+    read_timeline, AudioBlock, BlockQueue, FASTENHANCER_QUEUE_CAPACITY,
+};
+use crate::neural_model::Student;
+use nnnoiseless::engine::{FrameEngine, SAMPLE_RATE};
 use nnnoiseless::Resampler;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
@@ -59,7 +64,7 @@ fn unix_time_millis() -> u64 {
         .unwrap_or(0)
 }
 
-pub use crate::hush_diagnostics::HushDiagnostics;
+pub use crate::fastenhancer_diagnostics::FastEnhancerDiagnostics;
 
 fn panic_reason(payload: &(dyn std::any::Any + Send)) -> &str {
     payload
@@ -83,7 +88,7 @@ impl Default for WorkerSignal {
     }
 }
 
-pub(crate) struct HushRuntime {
+pub(crate) struct FastEnhancerRuntime {
     input: Arc<BlockQueue>,
     output: Arc<BlockQueue>,
     stop: Arc<AtomicBool>,
@@ -95,14 +100,14 @@ pub(crate) struct HushRuntime {
     retry_generation: Arc<AtomicBool>,
     accept_input: Arc<AtomicBool>,
     attenuation_bits: Arc<AtomicU32>,
-    diagnostics: Arc<HushDiagnostics>,
+    diagnostics: Arc<FastEnhancerDiagnostics>,
     latest_frame: Arc<AtomicU64>,
     worker: Option<JoinHandle<()>>,
 }
 
-impl HushRuntime {
+impl FastEnhancerRuntime {
     pub fn spawn(
-        model: WorkerModel,
+        model: &'static Student,
         sample_rate: u32,
         channels: u16,
         max_frames: u32,
@@ -112,13 +117,13 @@ impl HushRuntime {
         // Slot size is at most 10 ms, independent of the host's capacity
         // ceiling. Large callbacks are copied in bounded chunks on enqueue.
         let max_frames = max_frames.min(sample_rate.div_ceil(100).max(1));
-        // Tract contains Rc/OpState and is !Send. Construct it on the worker
+        // Construct the model on the worker
         // that owns it. Readiness is published through diagnostics so the
         // component loader can decide when to activate without making this
         // runtime constructor block its caller.
         let max_samples = max_frames as usize * channels as usize;
-        let input = Arc::new(BlockQueue::new(HUSH_QUEUE_CAPACITY, max_samples));
-        let output = Arc::new(BlockQueue::new(HUSH_QUEUE_CAPACITY, max_samples));
+        let input = Arc::new(BlockQueue::new(FASTENHANCER_QUEUE_CAPACITY, max_samples));
+        let output = Arc::new(BlockQueue::new(FASTENHANCER_QUEUE_CAPACITY, max_samples));
         let stop = Arc::new(AtomicBool::new(false));
         let signal = Arc::new(WorkerSignal::default());
         let generation = Arc::new(AtomicU64::new(initial_generation));
@@ -129,11 +134,11 @@ impl HushRuntime {
         let accept_input = Arc::new(AtomicBool::new(true));
         let attenuation_bits = Arc::new(AtomicU32::new(attenuation_db.to_bits()));
         let model_info = model.info();
-        let diagnostics = Arc::new(HushDiagnostics {
+        let diagnostics = Arc::new(FastEnhancerDiagnostics {
             model: model_info,
             attenuation_bits: attenuation_bits.clone(),
-            effective_attenuation_bits: AtomicU32::new(attenuation_db.max(0.01).to_bits()),
-            ..HushDiagnostics::default()
+            effective_attenuation_bits: AtomicU32::new(attenuation_db.to_bits()),
+            ..FastEnhancerDiagnostics::default()
         });
         diagnostics
             .sample_rate
@@ -158,7 +163,7 @@ impl HushRuntime {
             metric.store((-120.0_f64).to_bits(), Ordering::Relaxed);
         }
         let base_schedule_frames =
-            (sample_rate as usize * HUSH_SCHEDULING_MS as usize).div_ceil(1000);
+            (sample_rate as usize * FASTENHANCER_SCHEDULING_MS as usize).div_ceil(1000);
         let synthesis_delay_frames = model.synthesis_frames(sample_rate);
         diagnostics
             .scheduling_frames
@@ -170,12 +175,13 @@ impl HushRuntime {
             (base_schedule_frames + synthesis_delay_frames) as u64,
             Ordering::Relaxed,
         );
-        let initial_backlog_frames = (sample_rate as u64 * HUSH_MAX_BACKLOG_MS as u64) / 1000;
+        let initial_backlog_frames =
+            (sample_rate as u64 * FASTENHANCER_MAX_BACKLOG_MS as u64) / 1000;
         diagnostics
             .max_backlog_frames
             .store(initial_backlog_frames, Ordering::Relaxed);
         diagnostics.recovery_lead_frames.store(
-            (sample_rate as u64 * HUSH_RECOVERY_LEAD_MS as u64) / 1000,
+            (sample_rate as u64 * FASTENHANCER_RECOVERY_LEAD_MS as u64) / 1000,
             Ordering::Relaxed,
         );
         let latest_frame = Arc::new(AtomicU64::new(0));
@@ -191,20 +197,22 @@ impl HushRuntime {
         let worker_retry_requested = retry_requested.clone();
         let worker_retry_generation = retry_generation.clone();
         let worker_accept_input = accept_input.clone();
-        let worker_attenuation = attenuation_bits.clone();
         let worker_diagnostics = diagnostics.clone();
         let worker = thread::Builder::new()
-            .name("qpwgraph-hush".into())
+            .name("qpwgraph-fastenhancer".into())
             .spawn(move || {
                 worker_diagnostics
                     .model_init_started
                     .store(true, Ordering::Release);
                 let model_init_started = Instant::now();
                 let initialized = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    HushWorker::new(model, sample_rate, channels, max_frames, attenuation_db)
+                    FastEnhancerWorker::new(model, sample_rate, channels, max_frames)
                 }))
                 .map_err(|payload| {
-                    format!("Hush initialization panicked: {}", panic_reason(&*payload))
+                    format!(
+                        "FastEnhancer initialization panicked: {}",
+                        panic_reason(&*payload)
+                    )
                 })
                 .and_then(|result| result);
                 worker_diagnostics.model_init_duration_us.store(
@@ -222,11 +230,8 @@ impl HushRuntime {
                         worker_diagnostics
                             .model_initialized
                             .store(true, Ordering::Release);
-                        worker_diagnostics
-                            .effective_attenuation_bits
-                            .store(worker.attenuation_db.to_bits(), Ordering::Release);
                         eprintln!(
-                            "INFO hush: model initialized channels={} rate={} init_us={}",
+                            "INFO fastenhancer: model initialized channels={} rate={} init_us={}",
                             channels,
                             sample_rate,
                             worker_diagnostics
@@ -250,8 +255,8 @@ impl HushRuntime {
                             .store(true, Ordering::Release);
                         worker_diagnostics
                             .worker_state
-                            .store(HushWorkerState::Failed.as_u32(), Ordering::Release);
-                        eprintln!("ERROR hush: model initialization failed: {error}");
+                            .store(FastEnhancerWorkerState::Failed.as_u32(), Ordering::Release);
+                        eprintln!("ERROR fastenhancer: model initialization failed: {error}");
                         return;
                     }
                 };
@@ -272,25 +277,26 @@ impl HushRuntime {
                         worker_retry_requested,
                         worker_retry_generation,
                         worker_accept_input,
-                        worker_attenuation,
                         worker_diagnostics,
                         worker_latest,
-                        (sample_rate as u64 * HUSH_MAX_BACKLOG_MS as u64) / 1000,
-                        (sample_rate as u64 * HUSH_RECOVERY_LEAD_MS as u64) / 1000,
+                        (sample_rate as u64 * FASTENHANCER_MAX_BACKLOG_MS as u64) / 1000,
+                        (sample_rate as u64 * FASTENHANCER_RECOVERY_LEAD_MS as u64) / 1000,
                     );
                 }));
                 if let Err(payload) = result {
                     *failure_diagnostics
                         .error
                         .lock()
-                        .unwrap_or_else(|error| error.into_inner()) =
-                        Some(format!("Hush worker panicked: {}", panic_reason(&*payload)));
+                        .unwrap_or_else(|error| error.into_inner()) = Some(format!(
+                        "FastEnhancer worker panicked: {}",
+                        panic_reason(&*payload)
+                    ));
                     failure_diagnostics
                         .worker_failed
                         .store(true, Ordering::Release);
                 }
             })
-            .map_err(|error| format!("could not start Hush worker: {error}"))?;
+            .map_err(|error| format!("could not start FastEnhancer worker: {error}"))?;
 
         Ok(Self {
             input,
@@ -322,7 +328,7 @@ impl HushRuntime {
         self.diagnostics
             .active_channel_mask
             .store(channel_mask, Ordering::Release);
-        self.diagnostics.active_hush_channels.store(
+        self.diagnostics.active_fastenhancer_channels.store(
             channel_mask.count_ones().min(u32::from(channels)) as u16,
             Ordering::Release,
         );
@@ -348,7 +354,7 @@ impl HushRuntime {
         }
         if !self.accept_input.load(Ordering::Acquire) {
             match self.diagnostics.worker_state.load(Ordering::Acquire) {
-                state if state == HushWorkerState::Overloaded.as_u32() => {
+                state if state == FastEnhancerWorkerState::Overloaded.as_u32() => {
                     self.diagnostics
                         .input_blocks_skipped_overloaded
                         .fetch_add(1, Ordering::Relaxed);
@@ -424,7 +430,7 @@ impl HushRuntime {
                 self.diagnostics
                     .input_queue_overruns
                     .fetch_add(1, Ordering::Relaxed);
-                self.request_resync(HushOverloadReason::InputQueueFull);
+                self.request_resync(FastEnhancerOverloadReason::InputQueueFull);
                 let remaining_frames = frames as usize - frame_offset - chunk_frames;
                 if remaining_frames > 0 {
                     self.diagnostics.input_blocks_rejected.fetch_add(
@@ -474,13 +480,14 @@ impl HushRuntime {
         self.diagnostics
             .measured_worker_headroom_frames
             .store(measured_headroom, Ordering::Relaxed);
-        let minimum_headroom = (sample_rate * HUSH_MIN_WORKER_HEADROOM_MS as usize).div_ceil(1000);
+        let minimum_headroom =
+            (sample_rate * FASTENHANCER_MIN_WORKER_HEADROOM_MS as usize).div_ceil(1000);
         // Once several worker observations exist, use the stable p99 rather
         // than one cold outlier as the timing budget. The schedule is
         // grow-only for the lifetime of this prepared stream, so the dry/wet
         // timeline cannot move earlier during normal operation.
         let stable_p99_frames = if self.diagnostics.performance_windows.load(Ordering::Acquire)
-            >= HUSH_OVERLOAD_OBSERVATIONS as u64
+            >= FASTENHANCER_OVERLOAD_OBSERVATIONS as u64
         {
             (self
                 .diagnostics
@@ -495,7 +502,7 @@ impl HushRuntime {
         let target = frames
             .saturating_add(minimum_headroom)
             .max(stable_p99_frames.saturating_add(frames))
-            .max((sample_rate * HUSH_SCHEDULING_MS as usize).div_ceil(1000));
+            .max((sample_rate * FASTENHANCER_SCHEDULING_MS as usize).div_ceil(1000));
         let mut current = self.diagnostics.scheduling_frames.load(Ordering::Acquire) as usize;
         while current < target {
             match self.diagnostics.scheduling_frames.compare_exchange_weak(
@@ -548,35 +555,36 @@ impl HushRuntime {
     pub fn is_resyncing(&self) -> bool {
         matches!(
             self.diagnostics.worker_state.load(Ordering::Acquire),
-            state if state == HushWorkerState::ResyncRequested.as_u32()
-                || state == HushWorkerState::Recovering.as_u32()
-                || state == HushWorkerState::Warming.as_u32()
-                || state == HushWorkerState::Overloaded.as_u32()
+            state if state == FastEnhancerWorkerState::ResyncRequested.as_u32()
+                || state == FastEnhancerWorkerState::Recovering.as_u32()
+                || state == FastEnhancerWorkerState::Warming.as_u32()
+                || state == FastEnhancerWorkerState::Overloaded.as_u32()
         )
     }
 
-    fn request_resync(&self, reason: HushOverloadReason) {
+    fn request_resync(&self, reason: FastEnhancerOverloadReason) {
         let state = self.diagnostics.worker_state.load(Ordering::Acquire);
-        if state == HushWorkerState::Overloaded.as_u32()
-            || state == HushWorkerState::Failed.as_u32()
+        if state == FastEnhancerWorkerState::Overloaded.as_u32()
+            || state == FastEnhancerWorkerState::Failed.as_u32()
         {
             return;
         }
         self.diagnostics
             .overload_reason
             .store(reason.as_u32(), Ordering::Release);
-        if state == HushWorkerState::Warming.as_u32() {
+        if state == FastEnhancerWorkerState::Warming.as_u32() {
             // A queue-full partial push while the fresh epoch is warming is
             // already a failed recovery attempt. Keep the dry timeline and
-            // enter the worker's cooldown path; do not reset Hush a second
+            // enter the worker's cooldown path; do not reset FastEnhancer a second
             // time for the same episode.
             self.accept_input.store(false, Ordering::Release);
             self.diagnostics
                 .worker_overloaded
                 .store(true, Ordering::Release);
-            self.diagnostics
-                .worker_state
-                .store(HushWorkerState::Overloaded.as_u32(), Ordering::Release);
+            self.diagnostics.worker_state.store(
+                FastEnhancerWorkerState::Overloaded.as_u32(),
+                Ordering::Release,
+            );
             return;
         }
         self.accept_input.store(false, Ordering::Release);
@@ -587,9 +595,10 @@ impl HushRuntime {
             self.diagnostics
                 .worker_overloaded
                 .store(true, Ordering::Release);
-            self.diagnostics
-                .worker_state
-                .store(HushWorkerState::ResyncRequested.as_u32(), Ordering::Release);
+            self.diagnostics.worker_state.store(
+                FastEnhancerWorkerState::ResyncRequested.as_u32(),
+                Ordering::Release,
+            );
         }
     }
 
@@ -624,10 +633,11 @@ impl HushRuntime {
         }
         self.diagnostics
             .overload_reason
-            .store(HushOverloadReason::None.as_u32(), Ordering::Release);
-        self.diagnostics
-            .worker_state
-            .store(HushWorkerState::ResyncRequested.as_u32(), Ordering::Release);
+            .store(FastEnhancerOverloadReason::None.as_u32(), Ordering::Release);
+        self.diagnostics.worker_state.store(
+            FastEnhancerWorkerState::ResyncRequested.as_u32(),
+            Ordering::Release,
+        );
     }
 
     pub fn set_generation(&self, generation: u64) {
@@ -654,17 +664,20 @@ impl HushRuntime {
                 "{:?}",
                 self.diagnostics.error.lock().unwrap()
             );
-            assert!(Instant::now() < deadline, "Hush worker did not drain");
+            assert!(
+                Instant::now() < deadline,
+                "FastEnhancer worker did not drain"
+            );
             thread::yield_now();
         }
     }
 
-    pub fn diagnostics(&self) -> &Arc<HushDiagnostics> {
+    pub fn diagnostics(&self) -> &Arc<FastEnhancerDiagnostics> {
         &self.diagnostics
     }
 }
 
-impl Drop for HushRuntime {
+impl Drop for FastEnhancerRuntime {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         self.signal.condition.notify_one();
@@ -676,7 +689,7 @@ impl Drop for HushRuntime {
             // the bounded reaper instead; if its queue is full, dropping the
             // handle detaches the worker after the stop request and remains
             // non-blocking.
-            if let Some(reaper) = hush_worker_reaper() {
+            if let Some(reaper) = fastenhancer_worker_reaper() {
                 match reaper.try_send(worker) {
                     Ok(()) => {}
                     Err(TrySendError::Full(worker) | TrySendError::Disconnected(worker)) => {
@@ -690,16 +703,16 @@ impl Drop for HushRuntime {
     }
 }
 
-/// One bounded supervisor owns deferred Hush joins.  This avoids creating an
+/// One bounded supervisor owns deferred FastEnhancer joins.  This avoids creating an
 /// unbounded reaper thread per effect removal while keeping all join waits off
 /// UI, control, and realtime threads.
-fn hush_worker_reaper() -> Option<&'static SyncSender<JoinHandle<()>>> {
+fn fastenhancer_worker_reaper() -> Option<&'static SyncSender<JoinHandle<()>>> {
     static REAPER: OnceLock<Option<SyncSender<JoinHandle<()>>>> = OnceLock::new();
     REAPER
         .get_or_init(|| {
             let (sender, receiver) = mpsc::sync_channel::<JoinHandle<()>>(64);
             let spawned = thread::Builder::new()
-                .name("qpwgraph-hush-reaper".into())
+                .name("qpwgraph-fastenhancer-reaper".into())
                 .spawn(move || {
                     while let Ok(worker) = receiver.recv() {
                         let _ = worker.join();
@@ -711,8 +724,8 @@ fn hush_worker_reaper() -> Option<&'static SyncSender<JoinHandle<()>>> {
         .as_ref()
 }
 
-struct HushWorker {
-    denoisers: Vec<Denoiser>,
+struct FastEnhancerWorker {
+    denoisers: Vec<FrameEngine>,
     input_resamplers: Vec<Resampler>,
     output_resamplers: Vec<Resampler>,
     input_pending: Vec<Vec<f32>>,
@@ -727,7 +740,6 @@ struct HushWorker {
     channels: usize,
     sample_rate: u32,
     max_frames: usize,
-    attenuation_db: f32,
     generation: u64,
     wet_epoch: u64,
     last_mask: u16,
@@ -736,29 +748,23 @@ struct HushWorker {
     warmup_remaining: usize,
     input_position: u64,
     output_position: u64,
-    performance: HushPerformanceState,
+    performance: FastEnhancerPerformanceState,
 }
 
-impl HushWorker {
+impl FastEnhancerWorker {
     fn new(
-        model: WorkerModel,
+        model: &'static Student,
         sample_rate: u32,
         channels: u16,
         max_frames: u32,
-        attenuation_db: f32,
     ) -> Result<Self, String> {
-        let attenuation_db = if attenuation_db.is_finite() {
-            attenuation_db.max(0.01)
-        } else {
-            return Err(format!("Hush attenuation is not finite: {attenuation_db}"));
-        };
         let channels = channels as usize;
         let max_frames = max_frames as usize;
         let denoisers = (0..channels)
-            .map(|_| model.channel(attenuation_db))
+            .map(|_| model.channel())
             .collect::<Result<Vec<_>, _>>()?;
         let hop = denoisers[0].hop();
-        let model_rate = model.rate();
+        let model_rate = SAMPLE_RATE as usize;
         let mut input_resamplers = Vec::with_capacity(channels);
         let mut output_resamplers = Vec::with_capacity(channels);
         let mut input_pending = Vec::with_capacity(channels);
@@ -798,7 +804,6 @@ impl HushWorker {
             channels,
             sample_rate,
             max_frames,
-            attenuation_db,
             generation: 0,
             wet_epoch: 0,
             pristine: true,
@@ -806,7 +811,7 @@ impl HushWorker {
             warmup_remaining: model.synthesis_frames(sample_rate),
             input_position: 0,
             output_position: 0,
-            performance: HushPerformanceState::default(),
+            performance: FastEnhancerPerformanceState::default(),
             last_mask: if channels >= 16 {
                 u16::MAX
             } else {
@@ -819,7 +824,7 @@ impl HushWorker {
         &mut self,
         generation: u64,
         mask: u16,
-        diagnostics: &HushDiagnostics,
+        diagnostics: &FastEnhancerDiagnostics,
         count_generation: bool,
     ) -> Result<(), String> {
         self.pristine = true;
@@ -840,9 +845,7 @@ impl HushWorker {
             }
         }
         for channel in 0..self.channels {
-            self.denoisers[channel]
-                .reset()
-                .map_err(|error| error.to_string())?;
+            self.denoisers[channel].state.reset();
             self.input_resamplers[channel].reset();
             self.output_resamplers[channel].reset();
             self.input_pending[channel].clear();
@@ -859,7 +862,7 @@ impl HushWorker {
         output: &Arc<BlockQueue>,
         generation: &AtomicU64,
         wet_epoch: &AtomicU64,
-        diagnostics: &HushDiagnostics,
+        diagnostics: &FastEnhancerDiagnostics,
     ) -> Result<(), String> {
         #[cfg(test)]
         if diagnostics.inject_error.swap(false, Ordering::AcqRel) {
@@ -902,7 +905,7 @@ impl HushWorker {
                 .channel_config_errors
                 .fetch_add(1, Ordering::Relaxed);
             return Err(format!(
-                "Hush worker received invalid audio block: frames={} channels={} expected_channels={} sample_capacity={}",
+                "FastEnhancer worker received invalid audio block: frames={} channels={} expected_channels={} sample_capacity={}",
                 block.frames, block.channels, self.channels, block.samples.len()
             ));
         }
@@ -912,14 +915,14 @@ impl HushWorker {
                 .channel_config_errors
                 .fetch_add(1, Ordering::Relaxed);
             return Err(format!(
-                "Hush worker received invalid channel mask 0x{:x} for {} channels",
+                "FastEnhancer worker received invalid channel mask 0x{:x} for {} channels",
                 block.channel_mask, self.channels
             ));
         }
         self.input_position = block.start_frame + block.frames as u64;
         let worker_start = Instant::now();
         let mut input_resample_ns = 0_u64;
-        let mut hush_inference_ns = 0_u64;
+        let mut fastenhancer_inference_ns = 0_u64;
         let mut output_resample_ns = 0_u64;
         let mut inference_calls = 0_u64;
         let mut input_energy = 0.0_f64;
@@ -932,7 +935,7 @@ impl HushWorker {
             .filter(|&channel| channel_is_connected(block.channel_mask, channel))
             .count();
         diagnostics
-            .active_hush_channels
+            .active_fastenhancer_channels
             .store(connected_channels as u16, Ordering::Release);
         if connected_channels == 0 {
             diagnostics
@@ -953,10 +956,14 @@ impl HushWorker {
             for frame in 0..frames {
                 self.input_mono[frame] = block.samples[frame * self.channels + channel];
             }
-            self.at_model_rate.clear();
-            self.input_resamplers[channel]
-                .process(&self.input_mono[..frames], &mut self.at_model_rate);
-            self.input_pending[channel].extend_from_slice(&self.at_model_rate);
+            if self.sample_rate == SAMPLE_RATE {
+                self.input_pending[channel].extend_from_slice(&self.input_mono[..frames]);
+            } else {
+                self.at_model_rate.clear();
+                self.input_resamplers[channel]
+                    .process(&self.input_mono[..frames], &mut self.at_model_rate);
+                self.input_pending[channel].extend_from_slice(&self.at_model_rate);
+            }
             input_resample_ns = input_resample_ns
                 .saturating_add(input_started.elapsed().as_nanos().min(u64::MAX as u128) as u64);
             let hop = self.frame_input.len();
@@ -967,21 +974,17 @@ impl HushWorker {
                 self.input_pending[channel].copy_within(hop.., 0);
                 self.input_pending[channel].truncate(pending_len - hop);
                 self.frame_output.fill(0.0);
-                let hush_started = Instant::now();
+                let fastenhancer_started = Instant::now();
                 #[cfg(test)]
                 thread::sleep(Duration::from_millis(
                     diagnostics.frame_delay_ms.load(Ordering::Relaxed),
                 ));
-                if let Err(error) =
-                    self.denoisers[channel].process_frame(&mut self.frame_output, &self.frame_input)
-                {
-                    diagnostics
-                        .inference_errors_total
-                        .fetch_add(1, Ordering::Relaxed);
-                    return Err(error.to_string());
-                }
-                let inference_ns = hush_started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
-                hush_inference_ns = hush_inference_ns.saturating_add(inference_ns);
+                self.denoisers[channel].process_frame(&self.frame_input, &mut self.frame_output);
+                let inference_ns = fastenhancer_started
+                    .elapsed()
+                    .as_nanos()
+                    .min(u64::MAX as u128) as u64;
+                fastenhancer_inference_ns = fastenhancer_inference_ns.saturating_add(inference_ns);
                 diagnostics
                     .last_inference_duration_us
                     .store(inference_ns / 1_000, Ordering::Relaxed);
@@ -989,16 +992,16 @@ impl HushWorker {
                     .inference_duration_us
                     .fetch_add(inference_ns / 1_000, Ordering::Relaxed);
                 diagnostics
-                    .hush_frames_processed
+                    .fastenhancer_frames_processed
                     .fetch_add(1, Ordering::Relaxed);
                 diagnostics
-                    .hush_channel_frames_processed
+                    .fastenhancer_channel_frames_processed
                     .fetch_add(hop as u64, Ordering::Relaxed);
                 if self.frame_output.iter().any(|sample| !sample.is_finite()) {
                     diagnostics
                         .inference_errors_total
                         .fetch_add(1, Ordering::Relaxed);
-                    return Err("Hush produced a non-finite frame".into());
+                    return Err("FastEnhancer produced a non-finite frame".into());
                 }
                 for (&input, &output) in self.frame_input.iter().zip(&self.frame_output) {
                     let input = f64::from(input);
@@ -1012,6 +1015,10 @@ impl HushWorker {
                 }
                 inference_calls = inference_calls.saturating_add(1);
                 metric_samples = metric_samples.saturating_add(hop as u64);
+                if self.sample_rate == SAMPLE_RATE {
+                    self.output_pending[channel].extend_from_slice(&self.frame_output);
+                    continue;
+                }
                 let output_started = Instant::now();
                 self.at_host_rate.clear();
                 self.output_resamplers[channel].process(&self.frame_output, &mut self.at_host_rate);
@@ -1019,7 +1026,7 @@ impl HushWorker {
                     output_started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
                 );
                 if self.at_host_rate.iter().any(|sample| !sample.is_finite()) {
-                    return Err("Hush output resampler produced non-finite audio".into());
+                    return Err("FastEnhancer output resampler produced non-finite audio".into());
                 }
                 self.output_pending[channel].extend_from_slice(&self.at_host_rate);
             }
@@ -1029,8 +1036,8 @@ impl HushWorker {
             .input_resample_ns
             .fetch_add(input_resample_ns, Ordering::Relaxed);
         diagnostics
-            .hush_inference_ns
-            .fetch_add(hush_inference_ns, Ordering::Relaxed);
+            .fastenhancer_inference_ns
+            .fetch_add(fastenhancer_inference_ns, Ordering::Relaxed);
         diagnostics
             .output_resample_ns
             .fetch_add(output_resample_ns, Ordering::Relaxed);
@@ -1204,7 +1211,7 @@ impl HushWorker {
 
 #[allow(clippy::too_many_arguments)]
 fn worker_loop(
-    worker: &mut HushWorker,
+    worker: &mut FastEnhancerWorker,
     input: Arc<BlockQueue>,
     output: Arc<BlockQueue>,
     stop: Arc<AtomicBool>,
@@ -1215,27 +1222,26 @@ fn worker_loop(
     retry_requested: Arc<AtomicBool>,
     retry_generation: Arc<AtomicBool>,
     accept_input: Arc<AtomicBool>,
-    attenuation: Arc<AtomicU32>,
-    diagnostics: Arc<HushDiagnostics>,
+    diagnostics: Arc<FastEnhancerDiagnostics>,
     latest_frame: Arc<AtomicU64>,
     max_backlog_frames: u64,
     _recovery_lead_frames: u64,
 ) {
-    let mut state = HushWorkerState::Starting;
+    let mut state = FastEnhancerWorkerState::Starting;
     let mut overload_attempts = 0_u32;
     let mut cooldown_until = Instant::now();
     diagnostics
         .worker_state
         .store(state.as_u32(), Ordering::Release);
 
-    let set_state = |state: HushWorkerState, diagnostics: &HushDiagnostics| {
+    let set_state = |state: FastEnhancerWorkerState, diagnostics: &FastEnhancerDiagnostics| {
         let previous = diagnostics
             .worker_state
             .swap(state.as_u32(), Ordering::AcqRel);
         if previous == state.as_u32() {
             return;
         }
-        if state == HushWorkerState::Overloaded {
+        if state == FastEnhancerWorkerState::Overloaded {
             let wet = diagnostics.wet_frames_output.load(Ordering::Relaxed);
             let dry = diagnostics.dry_frames_output.load(Ordering::Relaxed);
             let wet_percent = if wet.saturating_add(dry) == 0 {
@@ -1249,18 +1255,18 @@ fn worker_loop(
                     .load(Ordering::Relaxed),
             );
             eprintln!(
-                "WARN hush: entering overloaded state reason={} wet_delivery={wet_percent:.1}% rt_factor={factor:.2}x",
+                "WARN fastenhancer: entering overloaded state reason={} wet_delivery={wet_percent:.1}% rt_factor={factor:.2}x",
                 match diagnostics.overload_reason.load(Ordering::Relaxed) {
-                    1 => HushOverloadReason::CpuTooSlow.label(),
-                    2 => HushOverloadReason::BacklogExceeded.label(),
-                    3 => HushOverloadReason::InputQueueFull.label(),
-                    _ => HushOverloadReason::None.label(),
+                    1 => FastEnhancerOverloadReason::CpuTooSlow.label(),
+                    2 => FastEnhancerOverloadReason::BacklogExceeded.label(),
+                    3 => FastEnhancerOverloadReason::InputQueueFull.label(),
+                    _ => FastEnhancerOverloadReason::None.label(),
                 }
             );
-        } else if previous == HushWorkerState::Overloaded.as_u32()
-            && state == HushWorkerState::Running
+        } else if previous == FastEnhancerWorkerState::Overloaded.as_u32()
+            && state == FastEnhancerWorkerState::Running
         {
-            eprintln!("INFO hush: recovered from overload");
+            eprintln!("INFO fastenhancer: recovered from overload");
         }
     };
     let wait_briefly = |signal: &WorkerSignal, stop: &AtomicBool| -> bool {
@@ -1282,10 +1288,11 @@ fn worker_loop(
         // queue-full recovery failure. Mirror that atomic state into the
         // worker-local state machine before the next scheduling decision; the
         // worker must not remain in Warming with input acceptance disabled.
-        if diagnostics.worker_state.load(Ordering::Acquire) == HushWorkerState::Overloaded.as_u32()
-            && !matches!(state, HushWorkerState::Overloaded)
+        if diagnostics.worker_state.load(Ordering::Acquire)
+            == FastEnhancerWorkerState::Overloaded.as_u32()
+            && !matches!(state, FastEnhancerWorkerState::Overloaded)
         {
-            state = HushWorkerState::Overloaded;
+            state = FastEnhancerWorkerState::Overloaded;
             accept_input.store(false, Ordering::Release);
             cooldown_until = Instant::now() + overload_cooldown_for_attempt(overload_attempts);
         }
@@ -1299,7 +1306,7 @@ fn worker_loop(
             diagnostics
                 .recovery_attempts
                 .fetch_add(1, Ordering::Relaxed);
-            state = HushWorkerState::Recovering;
+            state = FastEnhancerWorkerState::Recovering;
             set_state(state, &diagnostics);
             accept_input.store(false, Ordering::Release);
             while input
@@ -1342,7 +1349,7 @@ fn worker_loop(
                 *diagnostics.error.lock().unwrap_or_else(|e| e.into_inner()) = Some(error);
                 diagnostics.worker_failed.store(true, Ordering::Release);
                 diagnostics.worker_active.store(false, Ordering::Release);
-                set_state(HushWorkerState::Failed, &diagnostics);
+                set_state(FastEnhancerWorkerState::Failed, &diagnostics);
                 break;
             }
             worker.wet_epoch = next_epoch;
@@ -1353,15 +1360,15 @@ fn worker_loop(
                 .worker_input_frame
                 .store(latest_frame.load(Ordering::Acquire), Ordering::Release);
             diagnostics.resync_completed.fetch_add(1, Ordering::Relaxed);
-            set_state(HushWorkerState::Warming, &diagnostics);
-            state = HushWorkerState::Warming;
+            set_state(FastEnhancerWorkerState::Warming, &diagnostics);
+            state = FastEnhancerWorkerState::Warming;
             resync_requested.store(false, Ordering::Release);
             accept_input.store(true, Ordering::Release);
             diagnostics.worker_active.store(false, Ordering::Release);
             continue;
         }
 
-        if matches!(state, HushWorkerState::Overloaded) {
+        if matches!(state, FastEnhancerWorkerState::Overloaded) {
             // Do not let a permanently slow worker retain seconds of queued
             // audio. Dropping here is intentionally cheap and does not reset
             // the denoiser again until the cooldown expires.
@@ -1399,11 +1406,11 @@ fn worker_loop(
             // Retry on a bounded exponential cooldown. A temporary scheduler
             // stall can recover; after a small number of automatic attempts a
             // permanently slow model remains idle in stable dry fallback.
-            if manual_retry || overload_attempts < HUSH_MAX_AUTOMATIC_RETRIES {
+            if manual_retry || overload_attempts < FASTENHANCER_MAX_AUTOMATIC_RETRIES {
                 overload_attempts = overload_attempts.saturating_add(1);
                 diagnostics.resync_requests.fetch_add(1, Ordering::Relaxed);
                 resync_requested.store(true, Ordering::Release);
-                set_state(HushWorkerState::ResyncRequested, &diagnostics);
+                set_state(FastEnhancerWorkerState::ResyncRequested, &diagnostics);
             } else if !wait_briefly(&signal, &stop) {
                 break;
             }
@@ -1424,7 +1431,7 @@ fn worker_loop(
         let backlog_limit = max_backlog_frames.max(schedule.saturating_add(overload_margin));
         let quantum = diagnostics.max_host_quantum.load(Ordering::Relaxed) as u64;
         let recovery_lead = quantum
-            .max((sample_rate * HUSH_MIN_WORKER_HEADROOM_MS as u64 / 1000).max(1))
+            .max((sample_rate * FASTENHANCER_MIN_WORKER_HEADROOM_MS as u64 / 1000).max(1))
             .min(schedule.saturating_sub(1).max(1));
         diagnostics
             .max_backlog_frames
@@ -1437,10 +1444,10 @@ fn worker_loop(
         if backlog > backlog_limit {
             accept_input.store(false, Ordering::Release);
             diagnostics.overload_reason.store(
-                HushOverloadReason::BacklogExceeded.as_u32(),
+                FastEnhancerOverloadReason::BacklogExceeded.as_u32(),
                 Ordering::Release,
             );
-            if matches!(state, HushWorkerState::Warming) {
+            if matches!(state, FastEnhancerWorkerState::Warming) {
                 // Warming already follows a completed wet-pipeline reset. If
                 // the fresh worker cannot establish lead before the useful
                 // backlog limit, enter stable overload directly; resetting
@@ -1449,19 +1456,19 @@ fn worker_loop(
                 diagnostics
                     .recovery_failures
                     .fetch_add(1, Ordering::Relaxed);
-                state = HushWorkerState::Overloaded;
+                state = FastEnhancerWorkerState::Overloaded;
                 set_state(state, &diagnostics);
                 cooldown_until = Instant::now() + overload_cooldown_for_attempt(overload_attempts);
             } else if !resync_requested.swap(true, Ordering::AcqRel) {
                 diagnostics.resync_requests.fetch_add(1, Ordering::Relaxed);
                 diagnostics.worker_overloaded.store(true, Ordering::Release);
-                set_state(HushWorkerState::ResyncRequested, &diagnostics);
+                set_state(FastEnhancerWorkerState::ResyncRequested, &diagnostics);
             }
             continue;
         }
 
         let mut did_work = false;
-        for _ in 0..HUSH_QUEUE_CAPACITY {
+        for _ in 0..FASTENHANCER_QUEUE_CAPACITY {
             let popped = input.pop_with(|block| {
                 did_work = true;
                 diagnostics.worker_active.store(true, Ordering::Release);
@@ -1485,22 +1492,22 @@ fn worker_loop(
                 if current_backlog > backlog_limit {
                     accept_input.store(false, Ordering::Release);
                     diagnostics.overload_reason.store(
-                        HushOverloadReason::BacklogExceeded.as_u32(),
+                        FastEnhancerOverloadReason::BacklogExceeded.as_u32(),
                         Ordering::Release,
                     );
-                    if matches!(state, HushWorkerState::Warming) {
+                    if matches!(state, FastEnhancerWorkerState::Warming) {
                         diagnostics.worker_overloaded.store(true, Ordering::Release);
                         diagnostics
                             .recovery_failures
                             .fetch_add(1, Ordering::Relaxed);
-                        state = HushWorkerState::Overloaded;
+                        state = FastEnhancerWorkerState::Overloaded;
                         set_state(state, &diagnostics);
                         cooldown_until =
                             Instant::now() + overload_cooldown_for_attempt(overload_attempts);
                     } else if !resync_requested.swap(true, Ordering::AcqRel) {
                         diagnostics.resync_requests.fetch_add(1, Ordering::Relaxed);
                         diagnostics.worker_overloaded.store(true, Ordering::Release);
-                        set_state(HushWorkerState::ResyncRequested, &diagnostics);
+                        set_state(FastEnhancerWorkerState::ResyncRequested, &diagnostics);
                     }
                     diagnostics
                         .stale_input_blocks_dropped
@@ -1523,7 +1530,7 @@ fn worker_loop(
                     if !resync_requested.swap(true, Ordering::AcqRel) {
                         diagnostics.resync_requests.fetch_add(1, Ordering::Relaxed);
                         diagnostics.worker_overloaded.store(true, Ordering::Release);
-                        set_state(HushWorkerState::ResyncRequested, &diagnostics);
+                        set_state(FastEnhancerWorkerState::ResyncRequested, &diagnostics);
                     }
                     diagnostics
                         .stale_input_blocks_dropped
@@ -1541,37 +1548,6 @@ fn worker_loop(
                         .fetch_add(1, Ordering::Relaxed);
                     return;
                 }
-                let requested = f32::from_bits(attenuation.load(Ordering::Acquire));
-                if !requested.is_finite() {
-                    let error = format!("Hush attenuation became non-finite: {requested}");
-                    *diagnostics.error.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(error.clone());
-                    diagnostics.worker_failed.store(true, Ordering::Release);
-                    set_state(HushWorkerState::Failed, &diagnostics);
-                    return;
-                }
-                let effective = requested.max(0.01);
-                if (effective - worker.attenuation_db).abs() > f32::EPSILON {
-                    for denoiser in &mut worker.denoisers {
-                        let Denoiser::Hush(hush) = denoiser else {
-                            continue;
-                        };
-                        if let Err(error) = hush.set_attenuation_limit_db(effective) {
-                            *diagnostics.error.lock().unwrap_or_else(|e| e.into_inner()) =
-                                Some(error.to_string());
-                            diagnostics
-                                .inference_errors_total
-                                .fetch_add(1, Ordering::Relaxed);
-                            diagnostics.worker_failed.store(true, Ordering::Release);
-                            set_state(HushWorkerState::Failed, &diagnostics);
-                            return;
-                        }
-                    }
-                    worker.attenuation_db = effective;
-                    diagnostics
-                        .effective_attenuation_bits
-                        .store(effective.to_bits(), Ordering::Release);
-                }
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     worker.process_block(block, &output, &generation, &wet_epoch, &diagnostics)
                 }));
@@ -1579,7 +1555,7 @@ fn worker_loop(
                     Ok(Ok(())) => None,
                     Ok(Err(error)) => Some(error),
                     Err(payload) => Some(format!(
-                        "Hush worker panicked: {}",
+                        "FastEnhancer worker panicked: {}",
                         payload
                             .downcast_ref::<String>()
                             .map(String::as_str)
@@ -1590,7 +1566,7 @@ fn worker_loop(
                 if let Some(error) = error {
                     *diagnostics.error.lock().unwrap_or_else(|e| e.into_inner()) = Some(error);
                     diagnostics.worker_failed.store(true, Ordering::Release);
-                    set_state(HushWorkerState::Failed, &diagnostics);
+                    set_state(FastEnhancerWorkerState::Failed, &diagnostics);
                     return;
                 }
                 // This is a completed horizon, not merely a block removed
@@ -1604,9 +1580,9 @@ fn worker_loop(
                     .latest_completed_input_frame
                     .store(block_end, Ordering::Release);
 
-                if matches!(state, HushWorkerState::Starting) {
-                    set_state(HushWorkerState::Running, &diagnostics);
-                    state = HushWorkerState::Running;
+                if matches!(state, FastEnhancerWorkerState::Starting) {
+                    set_state(FastEnhancerWorkerState::Running, &diagnostics);
+                    state = FastEnhancerWorkerState::Running;
                 }
                 let ewma_factor = f64::from_bits(
                     diagnostics
@@ -1614,26 +1590,27 @@ fn worker_loop(
                         .load(Ordering::Acquire),
                 );
                 let overload_confident = diagnostics.overload_windows.load(Ordering::Acquire)
-                    >= HUSH_OVERLOAD_OBSERVATIONS;
+                    >= FASTENHANCER_OVERLOAD_OBSERVATIONS;
                 let live_backlog = latest_frame
                     .load(Ordering::Acquire)
                     .saturating_sub(block_end)
                     > recovery_lead
-                    || input.depth() > HUSH_QUEUE_CAPACITY / 4;
+                    || input.depth() > FASTENHANCER_QUEUE_CAPACITY / 4;
                 if overload_confident
                     && ewma_factor.is_finite()
-                    && ewma_factor > HUSH_REALTIME_FACTOR_LIMIT
+                    && ewma_factor > FASTENHANCER_REALTIME_FACTOR_LIMIT
                     && live_backlog
                 {
-                    diagnostics
-                        .overload_reason
-                        .store(HushOverloadReason::CpuTooSlow.as_u32(), Ordering::Release);
+                    diagnostics.overload_reason.store(
+                        FastEnhancerOverloadReason::CpuTooSlow.as_u32(),
+                        Ordering::Release,
+                    );
                     diagnostics.worker_overloaded.store(true, Ordering::Release);
                     diagnostics
                         .recovery_failures
                         .fetch_add(1, Ordering::Relaxed);
                     accept_input.store(false, Ordering::Release);
-                    state = HushWorkerState::Overloaded;
+                    state = FastEnhancerWorkerState::Overloaded;
                     set_state(state, &diagnostics);
                     cooldown_until =
                         Instant::now() + overload_cooldown_for_attempt(overload_attempts);
@@ -1643,14 +1620,14 @@ fn worker_loop(
                     .load(Ordering::Acquire)
                     .saturating_sub(diagnostics.playout_frame.load(Ordering::Acquire));
                 let healthy_confident = diagnostics.healthy_windows.load(Ordering::Acquire)
-                    >= HUSH_HEALTHY_OBSERVATIONS;
+                    >= FASTENHANCER_HEALTHY_OBSERVATIONS;
                 let post_backlog = latest_frame
                     .load(Ordering::Acquire)
                     .saturating_sub(block_end);
-                if matches!(state, HushWorkerState::Warming)
+                if matches!(state, FastEnhancerWorkerState::Warming)
                     && healthy_confident
                     && ewma_factor.is_finite()
-                    && ewma_factor < HUSH_HEALTHY_REALTIME_FACTOR_LIMIT
+                    && ewma_factor < FASTENHANCER_HEALTHY_REALTIME_FACTOR_LIMIT
                     && fresh_wet_lead >= recovery_lead
                     && post_backlog <= recovery_lead
                 {
@@ -1660,12 +1637,12 @@ fn worker_loop(
                     diagnostics
                         .recovery_successes
                         .fetch_add(1, Ordering::Relaxed);
-                    set_state(HushWorkerState::Running, &diagnostics);
-                    state = HushWorkerState::Running;
+                    set_state(FastEnhancerWorkerState::Running, &diagnostics);
+                    state = FastEnhancerWorkerState::Running;
                     overload_attempts = 0;
                     diagnostics
                         .overload_reason
-                        .store(HushOverloadReason::None.as_u32(), Ordering::Release);
+                        .store(FastEnhancerOverloadReason::None.as_u32(), Ordering::Release);
                 }
             });
             diagnostics.worker_active.store(false, Ordering::Release);
@@ -1683,7 +1660,7 @@ fn worker_loop(
 mod tests {
     use super::*;
 
-    fn observe_windows(performance: &mut HushPerformanceState, factor: u64, count: usize) {
+    fn observe_windows(performance: &mut FastEnhancerPerformanceState, factor: u64, count: usize) {
         for _ in 0..count {
             // 2,400 frames at 48 kHz are one 50 ms performance window.
             performance.observe(2_400, factor * 50_000_000, 48_000);
@@ -1692,62 +1669,70 @@ mod tests {
 
     #[test]
     fn performance_estimator_survives_a_dsp_reset_boundary() {
-        let mut performance = HushPerformanceState::default();
-        observe_windows(&mut performance, 2, HUSH_OVERLOAD_OBSERVATIONS as usize);
-        assert!(performance.overload_windows >= HUSH_OVERLOAD_OBSERVATIONS);
+        let mut performance = FastEnhancerPerformanceState::default();
+        observe_windows(
+            &mut performance,
+            2,
+            FASTENHANCER_OVERLOAD_OBSERVATIONS as usize,
+        );
+        assert!(performance.overload_windows >= FASTENHANCER_OVERLOAD_OBSERVATIONS);
         let ewma_before_reset = performance.ewma_realtime_factor;
 
         // Exercise the real reset boundary: only the worker's DSP-owned
         // state is rebuilt, while the persistent estimator remains intact.
-        let model = WorkerModel::load(None).unwrap();
-        let diagnostics = HushDiagnostics::default();
-        let mut worker = HushWorker::new(model, 48_000, 1, 128, 25.0).unwrap();
+        let model = &crate::neural_model::STUDENTS[0];
+        let diagnostics = FastEnhancerDiagnostics::default();
+        let mut worker = FastEnhancerWorker::new(model, 48_000, 1, 128).unwrap();
         worker.performance = performance.clone();
         worker.reset(0, 1, &diagnostics, false).unwrap();
 
-        assert!(performance.overload_windows >= HUSH_OVERLOAD_OBSERVATIONS);
+        assert!(performance.overload_windows >= FASTENHANCER_OVERLOAD_OBSERVATIONS);
         assert_eq!(worker.performance.ewma_realtime_factor, ewma_before_reset);
-        assert!(worker.performance.overload_windows >= HUSH_OVERLOAD_OBSERVATIONS);
+        assert!(worker.performance.overload_windows >= FASTENHANCER_OVERLOAD_OBSERVATIONS);
     }
 
     #[test]
     fn performance_state_distinguishes_healthy_temporary_and_permanent_load() {
-        let mut healthy = HushPerformanceState::default();
-        observe_windows(&mut healthy, 0, HUSH_HEALTHY_OBSERVATIONS as usize);
-        assert!(healthy.healthy_windows >= HUSH_HEALTHY_OBSERVATIONS);
-        assert!(healthy.overload_windows < HUSH_OVERLOAD_OBSERVATIONS);
+        let mut healthy = FastEnhancerPerformanceState::default();
+        observe_windows(&mut healthy, 0, FASTENHANCER_HEALTHY_OBSERVATIONS as usize);
+        assert!(healthy.healthy_windows >= FASTENHANCER_HEALTHY_OBSERVATIONS);
+        assert!(healthy.overload_windows < FASTENHANCER_OVERLOAD_OBSERVATIONS);
 
-        let mut temporary = HushPerformanceState::default();
-        observe_windows(&mut temporary, 0, HUSH_HEALTHY_OBSERVATIONS as usize);
+        let mut temporary = FastEnhancerPerformanceState::default();
+        observe_windows(
+            &mut temporary,
+            0,
+            FASTENHANCER_HEALTHY_OBSERVATIONS as usize,
+        );
         // The EWMA deliberately filters a short spike. Five observations are
         // long enough to classify this as overload, while the healthy tail
         // below proves that confidence can recover without reconstructing the
         // performance state.
         observe_windows(&mut temporary, 2, 5);
-        assert!(temporary.overload_windows >= HUSH_OVERLOAD_OBSERVATIONS);
+        assert!(temporary.overload_windows >= FASTENHANCER_OVERLOAD_OBSERVATIONS);
         observe_windows(&mut temporary, 0, 8);
-        assert!(temporary.healthy_windows >= HUSH_HEALTHY_OBSERVATIONS);
-        assert!(temporary.overload_windows < HUSH_OVERLOAD_OBSERVATIONS);
+        assert!(temporary.healthy_windows >= FASTENHANCER_HEALTHY_OBSERVATIONS);
+        assert!(temporary.overload_windows < FASTENHANCER_OVERLOAD_OBSERVATIONS);
 
-        let mut permanent = HushPerformanceState::default();
+        let mut permanent = FastEnhancerPerformanceState::default();
         observe_windows(&mut permanent, 2, 12);
-        assert!(permanent.overload_windows >= HUSH_OVERLOAD_OBSERVATIONS);
+        assert!(permanent.overload_windows >= FASTENHANCER_OVERLOAD_OBSERVATIONS);
         assert_eq!(permanent.healthy_windows, 0);
     }
 
     #[test]
     fn no_audio_input_is_not_classified_as_cpu_overload() {
-        let diagnostics = HushDiagnostics::default();
+        let diagnostics = FastEnhancerDiagnostics::default();
         diagnostics.worker_ready.store(true, Ordering::Release);
         diagnostics
             .worker_state
-            .store(HushWorkerState::Running.as_u32(), Ordering::Release);
+            .store(FastEnhancerWorkerState::Running.as_u32(), Ordering::Release);
         diagnostics
             .no_audio_input_blocks
             .store(1, Ordering::Release);
         diagnostics.dry_frames_output.store(512, Ordering::Release);
 
-        assert_eq!(diagnostics.health(), HushHealth::Degraded);
+        assert_eq!(diagnostics.health(), FastEnhancerHealth::Degraded);
     }
 
     #[test]
@@ -1824,7 +1809,7 @@ mod tests {
         assert!(q.try_push_with(3, 0, 0, 4, 2, 3, |samples: &mut [f32]| {
             samples.fill(0.5);
         }));
-        let diagnostics = HushDiagnostics::default();
+        let diagnostics = FastEnhancerDiagnostics::default();
         let mut output = [0.0; 4];
         assert_eq!(
             read_timeline(&q, 3, 0, 0, 4, 1, Some(&diagnostics), &mut output,),

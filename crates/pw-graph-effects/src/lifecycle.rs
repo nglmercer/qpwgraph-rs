@@ -597,7 +597,7 @@ mod tests {
     }
 
     #[test]
-    fn hush_preparation_is_loader_owned_and_ready_only_after_worker_init() {
+    fn fastenhancer_preparation_is_loader_owned_and_ready_only_after_worker_init() {
         let host = EffectHost::new();
         let mut manager = EffectComponentManager::new(1, 1);
         let started = Instant::now();
@@ -605,7 +605,7 @@ mod tests {
             .begin_prepare(
                 &host,
                 EffectPrepareRequest {
-                    effect_id: crate::HUSH_NOISE_SUPPRESSOR_ID.into(),
+                    effect_id: crate::NANO_ID.into(),
                     module_path: None,
                     spec: AudioSpec {
                         sample_rate: 48_000,
@@ -616,10 +616,10 @@ mod tests {
                     cancellation: EffectCancellation::default(),
                 },
             )
-            .expect("Hush should queue on the loader");
+            .expect("FastEnhancer should queue on the loader");
         assert!(
             started.elapsed() < Duration::from_millis(100),
-            "begin_prepare waited for Hush initialization"
+            "begin_prepare waited for FastEnhancer initialization"
         );
 
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -635,14 +635,14 @@ mod tests {
                         assert_eq!(prepared.spec.channels, 1);
                         let diagnostics = prepared
                             .processor
-                            .hush_diagnostics()
-                            .expect("Hush should expose diagnostics");
+                            .fastenhancer_diagnostics()
+                            .expect("FastEnhancer should expose diagnostics");
                         assert!(diagnostics.model_init_completed.load(Ordering::Acquire));
                         assert!(diagnostics.model_initialized.load(Ordering::Acquire));
                         ready = true;
                     }
                     EffectPreparationEvent::Failed { error, .. } => {
-                        panic!("Hush preparation failed: {error}")
+                        panic!("FastEnhancer preparation failed: {error}")
                     }
                     _ => {}
                 }
@@ -652,7 +652,7 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(5));
         }
-        assert!(ready, "Hush preparation did not complete");
+        assert!(ready, "FastEnhancer preparation did not complete");
         assert_eq!(manager.pending_count(), 0);
     }
 }

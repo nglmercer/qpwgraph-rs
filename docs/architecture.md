@@ -79,7 +79,7 @@ A fresh checkout builds without a local copy of the library.
 | `qpw_router` preallocates the streaming matrix, mixes branches and corrects drift from sink fill levels | The graph validates route identities, effect compatibility and endpoint lifetimes. |
 | `qpw_runtime` owns the stream worker handshake, shutdown and absolute deadlines | The host opens devices on their owner threads and handles retries on refresh. |
 | `qpw_dsp` implements gain, RMS, filters, EQ, dynamics and a gate | The host maps effect descriptors and parameters to processors. |
-| `qpw_effects` runs guarded blocks with caller-provided dry buffers | The host owns the plugin ABI, Wasmi instruction limits and Hush inference. |
+| `qpw_effects` runs guarded blocks with caller-provided dry buffers | The host owns the plugin ABI, Wasmi instruction limits and FastEnhancer inference. |
 | `qpw_recording` drains a bounded queue to WAV and repairs unfinished files | The host chooses when to start, resume, save and offer recovery. |
 
 The desktop and browser clients use the same [video commands](../crates/pw-graph-app-core/src/video.rs),
@@ -174,7 +174,7 @@ read the new ports and position immediately.
 `EffectProcessor::process` remains a
 synchronous, preallocated realtime interface. Model loading, module
 initialization, filesystem access, waits, and worker joins stay outside the
-audio callback; Hush additionally sends deferred worker joins to a bounded
+audio callback; FastEnhancer additionally sends deferred worker joins to a bounded
 reaper.
 
 ## Backend namespacing

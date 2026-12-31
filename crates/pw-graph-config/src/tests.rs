@@ -289,8 +289,8 @@ fn channel_policy_round_trips_and_legacy_channels_migrate_without_losing_intent(
     let mut config = AppConfig::default();
     config.effects.push(PersistedEffect {
         instance: EffectInstanceConfig {
-            instance_id: "hush-mono".into(),
-            effect_id: "builtin.hush-noise-suppressor".into(),
+            instance_id: "fastenhancer-mono".into(),
+            effect_id: "builtin.nnnoiseless-nano".into(),
             module_path: None,
             enabled: true,
             parameters: BTreeMap::new(),
@@ -308,7 +308,7 @@ fn channel_policy_round_trips_and_legacy_channels_migrate_without_losing_intent(
     );
 
     let legacy_auto: AppConfig = toml::from_str(
-        "effects = [{ instance = { instance_id = 'legacy-hush', effect_id = 'builtin.hush-noise-suppressor' } }]",
+        "effects = [{ instance = { instance_id = 'legacy-fastenhancer', effect_id = 'builtin.nnnoiseless-nano' } }]",
     )
     .unwrap();
     assert_eq!(
@@ -317,7 +317,7 @@ fn channel_policy_round_trips_and_legacy_channels_migrate_without_losing_intent(
     );
 
     let legacy_mono: AppConfig = toml::from_str(
-        "effects = [{ instance = { instance_id = 'legacy-hush', effect_id = 'builtin.hush-noise-suppressor', channels = 1 } }]",
+        "effects = [{ instance = { instance_id = 'legacy-fastenhancer', effect_id = 'builtin.nnnoiseless-nano', channels = 1 } }]",
     )
     .unwrap();
     assert_eq!(

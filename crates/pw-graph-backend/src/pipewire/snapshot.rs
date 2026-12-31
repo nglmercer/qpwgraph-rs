@@ -295,7 +295,7 @@ impl PipewireDriver {
     /// links, not from the presence of a DSP buffer in the most recent
     /// callback.  An Auto effect may expose two physical ports while only the
     /// linked input channels are active, so the mask also controls expensive
-    /// per-channel work such as Hush inference.
+    /// per-channel work such as FastEnhancer inference.
     fn refresh_effect_channel_masks_locked(&self) {
         for effect in self.effects.values() {
             let mask = if effect.resolved() {

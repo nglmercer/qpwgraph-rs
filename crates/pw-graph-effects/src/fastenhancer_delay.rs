@@ -1,6 +1,6 @@
-//! Preallocated aligned dry-path delay for Hush.
+//! Preallocated aligned dry-path delay for FastEnhancer.
 //!
-//! Hush's neural path has synthesis and scheduling latency. Keeping the dry
+//! FastEnhancer's neural path has synthesis and scheduling latency. Keeping the dry
 //! fallback in its own small ring makes bypass, startup, underrun, and worker
 //! recovery use the same timeline without allocating in `process()`.
 

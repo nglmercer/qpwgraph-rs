@@ -1,0 +1,41 @@
+name: nnnoiseless model tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "vendor/nnnoiseless/**"
+      - "crates/pw-graph-effects/**"
+      - "crates/pw-graph-backend/**"
+      - "crates/pw-graph-app/**"
+      - "crates/pw-graph-ui-service/**"
+      - "apps/desktop/**"
+      - ".github/workflows/nnnoiseless.yml"
+      - "Cargo.lock"
+  pull_request:
+    paths:
+      - "vendor/nnnoiseless/**"
+      - "crates/pw-graph-effects/**"
+      - "crates/pw-graph-backend/**"
+      - "crates/pw-graph-app/**"
+      - "crates/pw-graph-ui-service/**"
+      - "apps/desktop/**"
+      - ".github/workflows/nnnoiseless.yml"
+      - "Cargo.lock"
+
+permissions:
+  contents: read
+
+jobs:
+  model-backed-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Test RNNoise and the native ONNX engine
+        run: cargo test -p nnnoiseless --features engine --locked
+      - name: Check embedded models and effect processing
+        run: cargo test -p pw-graph-effects --all-features --locked

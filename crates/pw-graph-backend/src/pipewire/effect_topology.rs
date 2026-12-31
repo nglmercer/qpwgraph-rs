@@ -2,7 +2,7 @@
 //!
 //! The realtime callback can observe missing DSP buffers during a graph
 //! renegotiation. These helpers intentionally use the rebuilt graph instead,
-//! so a transient pointer does not become a persistent Hush generation reset.
+//! so a transient pointer does not become a persistent FastEnhancer generation reset.
 
 use pw_graph_core::{Graph, NodeId, Port, PortType};
 
@@ -57,7 +57,7 @@ mod tests {
         let mut graph = Graph::default();
         let effect = NodeId(1);
         graph
-            .add_node(Node::new(effect, "Hush", NodeType::Effect))
+            .add_node(Node::new(effect, "FastEnhancer", NodeType::Effect))
             .unwrap();
         let left = PortId(2);
         let right = PortId(3);

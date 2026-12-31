@@ -24,10 +24,7 @@ when connected to the desktop service. Inference runs on the PC.
 | --- | --- | ---: | ---: |
 | Nano | tiny | 512 samples | 10.67 ms |
 | Base | base | 512 samples | 10.67 ms |
-| Mini | small | 512 samples | 10.67 ms |
 | Large (i10) | i10 | 320 samples | 14.67 ms |
-| RB50 | rb50 | 320 samples | 14.67 ms |
-| RC05 | rc05 | 320 samples | 14.67 ms |
 
 Start with Nano for low CPU use. Each connected channel uses its own model
 state. The worker adds at least 40 ms of scheduling headroom to the model's
@@ -36,9 +33,7 @@ overload. Reduction sets how much of the original signal is mixed back into
 the model output. Use 0 dB for the aligned original signal.
 
 Model files ship with the application. Their source revisions and notices
-are in the [vendor provenance](../vendor/nnnoiseless/UPSTREAM.md). Hush and
-the Adaptive Neural Noise Suppressor remain available under their existing
-effect IDs.
+are in the [vendor provenance](../vendor/nnnoiseless/UPSTREAM.md).
 
 ## Adaptive RNNoise runtime design
 
