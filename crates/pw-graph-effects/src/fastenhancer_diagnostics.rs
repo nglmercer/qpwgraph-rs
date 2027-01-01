@@ -1,20 +1,22 @@
-//! Hush diagnostics and health reporting.
+//! FastEnhancer diagnostics and health reporting.
 //!
 //! This module is control-plane only. It contains atomic counters and
 //! formatting helpers; the audio callback only updates the counters and never
 //! calls the display-oriented methods below.
 
-use crate::hush_noise::HushModelLoadInfo;
-use crate::hush_overload::{HushHealth, HushOverloadReason, HushWorkerState};
+use crate::fastenhancer_overload::{
+    FastEnhancerHealth, FastEnhancerOverloadReason, FastEnhancerWorkerState,
+};
+use crate::neural_model::ModelInfo;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const RECENT_HEALTH_WINDOW: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct HushHealthWindow {
+pub struct FastEnhancerHealthWindow {
     pub wet_frames: u64,
     pub dry_frames: u64,
     pub intentional_dry_frames: u64,
@@ -24,7 +26,7 @@ pub struct HushHealthWindow {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct HushHealthInput {
+pub struct FastEnhancerHealthInput {
     pub worker_failed: bool,
     pub worker_ready: bool,
     pub worker_state: u32,
@@ -33,7 +35,7 @@ pub struct HushHealthInput {
     pub active_channels: u16,
     pub no_audio_input_blocks: u64,
     pub ewma_realtime_factor: f64,
-    pub recent: HushHealthWindow,
+    pub recent: FastEnhancerHealthWindow,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -51,8 +53,8 @@ pub(crate) struct HealthSample {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct HushDiagnosticsSnapshot {
-    pub health: HushHealth,
+pub struct FastEnhancerDiagnosticsSnapshot {
+    pub health: FastEnhancerHealth,
     pub sample_rate: u32,
     pub channels: u16,
     pub active_channels: u16,
@@ -75,8 +77,8 @@ pub struct HushDiagnosticsSnapshot {
 /// Pure health decision used by the control thread and deterministic tests.
 /// Lifetime intentional dry delivery is deliberately absent from this
 /// decision; only the bounded recent window is considered.
-pub fn classify_health(input: HushHealthInput) -> HushHealth {
-    let HushHealthInput {
+pub fn classify_health(input: FastEnhancerHealthInput) -> FastEnhancerHealth {
+    let FastEnhancerHealthInput {
         worker_failed,
         worker_ready,
         worker_state,
@@ -87,28 +89,28 @@ pub fn classify_health(input: HushHealthInput) -> HushHealth {
         ewma_realtime_factor,
         recent,
     } = input;
-    if worker_failed || worker_state == HushWorkerState::Failed.as_u32() {
-        return HushHealth::Failed;
+    if worker_failed || worker_state == FastEnhancerWorkerState::Failed.as_u32() {
+        return FastEnhancerHealth::Failed;
     }
-    if !worker_ready || worker_state == HushWorkerState::Starting.as_u32() {
-        return HushHealth::Starting;
+    if !worker_ready || worker_state == FastEnhancerWorkerState::Starting.as_u32() {
+        return FastEnhancerHealth::Starting;
     }
     if bypass || host_disabled {
-        return HushHealth::Degraded;
+        return FastEnhancerHealth::Degraded;
     }
     if active_channels == 0 && (recent.no_input_frames > 0 || no_audio_input_blocks > 0) {
-        return HushHealth::Degraded;
+        return FastEnhancerHealth::Degraded;
     }
-    if worker_state == HushWorkerState::Overloaded.as_u32() || ewma_realtime_factor >= 1.0 {
-        return HushHealth::Overloaded;
+    if worker_state == FastEnhancerWorkerState::Overloaded.as_u32() || ewma_realtime_factor >= 1.0 {
+        return FastEnhancerHealth::Overloaded;
     }
     if matches!(
         worker_state,
-        state if state == HushWorkerState::ResyncRequested.as_u32()
-            || state == HushWorkerState::Recovering.as_u32()
-            || state == HushWorkerState::Warming.as_u32()
+        state if state == FastEnhancerWorkerState::ResyncRequested.as_u32()
+            || state == FastEnhancerWorkerState::Recovering.as_u32()
+            || state == FastEnhancerWorkerState::Warming.as_u32()
     ) {
-        return HushHealth::Degraded;
+        return FastEnhancerHealth::Degraded;
     }
     let intentional_or_transitional = recent
         .intentional_dry_frames
@@ -118,23 +120,23 @@ pub fn classify_health(input: HushHealthInput) -> HushHealth {
         .saturating_add(recent.dry_frames)
         .saturating_sub(intentional_or_transitional);
     if recent.unexpected_dry_frames > 0 {
-        return HushHealth::Degraded;
+        return FastEnhancerHealth::Degraded;
     }
     if delivered > 0
         && recent.wet_frames as f64 / delivered as f64 >= 0.98
         && ewma_realtime_factor < 0.90
     {
-        HushHealth::Healthy
+        FastEnhancerHealth::Healthy
     } else {
-        HushHealth::Degraded
+        FastEnhancerHealth::Degraded
     }
 }
 
 #[derive(Default)]
-pub struct HushDiagnostics {
+pub struct FastEnhancerDiagnostics {
     /// Provenance and one-time load status for the immutable model shared by
     /// this worker. The contents are control-plane metadata, never audio data.
-    pub(crate) model: HushModelLoadInfo,
+    pub(crate) model: ModelInfo,
     pub model_init_started: AtomicBool,
     pub model_init_completed: AtomicBool,
     pub model_initialized: AtomicBool,
@@ -150,9 +152,11 @@ pub struct HushDiagnostics {
     pub measured_worker_headroom_frames: AtomicU64,
     pub max_backlog_frames: AtomicU64,
     pub recovery_lead_frames: AtomicU64,
-    pub(crate) attenuation_bits: Arc<AtomicU32>,
+    pub(crate) attenuation_bits: AtomicU32,
     pub effective_attenuation_bits: AtomicU32,
     pub(crate) bypass: AtomicBool,
+    pub(crate) output_gain_bits: AtomicU32,
+    pub(crate) automatic_gain: AtomicBool,
     pub host_disabled: AtomicBool,
     pub wet_blocks_output: AtomicU64,
     pub dry_fallback_blocks: AtomicU64,
@@ -194,7 +198,7 @@ pub struct HushDiagnostics {
     pub stale_output_blocks_dropped: AtomicU64,
     pub resync_requests: AtomicU64,
     pub resync_completed: AtomicU64,
-    pub hush_frames_processed: AtomicU64,
+    pub fastenhancer_frames_processed: AtomicU64,
     pub inference_errors_total: AtomicU64,
     pub last_inference_duration_us: AtomicU64,
     pub inference_duration_us: AtomicU64,
@@ -212,11 +216,11 @@ pub struct HushDiagnostics {
     pub max_worker_backlog_frames: AtomicU64,
     pub generation_resets: AtomicU64,
     pub processed_blocks: AtomicU64,
-    /// Total worker time, including resampling, buffer handling, and Hush.
+    /// Total worker time, including resampling, buffer handling, and FastEnhancer.
     pub inference_ns: AtomicU64,
     pub max_inference_ns: AtomicU64,
     pub input_resample_ns: AtomicU64,
-    pub hush_inference_ns: AtomicU64,
+    pub fastenhancer_inference_ns: AtomicU64,
     pub output_resample_ns: AtomicU64,
     pub worker_audio_frames_processed: AtomicU64,
     pub worker_processing_ns: AtomicU64,
@@ -234,13 +238,13 @@ pub struct HushDiagnostics {
     pub input_blocks_consumed: AtomicU64,
     pub input_frames_consumed: AtomicU64,
     pub warmup_frames: AtomicU64,
-    /// One count is one native 160-sample Hush inference for one channel.
-    pub hush_channel_frames_processed: AtomicU64,
+    /// One count is one native FastEnhancer sample for one channel.
+    pub fastenhancer_channel_frames_processed: AtomicU64,
     /// Stable graph-derived channel state. `channels` remains the prepared
     /// physical capacity; this mask is the subset that may consume inference
     /// work for the current route.
     pub active_channel_mask: AtomicU16,
-    pub active_hush_channels: AtomicU16,
+    pub active_fastenhancer_channels: AtomicU16,
     pub input_blocks_skipped_recovery: AtomicU64,
     pub input_frames_skipped_recovery: AtomicU64,
     pub input_blocks_skipped_overloaded: AtomicU64,
@@ -273,11 +277,14 @@ pub struct HushDiagnostics {
     pub(crate) health_history: Mutex<VecDeque<HealthSample>>,
 }
 
-impl HushDiagnostics {
+impl FastEnhancerDiagnostics {
     /// Control-thread parameter side channel. PipeWire uses this handle so
     /// slider edits never contend with the callback's processor mutex.
     pub fn set_control_parameter(&self, id: &str, value: f32) -> Result<(), crate::EffectError> {
-        use crate::hush_noise::{HUSH_NOISE_SUPPRESSOR_BYPASS, HUSH_NOISE_SUPPRESSOR_REDUCTION};
+        use crate::fastenhancer_noise::{
+            FASTENHANCER_AUTO_GAIN_COMPENSATION, FASTENHANCER_BYPASS, FASTENHANCER_OUTPUT_GAIN_DB,
+            FASTENHANCER_REDUCTION,
+        };
         if !value.is_finite() {
             return Err(crate::EffectError::InvalidParameter {
                 id: id.into(),
@@ -285,10 +292,16 @@ impl HushDiagnostics {
             });
         }
         match id {
-            HUSH_NOISE_SUPPRESSOR_REDUCTION => self
+            FASTENHANCER_REDUCTION => self
                 .attenuation_bits
                 .store(value.clamp(0.0, 60.0).to_bits(), Ordering::Release),
-            HUSH_NOISE_SUPPRESSOR_BYPASS => self.bypass.store(value >= 0.5, Ordering::Release),
+            FASTENHANCER_BYPASS => self.bypass.store(value >= 0.5, Ordering::Release),
+            FASTENHANCER_OUTPUT_GAIN_DB => self
+                .output_gain_bits
+                .store(value.clamp(-12.0, 12.0).to_bits(), Ordering::Release),
+            FASTENHANCER_AUTO_GAIN_COMPENSATION => {
+                self.automatic_gain.store(value >= 0.5, Ordering::Release)
+            }
             _ => return Err(crate::EffectError::UnsupportedParameter(id.into())),
         }
         Ok(())
@@ -297,19 +310,19 @@ impl HushDiagnostics {
     /// Derive a user-facing health state from the current worker and delivery
     /// telemetry. This is a control/UI-thread operation; it only reads
     /// atomics and never touches the worker queues.
-    pub fn health(&self) -> HushHealth {
+    pub fn health(&self) -> FastEnhancerHealth {
         let recent = self.recent_health_window(Instant::now());
         classify_health(self.health_input(recent))
     }
 
-    fn health_input(&self, recent: HushHealthWindow) -> HushHealthInput {
-        HushHealthInput {
+    fn health_input(&self, recent: FastEnhancerHealthWindow) -> FastEnhancerHealthInput {
+        FastEnhancerHealthInput {
             worker_failed: self.worker_failed.load(Ordering::Acquire),
             worker_ready: self.worker_ready.load(Ordering::Acquire),
             worker_state: self.worker_state.load(Ordering::Acquire),
             bypass: self.bypass.load(Ordering::Acquire),
             host_disabled: self.host_disabled.load(Ordering::Acquire),
-            active_channels: self.active_hush_channels.load(Ordering::Acquire),
+            active_channels: self.active_fastenhancer_channels.load(Ordering::Acquire),
             no_audio_input_blocks: self.no_audio_input_blocks.load(Ordering::Relaxed),
             ewma_realtime_factor: f64::from_bits(
                 self.ewma_realtime_factor_bits.load(Ordering::Relaxed),
@@ -318,7 +331,7 @@ impl HushDiagnostics {
         }
     }
 
-    fn recent_health_window(&self, now: Instant) -> HushHealthWindow {
+    fn recent_health_window(&self, now: Instant) -> FastEnhancerHealthWindow {
         let sample = HealthSample {
             at: Some(now),
             wet_frames: self.wet_frames_output.load(Ordering::Relaxed),
@@ -352,7 +365,7 @@ impl HushDiagnostics {
         } else {
             HealthSample::default()
         };
-        HushHealthWindow {
+        FastEnhancerHealthWindow {
             wet_frames: sample.wet_frames.saturating_sub(baseline.wet_frames),
             dry_frames: sample.dry_frames.saturating_sub(baseline.dry_frames),
             intentional_dry_frames: sample
@@ -381,7 +394,7 @@ impl HushDiagnostics {
         }
     }
 
-    pub fn summary_snapshot(&self) -> HushDiagnosticsSnapshot {
+    pub fn summary_snapshot(&self) -> FastEnhancerDiagnosticsSnapshot {
         let recent = self.recent_health_window(Instant::now());
         let ewma = f64::from_bits(self.ewma_realtime_factor_bits.load(Ordering::Relaxed));
         let health = classify_health(self.health_input(recent));
@@ -413,11 +426,11 @@ impl HushDiagnostics {
             .latest_submitted_frame
             .load(Ordering::Relaxed)
             .saturating_sub(self.latest_completed_input_frame.load(Ordering::Relaxed));
-        HushDiagnosticsSnapshot {
+        FastEnhancerDiagnosticsSnapshot {
             health,
             sample_rate,
             channels: self.channels.load(Ordering::Relaxed),
-            active_channels: self.active_hush_channels.load(Ordering::Relaxed),
+            active_channels: self.active_fastenhancer_channels.load(Ordering::Relaxed),
             quantum: self.host_quantum.load(Ordering::Relaxed),
             rt_factor: f64::from_bits(self.realtime_factor_bits.load(Ordering::Relaxed)),
             ewma_rt_factor: ewma,
@@ -431,7 +444,7 @@ impl HushDiagnostics {
             output_rms_db: f64::from_bits(self.output_rms_db_bits.load(Ordering::Relaxed)),
             input_peak_db: f64::from_bits(self.input_peak_db_bits.load(Ordering::Relaxed)),
             output_peak_db: f64::from_bits(self.output_peak_db_bits.load(Ordering::Relaxed)),
-            lifecycle: if matches!(health, HushHealth::Failed) {
+            lifecycle: if matches!(health, FastEnhancerHealth::Failed) {
                 crate::EffectLifecycle::Failed
             } else if !self.worker_ready.load(Ordering::Acquire) {
                 crate::EffectLifecycle::Preparing
@@ -441,7 +454,7 @@ impl HushDiagnostics {
         }
     }
 
-    fn short_summary_text(summary: &HushDiagnosticsSnapshot) -> String {
+    fn short_summary_text(summary: &FastEnhancerDiagnosticsSnapshot) -> String {
         format!(
             "{} · {} kHz · {} ch · RT {:.2}x · Wet {:.1}% · Worker p99 {:.2} ms",
             summary.health.label(),
@@ -506,22 +519,21 @@ impl HushDiagnostics {
         let last_factor = f64::from_bits(self.last_realtime_factor_bits.load(Ordering::Relaxed));
         let measured_headroom_frames = load(&self.measured_worker_headroom_frames);
         let overload_reason = match self.overload_reason.load(Ordering::Relaxed) {
-            1 => HushOverloadReason::CpuTooSlow,
-            2 => HushOverloadReason::BacklogExceeded,
-            3 => HushOverloadReason::InputQueueFull,
-            _ => HushOverloadReason::None,
+            1 => FastEnhancerOverloadReason::CpuTooSlow,
+            2 => FastEnhancerOverloadReason::BacklogExceeded,
+            3 => FastEnhancerOverloadReason::InputQueueFull,
+            _ => FastEnhancerOverloadReason::None,
         };
         let model_error = self
             .model_error
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
-            .or_else(|| self.model.error.clone())
             .unwrap_or_default();
         let effective_attenuation =
             f32::from_bits(self.effective_attenuation_bits.load(Ordering::Acquire));
         let requested_attenuation = f32::from_bits(self.attenuation_bits.load(Ordering::Acquire));
-        let inference_calls = load(&self.hush_frames_processed);
+        let inference_calls = load(&self.fastenhancer_frames_processed);
         let mean_inference_us = if inference_calls == 0 {
             0.0
         } else {
@@ -530,16 +542,12 @@ impl HushDiagnostics {
         let f64_metric = |bits: &AtomicU64| f64::from_bits(bits.load(Ordering::Relaxed));
         let backlog_ms = backlog_frames as f64 * 1000.0 / sample_rate as f64;
         let current_wet_percent = wet_ratio;
-        let decompressed_bytes = self
-            .model
-            .decompressed_bytes
-            .map_or_else(|| "unknown".to_owned(), |bytes| bytes.to_string());
         let init_us = load(&self.model_init_duration_us);
         let dry_percent = 100.0 - current_wet_percent;
         let backlog_limit_ms = load(&self.max_backlog_frames) as f64 * 1000.0 / sample_rate as f64;
         let last_inference_ms = load(&self.last_successful_inference_ms);
         let last_wet_ms = load(&self.last_wet_output_ms);
-        let overload_cause = if self.active_hush_channels.load(Ordering::Acquire) == 0
+        let overload_cause = if self.active_fastenhancer_channels.load(Ordering::Acquire) == 0
             && load(&self.no_audio_input_blocks) > 0
         {
             "no audio input"
@@ -559,25 +567,16 @@ impl HushDiagnostics {
         let dry_no_input_frames = load(&self.dry_no_input_frames);
         let wet_drop_other = load(&self.wet_drop_other);
         let wet_drop_queue_full = load(&self.wet_drop_queue_full);
-        let model_path = self.model.path.as_deref().unwrap_or("-");
         let manual_bypass_now = self.bypass.load(Ordering::Acquire);
         let host_disabled_now = self.host_disabled.load(Ordering::Acquire);
         let mut status = format!(
-            "Hush: {}\nModel: source={} name={} path={model_path} embedded={} load_started={} load_completed={} load_ms={} parse_started={} parse_completed={} initialized={} init_ms={} checksum={} compressed_bytes={} decompressed_bytes={}{}\nAudio: rate={} Hz configured_channels={} active_channels={} quantum={} max_quantum={} callback_budget_ms={:.3} latency_ms={:.1} schedule_frames={} measured_headroom_frames={}\nInference: calls={} native_samples={} mean_us={mean_inference_us:.1} last_us={} errors={} last_success_ms={last_inference_ms} worker_avg_ms={average:.2} p50_ms={:.2} p95_ms={p95:.2} p99_ms={p99:.2} worker_max_ms={:.2} rt_factor={ewma_factor:.2}x last_rt={last_factor:.2}x lifetime_rt={realtime_factor:.2}x input_rms_db={:.1} input_peak_db={:.1} output_rms_db={:.1} output_peak_db={:.1} wet_dry_delta_db={:.1} worker_blocks={} queued={}\nDelivery: wet={current_wet_percent:.1}% dry_fallback={dry_percent:.1}% wet_blocks={wet_blocks} fallback_blocks={fallback_blocks} manual_bypass_blocks={manual_bypass_blocks} manual_now={} host_disabled_blocks={host_disabled_blocks} host_now={} last_wet_ms={last_wet_ms} underruns={} no_input_blocks={}\nDry frames: startup={dry_startup_frames} manual_bypass={dry_manual_bypass_frames} host_disabled={dry_host_disabled_frames} underrun={dry_underrun_frames} worker_failure={dry_worker_failure_frames} resync={dry_resync_frames} no_input={dry_no_input_frames}\nQueue: backlog_ms={backlog_ms:.1} max_backlog_ms={max_backlog_ms:.1} limit_ms={:.1} input_queue_peak={} output_queue_peak={} resync={}/{} dropped={} queue_full={wet_drop_queue_full} old={} generation={} sequence={} channels={} frames={} other={wet_drop_other}\nReduction: requested_db={requested_attenuation:.2} effective_db={effective_attenuation:.2}\nCause: {overload_cause}\nError: {error}",
+            "FastEnhancer: {}\nModel: source=embedded name={} initialized={} init_ms={} checksum={} bytes={}{}\nAudio: rate={} Hz configured_channels={} active_channels={} quantum={} max_quantum={} callback_budget_ms={:.3} latency_ms={:.1} schedule_frames={} measured_headroom_frames={}\nInference: calls={} native_samples={} mean_us={mean_inference_us:.1} last_us={} errors={} last_success_ms={last_inference_ms} worker_avg_ms={average:.2} p50_ms={:.2} p95_ms={p95:.2} p99_ms={p99:.2} worker_max_ms={:.2} rt_factor={ewma_factor:.2}x last_rt={last_factor:.2}x lifetime_rt={realtime_factor:.2}x input_rms_db={:.1} input_peak_db={:.1} output_rms_db={:.1} output_peak_db={:.1} wet_dry_delta_db={:.1} worker_blocks={} queued={}\nDelivery: wet={current_wet_percent:.1}% dry_fallback={dry_percent:.1}% wet_blocks={wet_blocks} fallback_blocks={fallback_blocks} manual_bypass_blocks={manual_bypass_blocks} manual_now={} host_disabled_blocks={host_disabled_blocks} host_now={} last_wet_ms={last_wet_ms} underruns={} no_input_blocks={}\nDry frames: startup={dry_startup_frames} manual_bypass={dry_manual_bypass_frames} host_disabled={dry_host_disabled_frames} underrun={dry_underrun_frames} worker_failure={dry_worker_failure_frames} resync={dry_resync_frames} no_input={dry_no_input_frames}\nQueue: backlog_ms={backlog_ms:.1} max_backlog_ms={max_backlog_ms:.1} limit_ms={:.1} input_queue_peak={} output_queue_peak={} resync={}/{} dropped={} queue_full={wet_drop_queue_full} old={} generation={} sequence={} channels={} frames={} other={wet_drop_other}\nReduction: requested_db={requested_attenuation:.2} effective_db={effective_attenuation:.2}\nCause: {overload_cause}\nError: {error}",
             health.label(),
-            self.model.source,
             self.model.name,
-            self.model.embedded,
-            self.model.load_started,
-            self.model.load_completed,
-            self.model.load_duration_ms,
-            self.model.parse_started,
-            self.model.parse_completed,
             self.model_initialized.load(Ordering::Acquire),
             init_us as f64 / 1000.0,
             self.model.checksum,
-            self.model.compressed_bytes,
-            decompressed_bytes,
+            self.model.bytes,
             if model_error.is_empty() {
                 String::new()
             } else {
@@ -585,7 +584,7 @@ impl HushDiagnostics {
             },
             sample_rate,
             self.channels.load(Ordering::Relaxed),
-            self.active_hush_channels.load(Ordering::Relaxed),
+            self.active_fastenhancer_channels.load(Ordering::Relaxed),
             self.host_quantum.load(Ordering::Relaxed),
             self.max_host_quantum.load(Ordering::Relaxed),
             self.host_quantum.load(Ordering::Relaxed) as f64 * 1000.0 / sample_rate as f64,
@@ -593,7 +592,7 @@ impl HushDiagnostics {
             scheduling_frames,
             measured_headroom_frames,
             inference_calls,
-            load(&self.hush_channel_frames_processed),
+            load(&self.fastenhancer_channel_frames_processed),
             load(&self.last_inference_duration_us),
             load(&self.inference_errors_total),
             p50,
@@ -624,7 +623,7 @@ impl HushDiagnostics {
         status.push_str(&format!(
             "\nTopology: physical_channels={} active_channels={} active_mask=0x{:02x}",
             self.channels.load(Ordering::Relaxed),
-            self.active_hush_channels.load(Ordering::Relaxed),
+            self.active_fastenhancer_channels.load(Ordering::Relaxed),
             self.active_channel_mask.load(Ordering::Relaxed),
         ));
         status.push_str(&format!(
@@ -648,7 +647,7 @@ impl HushDiagnostics {
     }
 }
 
-impl crate::EffectDiagnostics for HushDiagnostics {
+impl crate::EffectDiagnostics for FastEnhancerDiagnostics {
     fn snapshot(&self) -> crate::EffectDiagnosticsSnapshot {
         let summary = self.summary_snapshot();
         let mut metrics = std::collections::BTreeMap::new();
@@ -658,7 +657,7 @@ impl crate::EffectDiagnostics for HushDiagnostics {
         );
         metrics.insert(
             "active_channels".into(),
-            self.active_hush_channels
+            self.active_fastenhancer_channels
                 .load(Ordering::Relaxed)
                 .to_string(),
         );
@@ -710,21 +709,21 @@ pub(crate) fn record_maximum(counter: &AtomicU64, value: usize) {
 mod tests {
     use super::*;
 
-    fn healthy_window() -> HushHealthWindow {
-        HushHealthWindow {
+    fn healthy_window() -> FastEnhancerHealthWindow {
+        FastEnhancerHealthWindow {
             wet_frames: 1_000,
-            ..HushHealthWindow::default()
+            ..FastEnhancerHealthWindow::default()
         }
     }
 
-    fn classify(recent: HushHealthWindow) -> HushHealth {
-        classify_health(HushHealthInput {
+    fn classify(recent: FastEnhancerHealthWindow) -> FastEnhancerHealth {
+        classify_health(FastEnhancerHealthInput {
             worker_ready: true,
-            worker_state: HushWorkerState::Running.as_u32(),
+            worker_state: FastEnhancerWorkerState::Running.as_u32(),
             active_channels: 2,
             ewma_realtime_factor: 0.32,
             recent,
-            ..HushHealthInput::default()
+            ..FastEnhancerHealthInput::default()
         })
     }
 
@@ -732,7 +731,7 @@ mod tests {
     fn startup_dry_does_not_poison_later_wet_health() {
         let mut recent = healthy_window();
         recent.startup_dry_frames = 512;
-        assert_eq!(classify(recent), HushHealth::Healthy);
+        assert_eq!(classify(recent), FastEnhancerHealth::Healthy);
     }
 
     #[test]
@@ -740,18 +739,18 @@ mod tests {
         let mut recent = healthy_window();
         recent.dry_frames = 1_000;
         recent.intentional_dry_frames = 1_000;
-        assert_eq!(classify(recent), HushHealth::Healthy);
+        assert_eq!(classify(recent), FastEnhancerHealth::Healthy);
         assert_eq!(
-            classify_health(HushHealthInput {
+            classify_health(FastEnhancerHealthInput {
                 worker_ready: true,
-                worker_state: HushWorkerState::Running.as_u32(),
+                worker_state: FastEnhancerWorkerState::Running.as_u32(),
                 bypass: true,
                 active_channels: 2,
                 ewma_realtime_factor: 0.32,
                 recent,
-                ..HushHealthInput::default()
+                ..FastEnhancerHealthInput::default()
             }),
-            HushHealth::Degraded
+            FastEnhancerHealth::Degraded
         );
     }
 
@@ -760,7 +759,7 @@ mod tests {
         let mut recent = healthy_window();
         recent.dry_frames = 2_000;
         recent.intentional_dry_frames = 2_000;
-        assert_eq!(classify(recent), HushHealth::Healthy);
+        assert_eq!(classify(recent), FastEnhancerHealth::Healthy);
     }
 
     #[test]
@@ -768,54 +767,54 @@ mod tests {
         let mut recent = healthy_window();
         recent.dry_frames = 10;
         recent.unexpected_dry_frames = 10;
-        assert_eq!(classify(recent), HushHealth::Degraded);
+        assert_eq!(classify(recent), FastEnhancerHealth::Degraded);
     }
 
     #[test]
     fn persistent_realtime_overload_is_overloaded() {
         assert_eq!(
-            classify_health(HushHealthInput {
+            classify_health(FastEnhancerHealthInput {
                 worker_ready: true,
-                worker_state: HushWorkerState::Running.as_u32(),
+                worker_state: FastEnhancerWorkerState::Running.as_u32(),
                 active_channels: 2,
                 ewma_realtime_factor: 1.05,
                 recent: healthy_window(),
-                ..HushHealthInput::default()
+                ..FastEnhancerHealthInput::default()
             }),
-            HushHealth::Overloaded
+            FastEnhancerHealth::Overloaded
         );
     }
 
     #[test]
     fn worker_failure_wins_over_delivery_health() {
         assert_eq!(
-            classify_health(HushHealthInput {
+            classify_health(FastEnhancerHealthInput {
                 worker_failed: true,
                 worker_ready: true,
-                worker_state: HushWorkerState::Running.as_u32(),
+                worker_state: FastEnhancerWorkerState::Running.as_u32(),
                 active_channels: 2,
                 ewma_realtime_factor: 0.32,
                 recent: healthy_window(),
-                ..HushHealthInput::default()
+                ..FastEnhancerHealthInput::default()
             }),
-            HushHealth::Failed
+            FastEnhancerHealth::Failed
         );
     }
 
     #[test]
     fn no_input_is_degraded_without_cpu_overload() {
         assert_eq!(
-            classify_health(HushHealthInput {
+            classify_health(FastEnhancerHealthInput {
                 worker_ready: true,
-                worker_state: HushWorkerState::Running.as_u32(),
+                worker_state: FastEnhancerWorkerState::Running.as_u32(),
                 ewma_realtime_factor: 0.32,
-                recent: HushHealthWindow {
+                recent: FastEnhancerHealthWindow {
                     no_input_frames: 512,
-                    ..HushHealthWindow::default()
+                    ..FastEnhancerHealthWindow::default()
                 },
-                ..HushHealthInput::default()
+                ..FastEnhancerHealthInput::default()
             }),
-            HushHealth::Degraded
+            FastEnhancerHealth::Degraded
         );
     }
 }

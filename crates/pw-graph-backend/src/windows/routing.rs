@@ -101,7 +101,7 @@ impl DeviceEndpoint {
 /// input, so continue from its output".
 struct Effect {
     processor: ProcessorId,
-    diagnostics: Option<std::sync::Arc<pw_graph_effects::HushDiagnostics>>,
+    diagnostics: Option<std::sync::Arc<pw_graph_effects::FastEnhancerDiagnostics>>,
     output_port: PortId,
 }
 
@@ -444,7 +444,7 @@ impl WindowsRouting {
             .router
             .with(move |core| {
                 core.add_prepared_processor(id, processor, spec)?;
-                Ok::<_, crate::router::engine::RouterError>(core.hush_diagnostics(id))
+                Ok::<_, crate::router::engine::RouterError>(core.fastenhancer_diagnostics(id))
             })
             .map_err(router_stopped)?
             .map_err(router_error)?;
@@ -463,7 +463,7 @@ impl WindowsRouting {
     pub(super) fn effect_diagnostics(
         &self,
         input_port: PortId,
-    ) -> Option<&pw_graph_effects::HushDiagnostics> {
+    ) -> Option<&pw_graph_effects::FastEnhancerDiagnostics> {
         self.effects
             .get(&input_port)
             .and_then(|effect| effect.diagnostics.as_deref())

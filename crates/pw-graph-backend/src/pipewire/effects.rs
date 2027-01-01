@@ -6,7 +6,7 @@
 //! driver's `ThreadLoop` lock is held.  That is the lifetime boundary PipeWire
 //! requires before a callback data pointer may be released.
 //!
-//! Built-in effects retain their established stereo FL/FR ports. Hush is
+//! Built-in effects retain their established stereo FL/FR ports. FastEnhancer is
 //! layout-aware and may instead expose one MONO pair; the callback still uses
 //! a fixed two-pointer storage envelope so changing the selected layout never
 //! reallocates on the realtime thread.
@@ -52,7 +52,7 @@ struct CallbackState {
     enabled: AtomicBool,
     processor_failed: AtomicBool,
     effect_diagnostics: Option<std::sync::Arc<dyn pw_graph_effects::EffectDiagnostics>>,
-    hush_diagnostics: Option<std::sync::Arc<pw_graph_effects::HushDiagnostics>>,
+    fastenhancer_diagnostics: Option<std::sync::Arc<pw_graph_effects::FastEnhancerDiagnostics>>,
     /// Bit 0/1 reports a missing FL/FR input while the matching output buffer
     /// is active. This is deliberately metadata only: it never participates in
     /// sample generation.
@@ -90,8 +90,8 @@ impl CallbackState {
     ) -> Self {
         let channels = channels.clamp(1, DSP_CHANNELS);
         let effect_diagnostics = processor.diagnostics();
-        let hush_diagnostics = processor.hush_diagnostics();
-        // The callback's `enabled` flag is the host-level bypass state. Hush
+        let fastenhancer_diagnostics = processor.fastenhancer_diagnostics();
+        // The callback's `enabled` flag is the host-level bypass state. FastEnhancer
         // deliberately keeps processing its aligned dry path while disabled,
         // so initialize that state before the processor becomes visible;
         // otherwise a graph restored with `enabled = false` would emit wet
@@ -109,7 +109,7 @@ impl CallbackState {
             enabled: AtomicBool::new(enabled),
             processor_failed: AtomicBool::new(false),
             effect_diagnostics,
-            hush_diagnostics,
+            fastenhancer_diagnostics,
             dangling_inputs: AtomicU32::new(0),
             processor: Mutex::new(ProcessorState {
                 processor,
@@ -220,7 +220,7 @@ impl CallbackState {
         copy_inputs_to_outputs(inputs, outputs, channel_mask, frame_count);
 
         let enabled = self.enabled.load(Ordering::Acquire);
-        if !enabled && self.hush_diagnostics.is_none() {
+        if !enabled && self.fastenhancer_diagnostics.is_none() {
             // Disabled effects remain transparent for connected channels and
             // produce exact silence for dangling or non-finite inputs.
             return;
@@ -270,7 +270,7 @@ impl CallbackState {
                 frame_count,
                 self.channels,
             );
-            // A Hush worker can fail while still returning its aligned dry
+            // A FastEnhancer worker can fail while still returning its aligned dry
             // fallback. Preserve that audio and publish the diagnostic
             // separately instead of replacing it with an instantaneous pass-
             // through block.
@@ -419,7 +419,7 @@ impl NativeEffect {
 
         // The graph-derived topology refresh is authoritative for both
         // policies. Until it observes an actual input link, no channel is
-        // active and a stateful effect such as Hush performs no inference.
+        // active and a stateful effect such as FastEnhancer performs no inference.
         let initial_mask = 0;
         let callback = Box::new(CallbackState::new_with_channels_and_mask(
             processor,
@@ -450,7 +450,7 @@ impl NativeEffect {
             callback,
         )?;
 
-        // Hush exposes a live diagnostics handle and therefore starts in
+        // FastEnhancer exposes a live diagnostics handle and therefore starts in
         // `STARTING` until its worker reports readiness.  Ordinary built-in
         // processors have no asynchronous health source: reaching this point
         // means their preparation already completed, so they must be
@@ -567,7 +567,7 @@ impl NativeEffect {
             instance.health = snapshot.health;
             instance.diagnostics = snapshot.message;
         }
-        if let Some(diagnostics) = &callback.hush_diagnostics {
+        if let Some(diagnostics) = &callback.fastenhancer_diagnostics {
             instance.error = diagnostics.failure_reason();
         }
         if callback.processor_failed.load(Ordering::Relaxed) && instance.error.is_none() {
@@ -614,7 +614,7 @@ impl NativeEffect {
     }
 
     pub(super) fn set_parameter(&mut self, parameter: &str, value: f32) -> BackendResult<()> {
-        if let Some(diagnostics) = &self.runtime.callback().hush_diagnostics {
+        if let Some(diagnostics) = &self.runtime.callback().fastenhancer_diagnostics {
             diagnostics
                 .set_control_parameter(parameter, value)
                 .map_err(BackendError::native)?;

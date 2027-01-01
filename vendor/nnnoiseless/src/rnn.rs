@@ -508,56 +508,29 @@ impl DenseLayer {
     }
 }
 
-/// Per-`RnnState` scratch for GRU evaluation. Sized from the model, so that model width is
-/// not capped by a fixed-size stack buffer.
-#[derive(Clone)]
-struct GruScratch {
-    z: Vec<f32>,
-    r: Vec<f32>,
-    h: Vec<f32>,
-}
-
-impl GruScratch {
-    fn new(n: usize) -> GruScratch {
-        GruScratch {
-            z: vec![0.0; n],
-            r: vec![0.0; n],
-            h: vec![0.0; n],
-        }
-    }
-}
-
 impl GruLayer {
-    fn compute(&self, state: &mut [f32], input: &[f32], scratch: &mut GruScratch) {
+    fn compute(&self, state: &mut [f32], input: &[f32], scratch: &mut [f32]) {
         let n = self.nb_neurons;
         let stride = 3 * n;
         let scale = Weights::POST_SCALE;
         debug_assert_eq!(state.len(), n);
         debug_assert_eq!(input.len(), self.nb_inputs);
 
-        let z = &mut scratch.z[0..n];
-        let r = &mut scratch.r[0..n];
-        let h = &mut scratch.h[0..n];
-
-        // Compute update gate.
-        self.bias.load(z, 0);
-        self.input_weights.matvec(stride, 0, z, input);
-        self.recurrent_weights.matvec(stride, 0, z, state);
-        for z in z.iter_mut() {
-            *z = sigmoid_approx(scale * *z);
+        // Each input row stores update, reset and candidate weights contiguously.
+        // Only the candidate's recurrent contribution depends on the reset gate.
+        let gates = &mut scratch[..stride];
+        self.bias.load(gates, 0);
+        self.input_weights.matvec(stride, 0, gates, input);
+        let (zr, h) = gates.split_at_mut(2 * n);
+        self.recurrent_weights.matvec(stride, 0, zr, state);
+        let (z, r) = zr.split_at_mut(n);
+        for value in z.iter_mut() {
+            *value = sigmoid_approx(scale * *value);
         }
-
-        // Compute reset gate.
-        self.bias.load(r, n);
-        self.input_weights.matvec(stride, n, r, input);
-        self.recurrent_weights.matvec(stride, n, r, state);
         for (out, &s) in r.iter_mut().zip(&state[..]) {
             *out = s * sigmoid_approx(scale * *out);
         }
 
-        // Compute output.
-        self.bias.load(h, 2 * n);
-        self.input_weights.matvec(stride, 2 * n, h, input);
         self.recurrent_weights.matvec(stride, 2 * n, h, r);
 
         let act = self.activation;
@@ -575,7 +548,7 @@ pub(crate) struct RnnState<'model> {
     vad_gru_state: Vec<f32>,
     noise_gru_state: Vec<f32>,
     denoise_gru_state: Vec<f32>,
-    scratch: GruScratch,
+    scratch: Vec<f32>,
     dense_out: Vec<f32>,
     buf: Vec<f32>,
     denoise_buf: Vec<f32>,
@@ -586,7 +559,7 @@ impl<'model> RnnState<'model> {
         let vad_gru_state = vec![0.0f32; model.vad_gru.nb_neurons];
         let noise_gru_state = vec![0.0f32; model.noise_gru.nb_neurons];
         let denoise_gru_state = vec![0.0f32; model.denoise_gru.nb_neurons];
-        let scratch = GruScratch::new(model.max_neurons());
+        let scratch = vec![0.0; 3 * model.max_neurons()];
         let dense_out = vec![0.0f32; model.input_dense.nb_neurons];
         let buf = vec![0.0f32; model.noise_gru.nb_inputs];
         let denoise_buf = vec![0.0f32; model.denoise_gru.nb_inputs];
@@ -749,3 +722,7 @@ mod tests {
         assert_eq!(too_big.dim(), None);
     }
 }
+
+#[cfg(test)]
+#[path = "training_reference.rs"]
+mod training_reference;

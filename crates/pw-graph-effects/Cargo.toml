@@ -15,7 +15,7 @@ wasm = ["dep:wasmi"]
 [dependencies]
 qpw-effects.workspace = true
 qpw-dsp.workspace = true
-nnnoiseless = { path = "../../vendor/nnnoiseless", default-features = false, features = ["hush"] }
+nnnoiseless = { path = "../../vendor/nnnoiseless", default-features = false, features = ["engine"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

@@ -111,6 +111,9 @@ jobs:
             "$package_root/share/licenses/qpwgraph-rs/libspa-LICENSE"
           install -Dm644 vendor/nnnoiseless/COPYING \
             "$package_root/share/licenses/qpwgraph-rs/nnnoiseless-COPYING"
+          install -Dm644 "vendor/nnnoiseless/NOTICE" "$package_root/share/licenses/qpwgraph-rs/nnnoiseless-NOTICE"
+          install -Dm644 "crates/pw-graph-effects/resources/fastenhancer/FastEnhancer-MIT.txt" "$package_root/share/licenses/qpwgraph-rs/nnnoiseless-FastEnhancer-MIT.txt"
+          install -Dm644 "crates/pw-graph-effects/resources/fastenhancer/models.txt" "$package_root/share/licenses/qpwgraph-rs/nnnoiseless-models.txt"
 
           mkdir -p "$asset_dir"
           archive="${package_name}.tar.gz"
@@ -266,6 +269,10 @@ jobs:
           Copy-Item -LiteralPath "target\release\qpwgraph-rs.exe" -Destination $packageRoot
           Copy-Item -LiteralPath "README.md" -Destination $packageRoot
           Copy-Item -LiteralPath "LICENSE" -Destination $packageRoot
+          Copy-Item -LiteralPath "vendor/nnnoiseless/NOTICE" -Destination "$packageRoot/nnnoiseless-NOTICE"
+          Copy-Item -LiteralPath "crates/pw-graph-effects/resources/fastenhancer/FastEnhancer-MIT.txt" -Destination "$packageRoot/nnnoiseless-FastEnhancer-MIT.txt"
+          Copy-Item -LiteralPath "crates/pw-graph-effects/resources/fastenhancer/models.txt" -Destination "$packageRoot/nnnoiseless-models.txt"
+          Copy-Item -LiteralPath "vendor/nnnoiseless/COPYING" -Destination "$packageRoot/nnnoiseless-COPYING"
           Compress-Archive -Path (Join-Path $packageRoot '*') -DestinationPath $archive
 
       - name: Upload Windows release asset

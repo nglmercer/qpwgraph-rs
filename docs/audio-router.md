@@ -119,18 +119,15 @@ per block. Growth of guest memory is disabled during processing. A Wasmi
 trap can allocate internally. Neither the fuel allowance nor panic recovery
 gives an arbitrary guest a hard wall-clock guarantee.
 
-Hush uses the same platform-neutral `EffectProcessor` contract here as it does
+FastEnhancer uses the same platform-neutral `EffectProcessor` contract here as it does
 for PipeWire. The router callback only performs bounded queue operations; its
-DeepFilterNet/Tract worker owns frame assembly, 16 kHz conversion, denoiser
+native Rust worker owns frame assembly, 48 kHz conversion, denoiser
 state, and the reverse resampling. Missing channels are marked in block
 metadata and forced to exact zero even if an old worker block is still in
 flight. Generation tags discard output queued before reset, disconnect,
 reprepare, or bypass.
 
-The pinned Hush bundle is embedded in `pw-graph-effects`; development builds
-may point `QPWGRAPH_HUSH_MODEL` at an explicitly reported replacement model.
-Neither
-the PipeWire callback nor the Windows router downloads or parses model files.
+The worker loads the embedded ONNX files with the native Rust engine.
 
 On Windows, `router::wasapi` opens render, capture, and render-loopback
 endpoints. Each gets its own thread owning the COM apartment it initialized and
@@ -222,20 +219,19 @@ A route read very soon after connecting can still report `SourceStarved`: the
 capture device takes a moment to fill its first buffer, and the route honestly
 had a short block. It clears itself once the device is running.
 
-## Hush timeline and diagnostics
+## FastEnhancer timeline and diagnostics
 
-Hush's asynchronous scheduling is implemented in `pw-graph-effects`, shared by
+FastEnhancer's asynchronous scheduling is implemented in `pw-graph-effects`, shared by
 PipeWire, the Windows router, and tests. It schedules continuous host-frame
-ranges, independent of the router cycle size, with 50 ms total wet/dry latency.
-Host bypass uses `set_host_bypass`: Hush continues advancing its delayed dry
+ranges, independent of the router cycle size, with a model-specific synthesis
+delay and at least 40 ms of scheduling headroom.
+Host bypass uses `set_host_bypass`: FastEnhancer continues advancing its delayed dry
 stream; legacy effects retain their existing bypass behavior. The worker keeps
 its backlog below an 80 ms useful window and performs a wet-only epoch reset if
 that limit or a partial enqueue is exceeded. The dry timeline continues while
 the worker warms, so temporary CPU pressure cannot strand the effect on stale
 audio or make latency grow without bound.
 
-Router setup exposes a shared `HushDiagnostics` handle. Windows effect snapshots
+Router setup exposes a shared `FastEnhancerDiagnostics` handle. Windows effect snapshots
 read this control-thread handle to show worker state and failure details without
 locking the audio processor. PipeWire captures the same handle during setup.
-See [Hush runtime validation](hush-runtime-validation.md) for tests, queue policy,
-measurements, and remaining platform validation.

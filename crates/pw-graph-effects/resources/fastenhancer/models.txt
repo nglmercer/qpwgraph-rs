@@ -1,0 +1,18 @@
+FastEnhancer Students
+https://github.com/nglmercer/fastenhancer-students
+
+Three unmodified ONNX exports trained by @nglmercer under the upstream MIT
+license. Local filenames and upstream names are listed below.
+
+Pinned source (ce43457df4972d99a1b379c1e97b5c6000712c89):
+https://github.com/nglmercer/fastenhancer-students/tree/ce43457df4972d99a1b379c1e97b5c6000712c89
+  nano.onnx — weights/tiny.onnx
+  base.onnx — weights/base.onnx
+
+Release v1.5.0:
+https://github.com/nglmercer/fastenhancer-students/releases/tag/v1.5.0
+  large.onnx — i10.onnx
+
+See FastEnhancer-MIT.txt for the upstream MIT notice.
+The distillation teacher was Inworld Voice Isolator
+(Voice-Isolator-Apache-2.0.txt). The teacher is not distributed with qpwgraph-rs.

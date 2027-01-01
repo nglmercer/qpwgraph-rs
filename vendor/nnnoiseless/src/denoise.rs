@@ -134,6 +134,24 @@ impl<'model> DenoiseState<'model> {
         &self.params
     }
 
+    /// Changes the parameters of a running stream, keeping its audio history.
+    ///
+    /// Everything except [`DenoiseParams::lookahead`] takes effect on the next frame without
+    /// an interruption. A different lookahead changes [`DenoiseState::latency_frames`] and
+    /// discards the frames that were still waiting in the delay line.
+    pub fn set_params(&mut self, params: DenoiseParams) {
+        let look = params.lookahead_value();
+        if look != self.params.lookahead_value() {
+            let ring = if look > 0 { look + 1 } else { 0 };
+            self.spec_ring = vec![vec![Complex::default(); FREQ_SIZE]; look];
+            self.gain_ring = vec![[0.0; NB_BANDS]; ring];
+            self.vad_ring = vec![0.0; ring];
+            self.silence_ring = vec![true; look];
+            self.ring_pos = 0;
+        }
+        self.params = params;
+    }
+
     /// How many frames of output lag the input.
     ///
     /// This is one frame for the algorithm's own overlap-add delay, plus any frames requested
@@ -269,11 +287,18 @@ impl<'model> DenoiseState<'model> {
                 crate::interp_band_gain(&mut gf[..], &self.gains[..]);
                 self.feat.apply_gain(&gf);
             }
-            self.feat.frame_synthesis(output);
+            self.finish_frame(output);
             return self.vad_scratch;
         }
 
         self.synthesize_delayed(output, silence)
+    }
+
+    fn finish_frame(&mut self, output: &mut [f32]) {
+        if self.params.phase_compensation_enabled() {
+            self.feat.compensate_phase();
+        }
+        self.feat.frame_synthesis(output);
     }
 
     /// The lookahead path: hold each spectrum back for a few frames and apply the largest gain
@@ -309,7 +334,7 @@ impl<'model> DenoiseState<'model> {
             crate::interp_band_gain(&mut gf[..], &combined[..]);
             self.feat.apply_gain(&gf);
         }
-        self.feat.frame_synthesis(output);
+        self.finish_frame(output);
 
         // The frame we just emitted entered the delay line `look` frames ago.
         let emitted_vad = self.vad_ring[(self.ring_pos + 1) % (look + 1)];
@@ -417,6 +442,34 @@ mod tests {
     }
 
     #[test]
+    fn set_params_keeps_history_and_resizes_the_delay_line() {
+        let input = speech_like(48_000 / 2);
+        let frames = input.as_chunks::<FRAME_SIZE>().0;
+        let limited = DenoiseParams::default().max_attenuation_db(6.0);
+        let mut changed = DenoiseState::new();
+        let mut reference = DenoiseState::with_params(limited);
+        let (mut a, mut b) = ([0.0; FRAME_SIZE], [0.0; FRAME_SIZE]);
+        // The network never sees the parameters, so once the smoothed gains have
+        // converged both states must agree.
+        for (i, frame) in frames.iter().enumerate() {
+            if i == 10 {
+                changed.set_params(limited);
+            }
+            changed.process_frame(&mut a, frame);
+            reference.process_frame(&mut b, frame);
+        }
+        let error: Vec<f32> = a.iter().zip(&b).map(|(a, b)| a - b).collect();
+        assert!(rms(&error) < 1e-3 * rms(&b).max(1.0));
+
+        changed.set_params(limited.lookahead(3));
+        assert_eq!(changed.latency_frames(), 4);
+        for frame in frames {
+            changed.process_frame(&mut a, frame);
+            assert!(a.iter().all(|s| s.is_finite()));
+        }
+    }
+
+    #[test]
     fn default_params_match_the_plain_constructor() {
         let input = speech_like(48000 / 2);
         let a = run(DenoiseParams::default(), &input);
@@ -431,6 +484,31 @@ mod tests {
             out
         };
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn phase_only_changes_synthesis() {
+        let input = speech_like(24000);
+        for look in [0, 2, 4] {
+            let params = DenoiseParams::default().lookahead(look);
+            assert_eq!(
+                run(params, &input),
+                run(params.phase_compensation(false), &input)
+            );
+            let mut a = DenoiseState::with_params(params);
+            let mut b = DenoiseState::with_params(params.phase_compensation(true));
+            assert_eq!(a.latency_frames(), b.latency_frames());
+            let mut x = [0.; FRAME_SIZE];
+            let mut y = x;
+            let mut different = false;
+            for f in input.as_chunks::<FRAME_SIZE>().0 {
+                assert_eq!(a.process_frame(&mut x, f), b.process_frame(&mut y, f));
+                assert_eq!(a.gains, b.gains);
+                assert!(y.iter().all(|v| v.is_finite()));
+                different |= x != y;
+            }
+            assert!(different);
+        }
     }
 
     /// A gain floor must actually stop the denoiser from suppressing all the way down.

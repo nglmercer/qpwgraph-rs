@@ -19,24 +19,25 @@ mod adaptive_noise;
 #[cfg(test)]
 mod allocations;
 mod dsp;
+mod fastenhancer_delay;
+mod fastenhancer_diagnostics;
+mod fastenhancer_noise;
+mod fastenhancer_overload;
+mod fastenhancer_queue;
+mod fastenhancer_worker;
 mod gain;
-mod hush_delay;
-mod hush_diagnostics;
-mod hush_model;
-mod hush_noise;
-mod hush_overload;
-mod hush_queue;
-mod hush_worker;
 pub mod lifecycle;
+mod neural_model;
 pub mod resources;
 pub mod wasm;
 pub use adaptive_noise::AdaptiveNoiseSuppressor;
 pub use dsp::{COMPRESSOR_ID, GAIN_ID, HIGH_PASS_ID, LIMITER_ID, LOW_PASS_ID, PARAMETRIC_EQ_ID};
-pub use hush_diagnostics::{
-    classify_health, HushDiagnostics, HushDiagnosticsSnapshot, HushHealthInput, HushHealthWindow,
+pub use fastenhancer_diagnostics::{
+    classify_health, FastEnhancerDiagnostics, FastEnhancerDiagnosticsSnapshot,
+    FastEnhancerHealthInput, FastEnhancerHealthWindow,
 };
-pub use hush_noise::HushNoiseSuppressor;
-pub use hush_overload::{HushHealth, HushOverloadReason};
+pub use fastenhancer_noise::FastEnhancerNoiseSuppressor;
+pub use fastenhancer_overload::{FastEnhancerHealth, FastEnhancerOverloadReason};
 pub use lifecycle::{
     EffectCancellation, EffectComponentManager, EffectLifecycle, EffectLoadStage,
     EffectPreparationEvent, EffectPrepareRequest, EffectTicket, PreparedEffect,
@@ -50,9 +51,8 @@ pub use wasm::WasmEffectProvider;
 
 pub const NOISE_GATE_ID: &str = "builtin.noise-gate";
 pub const NOISE_SUPPRESSOR_ID: &str = "builtin.adaptive-noise-suppressor";
-pub use hush_noise::{
-    DEFAULT_EFFECT_ID, HUSH_NOISE_SUPPRESSOR_AUTO_GAIN_COMPENSATION, HUSH_NOISE_SUPPRESSOR_ID,
-    HUSH_NOISE_SUPPRESSOR_OUTPUT_GAIN_DB,
+pub use fastenhancer_noise::{
+    DEFAULT_EFFECT_ID, FASTENHANCER_AUTO_GAIN_COMPENSATION, FASTENHANCER_OUTPUT_GAIN_DB, NANO_ID,
 };
 
 /// Generic health classification shared by built-in and plugin-backed
@@ -106,14 +106,14 @@ pub trait EffectDiagnostics: Send + Sync {
     }
 }
 
-impl From<HushHealth> for EffectHealth {
-    fn from(health: HushHealth) -> Self {
+impl From<FastEnhancerHealth> for EffectHealth {
+    fn from(health: FastEnhancerHealth) -> Self {
         match health {
-            HushHealth::Starting => Self::Starting,
-            HushHealth::Healthy => Self::Healthy,
-            HushHealth::Degraded => Self::Degraded,
-            HushHealth::Overloaded => Self::Overloaded,
-            HushHealth::Failed => Self::Failed,
+            FastEnhancerHealth::Starting => Self::Starting,
+            FastEnhancerHealth::Healthy => Self::Healthy,
+            FastEnhancerHealth::Degraded => Self::Degraded,
+            FastEnhancerHealth::Overloaded => Self::Overloaded,
+            FastEnhancerHealth::Failed => Self::Failed,
         }
     }
 }
@@ -267,7 +267,7 @@ pub fn negotiate_channels(
 /// A fixed policy has no adaptation room, so its physical capacity is the
 /// requested count.  An independent-channel Auto effect can expose its full
 /// provider capacity while the host separately communicates which channels
-/// are currently live.  This is what lets a two-port Hush node adapt from a
+/// are currently live.  This is what lets a two-port FastEnhancer node adapt from a
 /// mono route to a stereo route without recreating its processor, while the
 /// worker still skips inactive neural channels.  Effects whose channels are
 /// coupled use their negotiated count instead.
@@ -412,9 +412,9 @@ pub enum EffectError {
     InvalidWasmModule(String),
     #[error("WASM effect hosting is unavailable: {0}")]
     WasmUnavailable(String),
-    #[error("Hush model unavailable: {0}")]
+    #[error("FastEnhancer model unavailable: {0}")]
     ModelUnavailable(String),
-    #[error("Hush worker unavailable: {0}")]
+    #[error("FastEnhancer worker unavailable: {0}")]
     WorkerUnavailable(String),
     #[error("invalid effect IO capabilities: channel range {min_channels}..={max_channels}")]
     InvalidIoCapabilities {
@@ -458,7 +458,7 @@ pub trait EffectProcessor: Send {
     /// surface the condition without replacing that aligned fallback with an
     /// instantaneous dry copy.
     /// Obtain a shared diagnostic handle during control-thread setup.
-    fn hush_diagnostics(&self) -> Option<std::sync::Arc<HushDiagnostics>> {
+    fn fastenhancer_diagnostics(&self) -> Option<std::sync::Arc<FastEnhancerDiagnostics>> {
         None
     }
     /// Obtain generic control-plane diagnostics.  Hosts may snapshot this
@@ -502,7 +502,7 @@ impl qpw_effects::Processor for dyn EffectProcessor + '_ {
 ///
 /// The provider owns the non-realtime construction boundary.  The default
 /// implementation is sufficient for built-in processors; resource-backed
-/// providers (Hush, WASM, and future native providers) can override
+/// providers (FastEnhancer, WASM, and future native providers) can override
 /// `prepare_instance` to load or validate their component before an instance
 /// is activated by a host.
 pub trait EffectProvider: Send + Sync {
@@ -557,7 +557,11 @@ impl EffectHost {
         dsp::register(&mut host);
         host.register(Box::new(NoiseGateFactory));
         host.register(Box::new(AdaptiveNoiseSuppressorFactory));
-        host.register(hush_noise::HushNoiseSuppressor::factory());
+        for model in neural_model::STUDENTS {
+            host.register(fastenhancer_noise::FastEnhancerNoiseSuppressor::factory(
+                model,
+            ));
+        }
         host
     }
 
@@ -1072,22 +1076,34 @@ mod tests {
     }
 
     #[test]
-    fn host_exposes_hush_as_a_distinct_effect_and_default_identity() {
+    fn host_exposes_rnnoise_and_three_fastenhancer_models() {
         let descriptors = EffectHost::new().descriptors();
-        assert!(descriptors
+        let names: Vec<_> = descriptors
             .iter()
-            .any(|descriptor| descriptor.id == HUSH_NOISE_SUPPRESSOR_ID));
-        assert_eq!(DEFAULT_EFFECT_ID, HUSH_NOISE_SUPPRESSOR_ID);
-        assert_ne!(DEFAULT_EFFECT_ID, NOISE_SUPPRESSOR_ID);
+            .filter(|effect| {
+                effect.id == NOISE_SUPPRESSOR_ID || effect.id.starts_with("builtin.nnnoiseless-")
+            })
+            .map(|effect| effect.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "RNNoise",
+                "FastEnhancer Base",
+                "FastEnhancer Large (i10)",
+                "FastEnhancer Nano"
+            ]
+        );
+        assert_eq!(DEFAULT_EFFECT_ID, NANO_ID);
     }
 
     #[test]
-    fn hush_descriptor_exposes_gain_controls() {
+    fn fastenhancer_descriptor_exposes_gain_controls() {
         let descriptor = EffectHost::new()
             .descriptors()
             .into_iter()
-            .find(|descriptor| descriptor.id == HUSH_NOISE_SUPPRESSOR_ID)
-            .expect("Hush descriptor");
+            .find(|descriptor| descriptor.id == NANO_ID)
+            .expect("FastEnhancer descriptor");
         assert_eq!(descriptor.parameters.len(), 4);
         assert!(descriptor
             .parameters
@@ -1138,8 +1154,8 @@ mod tests {
     fn legacy_null_channel_value_migrates_to_auto() {
         let config: EffectInstanceConfig = serde_json::from_str(
             r#"{
-                "instance_id": "legacy-hush",
-                "effect_id": "builtin.hush-noise-suppressor",
+                "instance_id": "legacy-fastenhancer",
+                "effect_id": "builtin.nnnoiseless-nano",
                 "channels": null
             }"#,
         )

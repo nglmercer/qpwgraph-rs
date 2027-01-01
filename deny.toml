@@ -54,6 +54,4 @@ required-git-spec = "rev"
 allow-git = [
     "https://github.com/RemakeLive/host-runtime",
     "https://github.com/nglmercer/qpw-media.git",
-    # Existing pinned model implementation used by vendor/nnnoiseless.
-    "https://github.com/Rikorose/DeepFilterNet.git",
 ]

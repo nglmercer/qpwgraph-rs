@@ -1,4 +1,4 @@
-//! Manual PipeWire probe: create a patchable Hush node and print live status.
+//! Manual PipeWire probe: create a patchable FastEnhancer node and print live status.
 //! Run with --release --features pipewire; connect input/output using pw-link.
 #[cfg(all(target_os = "linux", feature = "pipewire"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -32,7 +32,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             "--help" | "-h" => {
-                println!("usage: hush_probe [--seconds N] [--reduction DB] [--channels 1|2]");
+                println!(
+                    "usage: fastenhancer_probe [--seconds N] [--reduction DB] [--channels 1|2]"
+                );
                 return Ok(());
             }
             unknown => return Err(format!("unknown argument: {unknown}").into()),
@@ -40,8 +42,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut driver = PipewireDriver::new()?;
     let ticket = driver.begin_create_effect(EffectCreateRequest {
-        instance_id: "hush-probe".into(),
-        effect_id: pw_graph_effects::HUSH_NOISE_SUPPRESSOR_ID.into(),
+        instance_id: "fastenhancer-probe".into(),
+        effect_id: pw_graph_effects::NANO_ID.into(),
         module_path: None,
         enabled: true,
         parameters: Default::default(),
@@ -62,7 +64,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         if std::time::Instant::now() >= deadline {
             driver.cancel_effect(ticket)?;
-            return Err("timed out waiting for Hush".into());
+            return Err("timed out waiting for FastEnhancer".into());
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
@@ -70,7 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(db) = fixed_reduction
             .or_else(|| (second % 5 == 0 && second < 20).then_some((second / 5 * 20) as f32))
         {
-            driver.set_effect_parameter("hush-probe", "reduction-db", db)?;
+            driver.set_effect_parameter("fastenhancer-probe", "reduction-db", db)?;
             println!("Reduction: {db} dB");
         }
         std::thread::sleep(std::time::Duration::from_secs(1));
@@ -78,7 +80,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{}", instance.diagnostics.unwrap_or_default());
         }
     }
-    driver.remove_effect("hush-probe")?;
+    driver.remove_effect("fastenhancer-probe")?;
     Ok(())
 }
 #[cfg(not(all(target_os = "linux", feature = "pipewire")))]

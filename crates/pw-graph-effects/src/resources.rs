@@ -198,7 +198,7 @@ pub struct EffectResourceManager {
 }
 
 /// The process-wide cache used by built-in and dynamically discovered
-/// providers.  Keeping this accessor here, instead of in Hush, makes model
+/// providers.  Keeping this accessor here, instead of in FastEnhancer, makes model
 /// and module resources share the same deduplication boundary.
 pub fn global_effect_resources() -> &'static EffectResourceManager {
     static RESOURCES: OnceLock<EffectResourceManager> = OnceLock::new();

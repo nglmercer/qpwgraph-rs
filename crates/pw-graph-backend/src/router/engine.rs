@@ -307,13 +307,13 @@ impl RouterCore {
     }
 
     /// Control-thread diagnostics handle; audio callbacks only update atomics.
-    pub fn hush_diagnostics(
+    pub fn fastenhancer_diagnostics(
         &self,
         id: ProcessorId,
-    ) -> Option<Arc<pw_graph_effects::HushDiagnostics>> {
+    ) -> Option<Arc<pw_graph_effects::FastEnhancerDiagnostics>> {
         self.processors
             .get(&id)
-            .and_then(|slot| slot.processor.hush_diagnostics())
+            .and_then(|slot| slot.processor.fastenhancer_diagnostics())
     }
 
     /// Remove a source, handing it back so it is dropped on the caller's

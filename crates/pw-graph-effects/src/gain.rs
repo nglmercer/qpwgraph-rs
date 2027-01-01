@@ -31,6 +31,10 @@ impl Default for GainCompensation {
 }
 
 impl GainCompensation {
+    pub(crate) fn settings(&self) -> (f32, bool) {
+        (self.output_gain_db, self.automatic)
+    }
+
     pub(crate) fn set_output_gain_db(&mut self, value: f32) {
         self.output_gain_db = value;
     }

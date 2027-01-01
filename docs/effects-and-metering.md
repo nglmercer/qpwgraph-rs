@@ -13,30 +13,13 @@ activates the patchbay when configured, and then restores routed effects.
 That order matters: a routed effect needs the link it sits on to exist before
 it can be reinserted, so patchbay activation has to run in between.
 
-New noise-suppression effects use the separate `builtin.hush-noise-suppressor`
-descriptor. Hush runs the pinned DeepFilterNet-SE model at 16 kHz in 160-sample
-frames. Full stereo uses one independent-mask multi-channel runtime; partial
-stereo and mono routes use only the connected mono runtimes. Its 320-sample
-algorithmic latency metadata and 160-sample
-streaming overlap-add synthesis delay describe different aspects of the model;
-they are **not additive**. qpwgraph schedules the raw streaming output 40 ms
-later and aligns the dry path by another 10 ms of synthesis delay: **50 ms total**
-(800 / 2,205 / 2,400 / 4,800 frames at 16 / 44.1 / 48 / 96 kHz). The 40 ms
-scheduling allowance is a conservative margin over the measured release worker
-maximum (5.68 ms in the final expanded benchmark and 6.13 ms in the live 48 kHz
-stereo probe), rather than a callback-count assumption.
-
-The immutable model is embedded and checksum verified. Development and CI may
-override it with `QPWGRAPH_HUSH_MODEL` (preferred) or `HUSH_MODEL`; the winning
-source, path, byte counts, and checksum are reported, and an invalid override
-does not silently fall back to the embedded model. Effect creation is split
-into a bounded preparation phase and a PipeWire activation phase: the UI gets
-an effect ticket immediately, model/denoiser setup runs on a loader worker,
-and the node is published only after a `Ready` event. `HushRuntime::spawn()`
-does not wait on the denoiser thread; the loader waits for readiness off the
-UI/control and realtime threads and forwards initialization errors visibly.
-Tract state is not `Send`, so construction and ownership stay on the worker;
-no unsafe cross-thread transfer is used.
+Noise suppression offers RNNoise and three FastEnhancer models. Nano is the
+default effect ID. The [model table](adaptive-noise-reduction.md#fastenhancer-models)
+lists the frame sizes and synthesis delays. FastEnhancer processes each active
+channel independently with the native Rust engine at 48 kHz. Its loader checks
+the embedded weights and waits for the worker to initialize before publishing
+the node. The aligned delay includes at least 40 ms of scheduling headroom.
+That allowance can grow up to the history reserved for the dry path.
 
 Input and output carry generation and absolute host-frame positions. Native
 frame assembly and both sinc resamplers remain continuous across callbacks.
@@ -54,7 +37,7 @@ in time. The worker tracks absolute input, playout, and wet positions instead of
 inferring load from queue depth. More than 80 ms of useful backlog, a partial
 enqueue, or an irrecoverably late wet range requests one wet-pipeline
 resynchronization. The worker drains stale input/output, advances a wet epoch,
-resets Hush and both resamplers, and adopts a recent live origin. Old-epoch
+resets FastEnhancer and both resamplers, and adopts a recent live origin. Old-epoch
 blocks are dropped without triggering another reset. The aligned dry delay
 remains continuous across this wet-only recovery. A 40 ms recovery lead is
 required before the worker leaves its recovering state. The first synthesis-delay
@@ -63,33 +46,20 @@ place until output represents valid input from that origin.
 
 Reset/reprepare and connection-mask changes invalidate the generation. Callback
 size changes, reduction changes, bypass, and ordinary worker jitter do not.
-Reduction updates apply when the worker takes its next input chunk, using
-`set_attenuation_limit_db`, without rebuilding the model. Below 0.01 dB, the effect selects aligned dry
-audio while running the worker at 0.01 dB: DeepFilterNet otherwise short-circuits
-synthesis and changes the signal delay. Reconnection warms a
-clean recurrent/resampler state. Disconnected channels are zeroed immediately,
-even if old wet audio remains queued.
-
-The generic sinc filters center their first output on source position zero and
-remain the fallback for nonstandard rates. Exact 48 kHz ↔ 16 kHz Hush streams
-use a precomputed 3:1/1:3 polyphase converter with circular history; its
-streaming latency and alignment are covered by the same impulse and length
-tests. Both paths need roughly 2.2 ms of combined lookahead at the tested
-rates. That lookahead and native-frame assembly consume part of the 40 ms
-scheduling allowance; neither is added again to the dry alignment. See
-[runtime validation](hush-runtime-validation.md) for measurements and the
-limits of the live tests.
+Reduction controls how much aligned dry audio is mixed back into the output.
+At 0 dB the output is entirely dry. A disconnected channel immediately
+outputs silence. Reconnection starts with fresh model and resampler state.
 
 `process()` only sanitizes/copies samples, advances preallocated delay storage,
 uses bounded SPSC operations, and updates atomics. It neither allocates nor
-locks, waits, joins, loads a model, or invokes Tract. The producer notifies the
+locks, waits, joins, loads a model, or runs inference. The producer notifies the
 worker only when a queue transitions from empty to non-empty; the worker also
 uses a 500 µs timed wait. Expensive resets and shutdown joins stay outside
-realtime processing. Hush worker joins are handed to one bounded reaper, so
+realtime processing. FastEnhancer worker joins are handed to one bounded reaper, so
 removing an effect does not make the UI or callback wait for an in-flight
 inference.
 
-PipeWire Hush parameter updates use shared atomics rather than the generic
+PipeWire FastEnhancer parameter updates use shared atomics rather than the generic
 processor mutex, so slider and bypass changes do not introduce an instantaneous
 host fallback. The existing typed events and stable parameter models are retained.
 
@@ -123,17 +93,13 @@ the modal to stay open.
 
 For all effects, `ChannelPolicy::Auto` and `ChannelPolicy::Fixed(n)` are kept
 separate from the negotiated runtime width. Legacy `channels = 1/2` values
-migrate to `Fixed(1/2)`; an absent legacy value migrates to `Auto`. For Hush,
+migrate to `Fixed(1/2)`; an absent legacy value migrates to `Auto`. For FastEnhancer,
 insertion derives the source layout, while an unresolved standalone node
 safely starts mono. The policy, rather than that first runtime resolution, is
 persisted, so restoration does not accidentally turn `Auto` into `Fixed(1)`.
-The original
-`builtin.adaptive-noise-suppressor` remains the compatibility
-implementation for saved configurations. Its persisted reduction, adaptation,
-voice-preserve, and bypass parameters are not migrated to Hush. If an override
-bundle is unavailable, cannot be parsed, or cannot initialize a compatible
-runtime, creating a Hush effect reports a setup error and does not create a
-fake working node.
+RNNoise uses `builtin.adaptive-noise-suppressor` to preserve saved parameters.
+Saved Hush effects migrate to Nano with their routes, enabled state, channel
+policy, and parameter values.
 
 Windows currently supports the built-in effect registry in the user-mode
 realtime router. A persisted `module_path` is rejected explicitly because no
@@ -144,7 +110,7 @@ separate future feature with its own ABI, realtime-safety, and lifecycle gate.
 Every effect host uses the same missing-input rule: an unavailable FL or FR
 buffer is replaced with exact digital silence. Connected channels remain
 independent, so a partial stereo route cannot contaminate its other channel.
-Except for Hush's aligned host bypass, disabled effects, a processor lock held
+Except for FastEnhancer's aligned host bypass, disabled effects, a processor lock held
 by a parameter update, and a processor error or panic use a deterministic fallback of sanitized pass-through for
 connected channels and silence for missing channels. The callback publishes
 failure or dangling-input state separately; it never emits an audible error

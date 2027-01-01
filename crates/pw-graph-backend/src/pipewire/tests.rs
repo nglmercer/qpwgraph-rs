@@ -70,7 +70,7 @@ fn converts_ui_volume_to_pipewire_cubic_scale() {
 #[test]
 fn channel_policy_negotiation_is_shared_by_all_creation_paths() {
     let host = pw_graph_effects::EffectHost::new();
-    let id = pw_graph_effects::HUSH_NOISE_SUPPRESSOR_ID;
+    let id = pw_graph_effects::NANO_ID;
     assert_eq!(
         host.negotiate_channels(id, pw_graph_effects::ChannelPolicy::Auto, None)
             .unwrap(),
@@ -100,12 +100,12 @@ fn channel_policy_negotiation_is_shared_by_all_creation_paths() {
 }
 
 #[test]
-fn hush_layout_rejects_invalid_channel_counts_instead_of_defaulting() {
+fn fastenhancer_layout_rejects_invalid_channel_counts_instead_of_defaulting() {
     let host = pw_graph_effects::EffectHost::new();
     for requested in [0, 3, u16::MAX] {
         let error = host
             .negotiate_channels(
-                pw_graph_effects::HUSH_NOISE_SUPPRESSOR_ID,
+                pw_graph_effects::NANO_ID,
                 pw_graph_effects::ChannelPolicy::Fixed(requested),
                 None,
             )
@@ -184,10 +184,10 @@ fn native_backend_creates_and_removes_a_standalone_effect_when_enabled() {
     assert!(driver.graph().node(instance.node_id).is_none());
 }
 
-/// Opt-in Hush-specific lifecycle coverage. This keeps the model-backed
+/// Opt-in FastEnhancer-specific lifecycle coverage. This keeps the model-backed
 /// worker on the same raw PipeWire node path used by the legacy effect.
 #[test]
-fn native_backend_creates_and_removes_a_standalone_hush_effect_when_enabled() {
+fn native_backend_creates_and_removes_a_standalone_fastenhancer_effect_when_enabled() {
     if std::env::var_os("PW_GRAPH_TEST_EFFECTS").is_none() {
         return;
     }
@@ -195,12 +195,12 @@ fn native_backend_creates_and_removes_a_standalone_hush_effect_when_enabled() {
     driver
         .refresh()
         .expect("PipeWire registry snapshot should succeed");
-    let instance_id = "qpwgraph-rs-test-hush-effect";
+    let instance_id = "qpwgraph-rs-test-fastenhancer-effect";
     let instance = wait_for_effect(
         &mut driver,
         EffectCreateRequest {
             instance_id: instance_id.into(),
-            effect_id: pw_graph_effects::HUSH_NOISE_SUPPRESSOR_ID.into(),
+            effect_id: pw_graph_effects::NANO_ID.into(),
             module_path: None,
             enabled: true,
             parameters: BTreeMap::new(),
@@ -210,7 +210,7 @@ fn native_backend_creates_and_removes_a_standalone_hush_effect_when_enabled() {
             },
         },
     )
-    .expect("the Hush PipeWire filter should publish a node and ports");
+    .expect("the FastEnhancer PipeWire filter should publish a node and ports");
     assert_eq!(
         instance.config.channel_policy,
         pw_graph_effects::ChannelPolicy::Auto
@@ -218,7 +218,7 @@ fn native_backend_creates_and_removes_a_standalone_hush_effect_when_enabled() {
     let node = driver
         .graph()
         .node(instance.node_id)
-        .expect("Hush node should be present in the rebuilt graph");
+        .expect("FastEnhancer node should be present in the rebuilt graph");
     let port_names: Vec<_> = node
         .ports
         .iter()
@@ -238,7 +238,7 @@ fn native_backend_creates_and_removes_a_standalone_hush_effect_when_enabled() {
     );
     driver
         .remove_effect(instance_id)
-        .expect("destroying the Hush filter should remove its worker and node");
+        .expect("destroying the FastEnhancer filter should remove its worker and node");
     assert!(driver.effect_instances().is_empty());
     assert!(driver.graph().node(instance.node_id).is_none());
 }

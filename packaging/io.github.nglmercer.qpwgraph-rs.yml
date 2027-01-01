@@ -41,6 +41,10 @@ modules:
       - install -Dm644 packaging/io.github.nglmercer.qpwgraph-rs.desktop /app/share/applications/io.github.nglmercer.qpwgraph-rs.desktop
       - install -Dm644 packaging/io.github.nglmercer.qpwgraph-rs.metainfo.xml /app/share/metainfo/io.github.nglmercer.qpwgraph-rs.metainfo.xml
       - install -Dm644 packaging/io.github.nglmercer.qpwgraph-rs.svg /app/share/icons/hicolor/scalable/apps/io.github.nglmercer.qpwgraph-rs.svg
+      - install -Dm644 vendor/nnnoiseless/COPYING /app/share/licenses/qpwgraph-rs/nnnoiseless-COPYING
+      - install -Dm644 vendor/nnnoiseless/NOTICE /app/share/licenses/qpwgraph-rs/nnnoiseless-NOTICE
+      - install -Dm644 crates/pw-graph-effects/resources/fastenhancer/FastEnhancer-MIT.txt /app/share/licenses/qpwgraph-rs/nnnoiseless-FastEnhancer-MIT.txt
+      - install -Dm644 crates/pw-graph-effects/resources/fastenhancer/models.txt /app/share/licenses/qpwgraph-rs/nnnoiseless-models.txt
     sources:
       # Build the checked-out release tag, so the bundle always contains the
       # same source as the tarball and AppImage produced by the release job.

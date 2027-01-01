@@ -1,4 +1,4 @@
-//! Hush scheduling, realtime-factor, and health policy.
+//! FastEnhancer scheduling, realtime-factor, and health policy.
 //!
 //! This module contains only control/worker-side policy.  It deliberately has
 //! no dependency on the PipeWire callback or the neural channel implementation
@@ -6,21 +6,21 @@
 
 use std::time::Duration;
 
-pub(crate) const HUSH_SCHEDULING_MS: u32 = 40;
-pub(crate) const HUSH_MIN_WORKER_HEADROOM_MS: u32 = 10;
-pub(crate) const HUSH_MAX_BACKLOG_MS: u32 = 80;
-pub(crate) const HUSH_RECOVERY_LEAD_MS: u32 = 20;
-pub(crate) const HUSH_OVERLOAD_COOLDOWN_MS: u64 = 500;
-pub(crate) const HUSH_REALTIME_FACTOR_LIMIT: f64 = 1.10;
-pub(crate) const HUSH_HEALTHY_REALTIME_FACTOR_LIMIT: f64 = 0.90;
-pub(crate) const HUSH_PERFORMANCE_WINDOW_MS: u64 = 50;
-pub(crate) const HUSH_OVERLOAD_OBSERVATIONS: u32 = 3;
-pub(crate) const HUSH_HEALTHY_OBSERVATIONS: u32 = 3;
-pub(crate) const HUSH_MAX_AUTOMATIC_RETRIES: u32 = 3;
+pub(crate) const FASTENHANCER_SCHEDULING_MS: u32 = 40;
+pub(crate) const FASTENHANCER_MIN_WORKER_HEADROOM_MS: u32 = 10;
+pub(crate) const FASTENHANCER_MAX_BACKLOG_MS: u32 = 80;
+pub(crate) const FASTENHANCER_RECOVERY_LEAD_MS: u32 = 20;
+pub(crate) const FASTENHANCER_OVERLOAD_COOLDOWN_MS: u64 = 500;
+pub(crate) const FASTENHANCER_REALTIME_FACTOR_LIMIT: f64 = 1.10;
+pub(crate) const FASTENHANCER_HEALTHY_REALTIME_FACTOR_LIMIT: f64 = 0.90;
+pub(crate) const FASTENHANCER_PERFORMANCE_WINDOW_MS: u64 = 50;
+pub(crate) const FASTENHANCER_OVERLOAD_OBSERVATIONS: u32 = 3;
+pub(crate) const FASTENHANCER_HEALTHY_OBSERVATIONS: u32 = 3;
+pub(crate) const FASTENHANCER_MAX_AUTOMATIC_RETRIES: u32 = 3;
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum HushOverloadReason {
+pub enum FastEnhancerOverloadReason {
     None = 0,
     CpuTooSlow = 1,
     BacklogExceeded = 2,
@@ -31,11 +31,11 @@ pub(crate) fn overload_cooldown_for_attempt(attempt: u32) -> Duration {
     if attempt >= 3 {
         Duration::from_millis(5_000)
     } else {
-        Duration::from_millis(HUSH_OVERLOAD_COOLDOWN_MS.saturating_mul(1_u64 << attempt))
+        Duration::from_millis(FASTENHANCER_OVERLOAD_COOLDOWN_MS.saturating_mul(1_u64 << attempt))
     }
 }
 
-impl HushOverloadReason {
+impl FastEnhancerOverloadReason {
     pub(crate) fn as_u32(self) -> u32 {
         self as u32
     }
@@ -53,7 +53,7 @@ impl HushOverloadReason {
 /// Timing knowledge is independent from the mutable DSP pipeline.  Resetting
 /// a denoiser must not erase the evidence that a worker is too slow.
 #[derive(Clone, Debug)]
-pub(crate) struct HushPerformanceState {
+pub(crate) struct FastEnhancerPerformanceState {
     pub(crate) ewma_realtime_factor: f64,
     pub(crate) total_audio_frames: u64,
     pub(crate) total_processing_ns: u64,
@@ -74,7 +74,7 @@ pub(crate) struct PerformanceObservation {
     pub(crate) ewma: f64,
 }
 
-impl Default for HushPerformanceState {
+impl Default for FastEnhancerPerformanceState {
     fn default() -> Self {
         Self {
             ewma_realtime_factor: 1.0,
@@ -93,7 +93,7 @@ impl Default for HushPerformanceState {
     }
 }
 
-impl HushPerformanceState {
+impl FastEnhancerPerformanceState {
     pub(crate) fn observe(
         &mut self,
         audio_frames: u64,
@@ -113,7 +113,8 @@ impl HushPerformanceState {
         self.observe_timing(processing_ns);
 
         let window_frames =
-            (u64::from(sample_rate).saturating_mul(HUSH_PERFORMANCE_WINDOW_MS) / 1000).max(1);
+            (u64::from(sample_rate).saturating_mul(FASTENHANCER_PERFORMANCE_WINDOW_MS) / 1000)
+                .max(1);
         let mut observation = PerformanceObservation {
             factor: self.last_factor,
             ewma: self.ewma_realtime_factor,
@@ -132,14 +133,14 @@ impl HushPerformanceState {
             self.recent_audio_frames = 0;
             self.recent_processing_ns = 0;
             if factor.is_finite()
-                && factor > HUSH_REALTIME_FACTOR_LIMIT
-                && self.ewma_realtime_factor > HUSH_REALTIME_FACTOR_LIMIT
+                && factor > FASTENHANCER_REALTIME_FACTOR_LIMIT
+                && self.ewma_realtime_factor > FASTENHANCER_REALTIME_FACTOR_LIMIT
             {
                 self.overload_windows = self.overload_windows.saturating_add(1);
                 self.healthy_windows = 0;
             } else if factor.is_finite()
-                && factor < HUSH_HEALTHY_REALTIME_FACTOR_LIMIT
-                && self.ewma_realtime_factor < HUSH_HEALTHY_REALTIME_FACTOR_LIMIT
+                && factor < FASTENHANCER_HEALTHY_REALTIME_FACTOR_LIMIT
+                && self.ewma_realtime_factor < FASTENHANCER_HEALTHY_REALTIME_FACTOR_LIMIT
             {
                 self.healthy_windows = self.healthy_windows.saturating_add(1);
                 self.overload_windows = 0;
@@ -191,7 +192,7 @@ impl HushPerformanceState {
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum HushWorkerState {
+pub(crate) enum FastEnhancerWorkerState {
     Starting = 0,
     Running = 1,
     ResyncRequested = 2,
@@ -201,7 +202,7 @@ pub(crate) enum HushWorkerState {
     Overloaded = 6,
 }
 
-impl HushWorkerState {
+impl FastEnhancerWorkerState {
     pub(crate) fn as_u32(self) -> u32 {
         self as u32
     }
@@ -211,7 +212,7 @@ impl HushWorkerState {
 /// telemetry. It never treats an alive-but-too-slow worker as healthy.
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum HushHealth {
+pub enum FastEnhancerHealth {
     Starting = 0,
     Healthy = 1,
     Degraded = 2,
@@ -219,7 +220,7 @@ pub enum HushHealth {
     Failed = 4,
 }
 
-impl HushHealth {
+impl FastEnhancerHealth {
     pub fn label(self) -> &'static str {
         match self {
             Self::Starting => "STARTING",

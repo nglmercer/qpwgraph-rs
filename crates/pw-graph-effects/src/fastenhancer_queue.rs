@@ -1,14 +1,14 @@
-//! Bounded audio block queues and wet-timeline matching for Hush.
+//! Bounded audio block queues and wet-timeline matching for FastEnhancer.
 //!
 //! The queue is a fixed-capacity SPSC ring.  It is deliberately independent
 //! from the worker loop so queue ownership, stale-output policy, and timeline
 //! diagnostics can be tested without constructing a neural runtime.
 
-use crate::hush_worker::HushDiagnostics;
+use crate::fastenhancer_worker::FastEnhancerDiagnostics;
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-pub(crate) const HUSH_QUEUE_CAPACITY: usize = 128;
+pub(crate) const FASTENHANCER_QUEUE_CAPACITY: usize = 128;
 
 pub(crate) struct AudioBlock {
     pub(crate) generation: u64,
@@ -146,7 +146,7 @@ pub(crate) fn read_timeline(
     start: u64,
     frames: u32,
     channels: u16,
-    diagnostics: Option<&HushDiagnostics>,
+    diagnostics: Option<&FastEnhancerDiagnostics>,
     destination: &mut [f32],
 ) -> usize {
     if channels == 0 || destination.len() < frames as usize * channels as usize {
@@ -157,7 +157,7 @@ pub(crate) fn read_timeline(
     }
     let end = start.saturating_add(frames as u64);
     let mut copied = 0;
-    for _ in 0..HUSH_QUEUE_CAPACITY {
+    for _ in 0..FASTENHANCER_QUEUE_CAPACITY {
         let Some((epoch, pipeline_epoch, first, last)) = queue.peek_with(|b| {
             (
                 b.generation,

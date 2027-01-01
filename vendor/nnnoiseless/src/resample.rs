@@ -206,7 +206,21 @@ impl Resampler {
     }
 
     fn emit(&mut self, output: &mut Vec<f32>, flushing: bool) {
-        let ch = self.channels;
+        // Specialize the tap loop for common channel counts so the compiler can
+        // keep the running sums in registers instead of indexing a Vec per tap.
+        match self.channels {
+            1 => self.emit_channels::<1>(output, flushing),
+            2 => self.emit_channels::<2>(output, flushing),
+            _ => self.emit_channels::<0>(output, flushing),
+        }
+    }
+
+    fn emit_channels<const CHANNELS: usize>(&mut self, output: &mut Vec<f32>, flushing: bool) {
+        let ch = if CHANNELS == 0 {
+            self.channels
+        } else {
+            CHANNELS
+        };
         let frames = self.history.len() / ch;
         // We can only produce an output sample once every input sample its kernel touches has
         // arrived.
@@ -219,6 +233,7 @@ impl Resampler {
 
             let start = output.len();
             output.resize(start + ch, 0.0);
+            let frame = &mut output[start..][..ch];
             let mut norm = 0.0f32;
             for j in first..=last {
                 let w = self.tap(centre - j as f64);
@@ -228,14 +243,14 @@ impl Resampler {
                 norm += w;
                 let base = j * ch;
                 for c in 0..ch {
-                    output[start + c] += w * self.history[base + c];
+                    frame[c] += w * self.history[base + c];
                 }
             }
             // Normalizing by the actual tap sum keeps the gain flat regardless of where the
             // output sample happens to land between input samples.
             if norm.abs() > 1e-9 {
-                for c in 0..ch {
-                    output[start + c] /= norm;
+                for sample in frame {
+                    *sample /= norm;
                 }
             }
 
@@ -278,6 +293,24 @@ mod tests {
         }
         r.flush(&mut out);
         out
+    }
+
+    #[test]
+    fn specialized_channels_match_the_general_path() {
+        for rate in [16000.0, 44100.0, 96000.0] {
+            let x = tone(1001, 440.0, rate);
+            let input: Vec<_> = x.iter().flat_map(|&s| [s, -s, s]).collect();
+            let general = resample(&input, rate, 48000.0, 3);
+            let stereo: Vec<_> = x.iter().flat_map(|&s| [s, -s]).collect();
+            let two = resample(&stereo, rate, 48000.0, 2);
+            let mono = resample(&x, rate, 48000.0, 1);
+            assert_eq!(general.len(), 3 * mono.len());
+            assert_eq!(two.len(), 2 * mono.len());
+            for (i, &s) in mono.iter().enumerate() {
+                assert_eq!(&general[3 * i..][..2], &two[2 * i..][..2]);
+                assert_eq!(s, general[3 * i]);
+            }
+        }
     }
 
     #[test]

@@ -1,32 +1,32 @@
-//! Hush neural noise suppressor.
+//! FastEnhancer neural noise suppressor.
 //!
 //! Model loading and denoiser construction happen during `prepare()`, which
 //! hosts call from their control/setup thread.  The realtime `process()` path
 //! only sanitizes samples, advances a preallocated dry delay, and performs
 //! bounded SPSC queue operations.
 
-use crate::hush_delay::DryDelay;
-pub(crate) use crate::hush_model::{hush_model_load_info, shared_hush_model, HushModelLoadInfo};
-#[cfg(test)]
-pub(crate) use crate::hush_model::{load_hush_model_with_override, HUSH_MODEL_SHA256};
-use crate::hush_worker::{HushDiagnostics, HushRuntime, HUSH_MAX_BACKLOG_MS, HUSH_SCHEDULING_MS};
+use crate::fastenhancer_delay::DryDelay;
+use crate::fastenhancer_worker::{
+    FastEnhancerDiagnostics, FastEnhancerRuntime, FASTENHANCER_MAX_BACKLOG_MS,
+    FASTENHANCER_SCHEDULING_MS,
+};
+use crate::neural_model::{Student, STUDENTS};
 use crate::{
     apply_parameters,
     gain::{rms_db, GainCompensation},
     AudioSpec, EffectDescriptor, EffectError, EffectIoCapabilities, EffectParameter,
     EffectPrepareRequest, EffectProcessor, EffectProvider, PreparedEffect,
 };
-use nnnoiseless::HUSH_SYNTHESIS_DELAY_SAMPLES;
-use std::sync::{Arc, OnceLock};
+use std::sync::{atomic::Ordering, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub const HUSH_NOISE_SUPPRESSOR_ID: &str = "builtin.hush-noise-suppressor";
-pub const DEFAULT_EFFECT_ID: &str = HUSH_NOISE_SUPPRESSOR_ID;
-pub const HUSH_NOISE_SUPPRESSOR_REDUCTION: &str = "reduction-db";
-pub const HUSH_NOISE_SUPPRESSOR_OUTPUT_GAIN_DB: &str = "output-gain-db";
-pub const HUSH_NOISE_SUPPRESSOR_AUTO_GAIN_COMPENSATION: &str = "auto-gain-compensation";
-pub const HUSH_NOISE_SUPPRESSOR_BYPASS: &str = "bypass";
+pub const NANO_ID: &str = "builtin.nnnoiseless-nano";
+pub const DEFAULT_EFFECT_ID: &str = NANO_ID;
+pub const FASTENHANCER_REDUCTION: &str = "reduction-db";
+pub const FASTENHANCER_OUTPUT_GAIN_DB: &str = "output-gain-db";
+pub const FASTENHANCER_AUTO_GAIN_COMPENSATION: &str = "auto-gain-compensation";
+pub const FASTENHANCER_BYPASS: &str = "bypass";
 
 #[inline]
 fn channel_is_connected(mask: u16, channel: usize) -> bool {
@@ -51,15 +51,15 @@ fn safe_wet_request(
     (start, requested_frames, prefix)
 }
 
-fn descriptor() -> EffectDescriptor {
+fn descriptor(model: &Student) -> EffectDescriptor {
     EffectDescriptor {
-        id: HUSH_NOISE_SUPPRESSOR_ID.into(),
-        name: "Hush Neural Noise Suppressor".into(),
-        vendor: "qpwgraph-rs / Hush".into(),
-        version: "1.1.0".into(),
+        id: format!("builtin.nnnoiseless-{}", model.alias),
+        name: format!("FastEnhancer {}", model.name),
+        vendor: "RemakeLive / nnnoiseless".into(),
+        version: "0.2.0".into(),
         parameters: vec![
             EffectParameter {
-                id: HUSH_NOISE_SUPPRESSOR_REDUCTION.into(),
+                id: FASTENHANCER_REDUCTION.into(),
                 name: "Reduction".into(),
                 minimum: 0.0,
                 maximum: 60.0,
@@ -67,7 +67,7 @@ fn descriptor() -> EffectDescriptor {
                 unit: "dB".into(),
             },
             EffectParameter {
-                id: HUSH_NOISE_SUPPRESSOR_OUTPUT_GAIN_DB.into(),
+                id: FASTENHANCER_OUTPUT_GAIN_DB.into(),
                 name: "Output Gain".into(),
                 minimum: -12.0,
                 maximum: 12.0,
@@ -75,7 +75,7 @@ fn descriptor() -> EffectDescriptor {
                 unit: "dB".into(),
             },
             EffectParameter {
-                id: HUSH_NOISE_SUPPRESSOR_AUTO_GAIN_COMPENSATION.into(),
+                id: FASTENHANCER_AUTO_GAIN_COMPENSATION.into(),
                 name: "Automatic Gain Compensation".into(),
                 minimum: 0.0,
                 maximum: 1.0,
@@ -83,7 +83,7 @@ fn descriptor() -> EffectDescriptor {
                 unit: "boolean".into(),
             },
             EffectParameter {
-                id: HUSH_NOISE_SUPPRESSOR_BYPASS.into(),
+                id: FASTENHANCER_BYPASS.into(),
                 name: "Bypass".into(),
                 minimum: 0.0,
                 maximum: 1.0,
@@ -94,16 +94,28 @@ fn descriptor() -> EffectDescriptor {
     }
 }
 
-struct HushNoiseSuppressorFactory;
+struct NeuralFactory {
+    descriptor: EffectDescriptor,
+    student: &'static Student,
+}
 
-impl EffectProvider for HushNoiseSuppressorFactory {
+impl NeuralFactory {
+    fn processor(&self) -> FastEnhancerNoiseSuppressor {
+        FastEnhancerNoiseSuppressor {
+            descriptor: self.descriptor.clone(),
+            student: self.student,
+            ..Default::default()
+        }
+    }
+}
+
+impl EffectProvider for NeuralFactory {
     fn descriptor(&self) -> &EffectDescriptor {
-        static DESCRIPTOR: OnceLock<EffectDescriptor> = OnceLock::new();
-        DESCRIPTOR.get_or_init(descriptor)
+        &self.descriptor
     }
 
     fn create(&self) -> Box<dyn EffectProcessor> {
-        Box::new(HushNoiseSuppressor::default())
+        Box::new(self.processor())
     }
 
     fn io_capabilities(&self) -> EffectIoCapabilities {
@@ -114,7 +126,7 @@ impl EffectProvider for HushNoiseSuppressorFactory {
         &self,
         request: EffectPrepareRequest,
     ) -> Result<PreparedEffect, EffectError> {
-        // HushRuntime::spawn() starts its Tract-owning thread and returns
+        // FastEnhancerRuntime::spawn() starts its inference thread and returns
         // immediately. The component-manager worker waits here so a Ready
         // event still means the instance can actually process audio; no UI,
         // PipeWire control, or realtime caller waits for initialization.
@@ -122,14 +134,14 @@ impl EffectProvider for HushNoiseSuppressorFactory {
         if request.cancellation.is_cancelled() {
             return Err(EffectError::PreparationCancelled);
         }
-        let mut processor = HushNoiseSuppressor::default();
+        let mut processor = self.processor();
         processor.prepare(request.spec)?;
         apply_parameters(&mut processor, &request.parameters)?;
         if request.cancellation.is_cancelled() {
             return Err(EffectError::PreparationCancelled);
         }
-        let diagnostics = processor.hush_diagnostics().ok_or_else(|| {
-            EffectError::WorkerUnavailable("Hush did not expose worker diagnostics".into())
+        let diagnostics = processor.fastenhancer_diagnostics().ok_or_else(|| {
+            EffectError::WorkerUnavailable("FastEnhancer did not expose worker diagnostics".into())
         })?;
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
@@ -147,14 +159,14 @@ impl EffectProvider for HushNoiseSuppressorFactory {
                 .load(std::sync::atomic::Ordering::Acquire)
             {
                 return Err(EffectError::WorkerUnavailable(
-                    diagnostics
-                        .failure_reason()
-                        .unwrap_or_else(|| "Hush worker failed during initialization".into()),
+                    diagnostics.failure_reason().unwrap_or_else(|| {
+                        "FastEnhancer worker failed during initialization".into()
+                    }),
                 ));
             }
             if Instant::now() >= deadline {
                 return Err(EffectError::WorkerUnavailable(
-                    "timed out waiting for Hush worker initialization".into(),
+                    "timed out waiting for FastEnhancer worker initialization".into(),
                 ));
             }
             thread::sleep(Duration::from_millis(1));
@@ -168,12 +180,13 @@ impl EffectProvider for HushNoiseSuppressorFactory {
     }
 }
 
-/// A Hush processor with a shared immutable model and one worker per effect.
-pub struct HushNoiseSuppressor {
+/// A FastEnhancer processor with a shared immutable model and one worker per effect.
+pub struct FastEnhancerNoiseSuppressor {
+    student: &'static Student,
     descriptor: EffectDescriptor,
     spec: Option<AudioSpec>,
-    runtime: Option<HushRuntime>,
-    diagnostics: Option<Arc<HushDiagnostics>>,
+    runtime: Option<FastEnhancerRuntime>,
+    diagnostics: Option<Arc<FastEnhancerDiagnostics>>,
     reduction_db: f32,
     gain: GainCompensation,
     bypass: bool,
@@ -188,10 +201,11 @@ pub struct HushNoiseSuppressor {
     wet: Vec<f32>,
 }
 
-impl Default for HushNoiseSuppressor {
+impl Default for FastEnhancerNoiseSuppressor {
     fn default() -> Self {
         Self {
-            descriptor: descriptor(),
+            descriptor: descriptor(&STUDENTS[0]),
+            student: &STUDENTS[0],
             spec: None,
             runtime: None,
             diagnostics: None,
@@ -211,9 +225,28 @@ impl Default for HushNoiseSuppressor {
     }
 }
 
-impl HushNoiseSuppressor {
-    pub(crate) fn factory() -> Box<dyn EffectProvider> {
-        Box::new(HushNoiseSuppressorFactory)
+impl FastEnhancerNoiseSuppressor {
+    fn sync_gain_controls(&mut self) {
+        if let Some(controls) = &self.diagnostics {
+            let bypass = controls.bypass.load(Ordering::Acquire);
+            if self.bypass != bypass {
+                self.gain.reset();
+                self.bypass = bypass;
+            }
+            self.gain.set_output_gain_db(f32::from_bits(
+                controls.output_gain_bits.load(Ordering::Acquire),
+            ));
+            self.gain
+                .set_automatic(controls.automatic_gain.load(Ordering::Acquire));
+        }
+    }
+
+    pub(crate) fn factory(student: &'static Student) -> Box<dyn EffectProvider> {
+        let descriptor = descriptor(student);
+        Box::new(NeuralFactory {
+            descriptor,
+            student,
+        })
     }
 
     fn parameter(&self, id: &str) -> Option<(f32, f32)> {
@@ -242,7 +275,7 @@ impl HushNoiseSuppressor {
     }
 }
 
-impl EffectProcessor for HushNoiseSuppressor {
+impl EffectProcessor for FastEnhancerNoiseSuppressor {
     fn descriptor(&self) -> &EffectDescriptor {
         &self.descriptor
     }
@@ -251,7 +284,7 @@ impl EffectProcessor for HushNoiseSuppressor {
         spec.validate()?;
         if !matches!(spec.channels, 1 | 2) {
             return Err(EffectError::WorkerUnavailable(format!(
-                "Hush supports one or two channels, got {}",
+                "FastEnhancer supports one or two channels, got {}",
                 spec.channels
             )));
         }
@@ -261,11 +294,11 @@ impl EffectProcessor for HushNoiseSuppressor {
                     .attenuation_bits
                     .load(std::sync::atomic::Ordering::Acquire),
             );
-            self.bypass = diagnostics
-                .bypass
-                .load(std::sync::atomic::Ordering::Acquire);
+            self.sync_gain_controls();
         }
-        let model = shared_hush_model().map_err(EffectError::ModelUnavailable)?;
+        let model = self.student;
+        model.verify().map_err(EffectError::ModelUnavailable)?;
+        let synthesis_delay_frames = model.synthesis_frames(spec.sample_rate);
         let channels = spec.channels as usize;
         let channel_mask = if channels >= 16 {
             u16::MAX
@@ -275,7 +308,7 @@ impl EffectProcessor for HushNoiseSuppressor {
         let generation = self
             .generation
             .wrapping_add(u64::from(self.runtime.is_some()));
-        let runtime = HushRuntime::spawn(
+        let runtime = FastEnhancerRuntime::spawn(
             model,
             spec.sample_rate,
             spec.channels,
@@ -287,20 +320,17 @@ impl EffectProcessor for HushNoiseSuppressor {
         self.channel_mask = channel_mask;
         self.generation = generation;
         // Resamplers center sample zero on source sample zero; their
-        // lookahead delays availability, not sample position. Streaming Hush
-        // contains 160 native samples of synthesis delay. The scheduling
+        // lookahead delays availability, not sample position. The scheduling
         // allowance starts at 40 ms and grows from the observed host quantum;
         // worker cost is measured independently for overload/recovery. Reserve
         // enough capacity for any callback up to max_frames without making
         // that capacity the logical latency.
-        let synthesis_delay_frames =
-            (spec.sample_rate as usize * HUSH_SYNTHESIS_DELAY_SAMPLES).div_ceil(16_000);
         self.scheduling_frames =
-            (spec.sample_rate as usize * HUSH_SCHEDULING_MS as usize).div_ceil(1000);
+            (spec.sample_rate as usize * FASTENHANCER_SCHEDULING_MS as usize).div_ceil(1000);
         let logical_delay_frames = synthesis_delay_frames + self.scheduling_frames;
         let delay_capacity_frames = logical_delay_frames
             + self.scheduling_frames.max(spec.max_frames as usize)
-            + (spec.sample_rate as usize * HUSH_MAX_BACKLOG_MS as usize).div_ceil(1000);
+            + (spec.sample_rate as usize * FASTENHANCER_MAX_BACKLOG_MS as usize).div_ceil(1000);
         self.fallback = vec![0.0; spec.max_frames as usize * channels];
         self.wet = vec![0.0; spec.max_frames as usize * channels];
         self.dry_delay = Some(DryDelay::new(
@@ -325,6 +355,15 @@ impl EffectProcessor for HushNoiseSuppressor {
             std::sync::atomic::Ordering::Release,
         );
         runtime.set_generation(self.generation);
+        let (output_gain, automatic) = self.gain.settings();
+        runtime
+            .diagnostics()
+            .output_gain_bits
+            .store(output_gain.to_bits(), Ordering::Release);
+        runtime
+            .diagnostics()
+            .automatic_gain
+            .store(automatic, Ordering::Release);
         runtime
             .diagnostics()
             .bypass
@@ -359,6 +398,7 @@ impl EffectProcessor for HushNoiseSuppressor {
                 expected,
             });
         }
+        self.sync_gain_controls();
         let Some(runtime) = &self.runtime else {
             return Err(EffectError::NotPrepared);
         };
@@ -366,10 +406,12 @@ impl EffectProcessor for HushNoiseSuppressor {
         // callbacks may vary, but scheduling only grows so the wet timeline
         // never moves earlier and never asks the worker for the callback it
         // has just received.
-        self.scheduling_frames = runtime.observe_quantum(frames);
         if let Some(delay) = &mut self.dry_delay {
+            let channels = spec.channels as usize;
+            let max_scheduling_frames = delay.capacity() / channels - self.synthesis_delay_frames;
+            self.scheduling_frames = runtime.observe_quantum(frames, max_scheduling_frames);
             let delay_frames = self.scheduling_frames + self.synthesis_delay_frames;
-            delay.set_delay_preserve(delay_frames * spec.channels as usize);
+            delay.set_delay_preserve(delay_frames * channels);
         }
         for sample in buffer.iter_mut() {
             if !sample.is_finite() {
@@ -404,20 +446,17 @@ impl EffectProcessor for HushNoiseSuppressor {
             &self.wet[..expected],
         );
         self.wet[..expected].copy_from_slice(&self.fallback[..expected]);
-        // DeepFilterNet short-circuits synthesis below 0.01 dB, changing
-        // its signal delay. Select exact aligned dry at that setting while
-        // the worker runs at >=0.01 dB to keep synthesis/recurrent state warm.
-        let bypassed = self.host_bypass
-            || runtime
+        let db = f32::from_bits(
+            runtime
                 .diagnostics()
-                .bypass
-                .load(std::sync::atomic::Ordering::Acquire)
-            || f32::from_bits(
-                runtime
-                    .diagnostics()
-                    .attenuation_bits
-                    .load(std::sync::atomic::Ordering::Acquire),
-            ) < 0.01;
+                .attenuation_bits
+                .load(std::sync::atomic::Ordering::Acquire),
+        );
+        runtime
+            .diagnostics()
+            .effective_attenuation_bits
+            .store(db.to_bits(), std::sync::atomic::Ordering::Release);
+        let bypassed = self.host_bypass || self.bypass || db == 0.0;
         let (wet_start, wet_frames, prefix) =
             safe_wet_request(self.input_frame_position, frames, self.scheduling_frames);
         let wet_frames_available = if !runtime
@@ -444,7 +483,11 @@ impl EffectProcessor for HushNoiseSuppressor {
                     }
                 }
             }
-            buffer.copy_from_slice(&self.wet[..expected]);
+            // Mix the aligned original signal back at the requested residual level.
+            let dry = 10.0_f32.powf(-db / 20.0);
+            for (sample, wet) in buffer.iter_mut().zip(&self.wet) {
+                *sample = *wet + dry * (*sample - *wet);
+            }
             runtime
                 .diagnostics()
                 .wet_blocks_output
@@ -534,6 +577,9 @@ impl EffectProcessor for HushNoiseSuppressor {
     }
 
     fn set_parameter(&mut self, id: &str, value: f32) -> Result<(), EffectError> {
+        if let Some(controls) = &self.diagnostics {
+            return controls.set_control_parameter(id, value);
+        }
         let Some((minimum, maximum)) = self.parameter(id) else {
             return Err(EffectError::UnsupportedParameter(id.into()));
         };
@@ -545,26 +591,10 @@ impl EffectProcessor for HushNoiseSuppressor {
         }
         let value = value.clamp(minimum, maximum);
         match id {
-            HUSH_NOISE_SUPPRESSOR_REDUCTION => {
-                self.reduction_db = value;
-                if let Some(runtime) = &self.runtime {
-                    runtime.set_attenuation(value);
-                }
-            }
-            HUSH_NOISE_SUPPRESSOR_OUTPUT_GAIN_DB => self.gain.set_output_gain_db(value),
-            HUSH_NOISE_SUPPRESSOR_AUTO_GAIN_COMPENSATION => self.gain.set_automatic(value >= 0.5),
-            HUSH_NOISE_SUPPRESSOR_BYPASS => {
-                let bypass = value >= 0.5;
-                if self.bypass != bypass {
-                    self.gain.reset();
-                }
-                self.bypass = bypass;
-                if let Some(diagnostics) = &self.diagnostics {
-                    diagnostics
-                        .bypass
-                        .store(bypass, std::sync::atomic::Ordering::Release);
-                }
-            }
+            FASTENHANCER_REDUCTION => self.reduction_db = value,
+            FASTENHANCER_OUTPUT_GAIN_DB => self.gain.set_output_gain_db(value),
+            FASTENHANCER_AUTO_GAIN_COMPENSATION => self.gain.set_automatic(value >= 0.5),
+            FASTENHANCER_BYPASS => self.bypass = value >= 0.5,
             _ => unreachable!("descriptor and parameter match are kept together"),
         }
         Ok(())
@@ -602,7 +632,7 @@ impl EffectProcessor for HushNoiseSuppressor {
             diagnostics
                 .active_channel_mask
                 .store(mask, std::sync::atomic::Ordering::Release);
-            diagnostics.active_hush_channels.store(
+            diagnostics.active_fastenhancer_channels.store(
                 mask.count_ones() as u16,
                 std::sync::atomic::Ordering::Release,
             );
@@ -613,7 +643,7 @@ impl EffectProcessor for HushNoiseSuppressor {
         }
     }
 
-    fn hush_diagnostics(&self) -> Option<Arc<HushDiagnostics>> {
+    fn fastenhancer_diagnostics(&self) -> Option<Arc<FastEnhancerDiagnostics>> {
         self.diagnostics.clone()
     }
 
@@ -640,51 +670,13 @@ impl EffectProcessor for HushNoiseSuppressor {
 mod tests {
     use super::*;
     use crate::{AudioSpec, EffectProcessor};
-    use std::path::PathBuf;
+
     use std::thread;
     use std::time::{Duration, Instant};
 
     #[test]
-    fn invalid_hush_model_override_reports_path_without_falling_back() {
-        let path = PathBuf::from("/nonexistent/qpwgraph-hush-model.tar.gz");
-        let loaded = load_hush_model_with_override(Some(("QPWGRAPH_HUSH_MODEL", path.clone())));
-        assert!(loaded.model.is_err());
-        assert!(!loaded.info.embedded);
-        assert_eq!(
-            loaded.info.source,
-            "environment override (QPWGRAPH_HUSH_MODEL)"
-        );
-        assert_eq!(
-            loaded.info.path.as_deref(),
-            Some(path.to_string_lossy().as_ref())
-        );
-        let error = loaded
-            .info
-            .error
-            .expect("override error should be retained");
-        assert!(error.contains(&path.display().to_string()));
-        assert!(!error.contains("embedded"));
-        assert!(!loaded.info.parse_started);
-    }
-
-    #[test]
-    fn embedded_hush_model_provenance_is_complete() {
-        let loaded = load_hush_model_with_override(None);
-        assert!(loaded.model.is_ok());
-        let info = loaded.info;
-        assert!(info.embedded);
-        assert!(info.load_started);
-        assert!(info.load_completed);
-        assert!(info.parse_started);
-        assert!(info.parse_completed);
-        assert_eq!(info.checksum, HUSH_MODEL_SHA256);
-        assert!(info.compressed_bytes > 0);
-        assert!(info.decompressed_bytes.is_some());
-    }
-
-    #[test]
     fn callback_allocates_nothing_through_wet_bypass_and_reset() {
-        let mut p = HushNoiseSuppressor::default();
+        let mut p = FastEnhancerNoiseSuppressor::default();
         p.prepare(AudioSpec {
             sample_rate: 48_000,
             channels: 2,
@@ -707,7 +699,7 @@ mod tests {
     }
 
     #[test]
-    fn hush_worker_eventually_publishes_processed_audio() {
+    fn fastenhancer_worker_eventually_publishes_processed_audio() {
         use std::sync::atomic::Ordering::Relaxed;
         for (rate, channels, quantums) in [
             (48_000, 1, vec![128]),
@@ -719,7 +711,7 @@ mod tests {
             (44_100, 1, vec![128, 512]),
             (96_000, 2, vec![256, 1024]),
         ] {
-            let mut p = HushNoiseSuppressor::default();
+            let mut p = FastEnhancerNoiseSuppressor::default();
             p.prepare(AudioSpec {
                 sample_rate: rate,
                 channels,
@@ -728,7 +720,7 @@ mod tests {
             .unwrap();
             let mut dry =
                 DryDelay::new((p.scheduling_frames + p.synthesis_delay_frames) * channels as usize);
-            dry.set_delay(dry.samples.len());
+            dry.set_delay(dry.capacity());
             let mut changed = false;
             let mut position = 0;
             for index in 0..80 {
@@ -765,7 +757,7 @@ mod tests {
     fn diagnostics_prove_mono_inference_wet_delivery_and_live_attenuation_updates() {
         use std::sync::atomic::Ordering::{Acquire, Relaxed};
 
-        let mut processor = HushNoiseSuppressor::default();
+        let mut processor = FastEnhancerNoiseSuppressor::default();
         processor
             .prepare(AudioSpec {
                 sample_rate: 48_000,
@@ -791,9 +783,14 @@ mod tests {
         assert!(diagnostics.model_init_completed.load(Acquire));
         assert!(diagnostics.model_initialized.load(Acquire));
         assert_eq!(diagnostics.channels.load(Relaxed), 1);
-        assert_eq!(diagnostics.active_hush_channels.load(Relaxed), 1);
-        assert!(diagnostics.hush_frames_processed.load(Relaxed) > 0);
-        assert!(diagnostics.hush_channel_frames_processed.load(Relaxed) > 0);
+        assert_eq!(diagnostics.active_fastenhancer_channels.load(Relaxed), 1);
+        assert!(diagnostics.fastenhancer_frames_processed.load(Relaxed) > 0);
+        assert!(
+            diagnostics
+                .fastenhancer_channel_frames_processed
+                .load(Relaxed)
+                > 0
+        );
         assert!(diagnostics.wet_frames_output.load(Relaxed) > 0);
         assert!(diagnostics.last_successful_inference_ms.load(Relaxed) > 0);
         let delta_db = f64::from_bits(diagnostics.wet_dry_delta_rms_db_bits.load(Relaxed));
@@ -801,7 +798,7 @@ mod tests {
         assert!(diagnostics.status_text().contains("active_channels=1"));
 
         processor
-            .set_parameter(HUSH_NOISE_SUPPRESSOR_REDUCTION, 40.0)
+            .set_parameter(FASTENHANCER_REDUCTION, 40.0)
             .unwrap();
         let mut block = vec![0.2; 256];
         processor.process(&mut block, 256).unwrap();
@@ -817,8 +814,8 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_hush_channel_layout_fails_during_setup() {
-        let mut processor = HushNoiseSuppressor::default();
+    fn unsupported_fastenhancer_channel_layout_fails_during_setup() {
+        let mut processor = FastEnhancerNoiseSuppressor::default();
         let error = processor
             .prepare(AudioSpec {
                 sample_rate: 48_000,
@@ -828,7 +825,7 @@ mod tests {
             .unwrap_err();
         assert!(error
             .to_string()
-            .contains("Hush supports one or two channels"));
+            .contains("FastEnhancer supports one or two channels"));
     }
 
     #[test]
@@ -838,29 +835,28 @@ mod tests {
             channels: 1,
             max_frames: 256,
         };
-        let mut wet = HushNoiseSuppressor::default();
-        wet.set_parameter(HUSH_NOISE_SUPPRESSOR_REDUCTION, 40.0)
-            .unwrap();
+        let mut wet = FastEnhancerNoiseSuppressor::default();
+        wet.set_parameter(FASTENHANCER_REDUCTION, 40.0).unwrap();
         wet.prepare(spec).unwrap();
 
-        let mut parameter_bypass = HushNoiseSuppressor::default();
+        let mut parameter_bypass = FastEnhancerNoiseSuppressor::default();
         parameter_bypass
-            .set_parameter(HUSH_NOISE_SUPPRESSOR_REDUCTION, 40.0)
+            .set_parameter(FASTENHANCER_REDUCTION, 40.0)
             .unwrap();
         parameter_bypass.prepare(spec).unwrap();
         parameter_bypass
-            .set_parameter(HUSH_NOISE_SUPPRESSOR_BYPASS, 1.0)
+            .set_parameter(FASTENHANCER_BYPASS, 1.0)
             .unwrap();
 
-        let mut host_disabled = HushNoiseSuppressor::default();
+        let mut host_disabled = FastEnhancerNoiseSuppressor::default();
         host_disabled
-            .set_parameter(HUSH_NOISE_SUPPRESSOR_REDUCTION, 40.0)
+            .set_parameter(FASTENHANCER_REDUCTION, 40.0)
             .unwrap();
         host_disabled.prepare(spec).unwrap();
         assert!(host_disabled.set_host_bypass(true));
 
         let mut dry = DryDelay::new(wet.scheduling_frames + wet.synthesis_delay_frames);
-        dry.set_delay(dry.samples.len());
+        dry.set_delay(dry.capacity());
         let mut wet_changed = false;
         for block_index in 0..70 {
             let input: Vec<f32> = (0..256)
@@ -889,15 +885,18 @@ mod tests {
                     .any(|(actual, dry)| (actual - dry).abs() > 0.01);
             }
         }
-        assert!(wet_changed, "bypass OFF never emitted wet Hush audio");
+        assert!(
+            wet_changed,
+            "bypass OFF never emitted wet FastEnhancer audio"
+        );
         assert_ne!(
             parameter_bypass.diagnostics.as_ref().unwrap().health(),
-            crate::hush_worker::HushHealth::Overloaded,
+            crate::fastenhancer_worker::FastEnhancerHealth::Overloaded,
             "manual bypass must not be reported as CPU overload"
         );
         assert_ne!(
             host_disabled.diagnostics.as_ref().unwrap().health(),
-            crate::hush_worker::HushHealth::Overloaded,
+            crate::fastenhancer_worker::FastEnhancerHealth::Overloaded,
             "host disable must not be reported as CPU overload"
         );
 
@@ -940,62 +939,91 @@ mod tests {
     }
 
     #[test]
-    fn worker_adapter_matches_direct_hush_and_resampler_reference() {
-        use nnnoiseless::{HushDenoiser, Resampler, HUSH_FRAME_SIZE};
-        let rate = 44_100;
-        let input: Vec<f32> = (0..16_000)
-            .map(|i| {
-                if i == 2000 {
-                    0.8
-                } else {
-                    0.15 * (i as f32 * 0.031).sin() + 0.05 * (i as f32 * 0.377).sin()
-                }
-            })
-            .collect();
-        let model = shared_hush_model().unwrap();
-        let mut direct: HushDenoiser = model.denoiser_with_attenuation_db(25.0).unwrap();
-        let mut down = Resampler::new(rate as f64, 16_000.0, 1);
-        let mut up = Resampler::new(16_000.0, rate as f64, 1);
-        let mut native = Vec::new();
-        down.process(&input, &mut native);
-        let mut reference = Vec::new();
-        for frame in native.chunks_exact(HUSH_FRAME_SIZE) {
-            let mut out = [0.0; HUSH_FRAME_SIZE];
-            direct.process_frame(&mut out, frame).unwrap();
-            up.process(&out, &mut reference);
+    fn fastenhancer_catalog_loads_all_embedded_exports() {
+        let host = crate::EffectHost::new();
+        for model in crate::neural_model::STUDENTS {
+            let id = format!("builtin.nnnoiseless-{}", model.alias);
+            assert!(host.descriptors().iter().any(|entry| entry.id == id));
+            model.verify().unwrap();
+            let mut state = model.channel().unwrap();
+            let input = vec![0.1; state.hop()];
+            let mut output = vec![f32::NAN; state.hop()];
+            state.process_frame(&input, &mut output);
+            assert!(output.iter().all(|sample| sample.is_finite()));
         }
-        let mut p = HushNoiseSuppressor::default();
-        p.prepare(AudioSpec {
-            sample_rate: rate,
-            channels: 1,
-            max_frames: 512,
-        })
-        .unwrap();
-        let mut position = 0;
-        for frames in [256usize, 128, 512, 480].into_iter().cycle() {
-            if position + frames > input.len() {
-                break;
+    }
+
+    #[test]
+    fn fastenhancer_worker_aligns_wet_and_bypass_with_irregular_blocks() {
+        for model in STUDENTS {
+            let mut processor = FastEnhancerNoiseSuppressor {
+                student: model,
+                ..Default::default()
+            };
+            processor
+                .prepare(AudioSpec {
+                    sample_rate: 48_000,
+                    channels: 1,
+                    max_frames: 512,
+                })
+                .unwrap();
+            let mut direct = model.channel().unwrap();
+            let input: Vec<_> = (0..12_288)
+                .map(|i| 0.12 * (i as f32 * 0.031).sin() + 0.03 * (i as f32 * 0.377).sin())
+                .collect();
+            let mut reference = vec![0.0; input.len()];
+            for (frame, target) in input
+                .chunks_exact(direct.hop())
+                .zip(reference.chunks_exact_mut(direct.hop()))
+            {
+                direct.process_frame(frame, target);
             }
-            let mut block = input[position..position + frames].to_vec();
-            p.process(&mut block, frames as u32).unwrap();
-            p.runtime.as_ref().unwrap().wait_idle();
-            if position >= p.scheduling_frames + p.synthesis_delay_frames {
-                let start = position - p.scheduling_frames;
-                for (actual, expected) in block.iter().zip(&reference[start..start + frames]) {
-                    assert!(
-                        (actual - expected).abs() < 2e-5,
-                        "direct={expected}, adapter={actual}, position={position}"
-                    );
+
+            let mut pos = 0;
+            let mut wet_blocks = 0;
+            let dry_mix = 10.0_f32.powf(-25.0 / 20.0);
+            for frames in [256, 128, 512, 480].into_iter().cycle() {
+                if pos + frames > input.len() {
+                    break;
                 }
+                let bypass = pos >= 8_000;
+                let mut block = input[pos..pos + frames].to_vec();
+                crate::allocations::assert_none(|| {
+                    processor.set_host_bypass(bypass);
+                    processor.process(&mut block, frames as u32)
+                })
+                .unwrap();
+                processor.runtime.as_ref().unwrap().wait_idle();
+                let scheduling = processor.scheduling_frames;
+                let delay = processor.synthesis_delay_frames;
+                if pos >= scheduling + delay {
+                    wet_blocks += usize::from(!bypass);
+                    for (i, actual) in block.into_iter().enumerate() {
+                        let dry = input[pos + i - scheduling - delay];
+                        let wet = reference[pos + i - scheduling];
+                        let expected = if bypass {
+                            dry
+                        } else {
+                            wet + dry_mix * (dry - wet)
+                        };
+                        assert!(
+                            (actual - expected).abs() < 2e-5,
+                            "{} at {}: {actual} != {expected}",
+                            model.name,
+                            pos + i
+                        );
+                    }
+                }
+                pos += frames;
             }
-            position += frames;
+            assert!(wet_blocks > 0, "{}", model.name);
         }
     }
 
     #[test]
     fn temporarily_late_worker_recovers_and_failure_keeps_aligned_dry() {
         use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
-        let mut p = HushNoiseSuppressor::default();
+        let mut p = FastEnhancerNoiseSuppressor::default();
         p.prepare(AudioSpec {
             sample_rate: 48_000,
             channels: 1,
@@ -1048,7 +1076,7 @@ mod tests {
     #[test]
     fn backlog_and_queue_overflow_resynchronize_without_latency_drift() {
         use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
-        let mut p = HushNoiseSuppressor::default();
+        let mut p = FastEnhancerNoiseSuppressor::default();
         p.prepare(AudioSpec {
             sample_rate: 48_000,
             channels: 1,
@@ -1082,9 +1110,9 @@ mod tests {
 
     #[test]
     fn partial_enqueue_failure_requests_one_resync_and_recovers() {
-        use crate::hush_worker::HUSH_QUEUE_CAPACITY;
+        use crate::fastenhancer_worker::FASTENHANCER_QUEUE_CAPACITY;
         use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
-        let mut p = HushNoiseSuppressor::default();
+        let mut p = FastEnhancerNoiseSuppressor::default();
         p.prepare(AudioSpec {
             sample_rate: 48_000,
             channels: 1,
@@ -1116,13 +1144,13 @@ mod tests {
             p.runtime.as_ref().unwrap().wait_idle();
         }
         assert!(d.wet_frames_output.load(Relaxed) > 0);
-        assert!(d.max_input_queue_depth.load(Relaxed) <= HUSH_QUEUE_CAPACITY as u64);
+        assert!(d.max_input_queue_depth.load(Relaxed) <= FASTENHANCER_QUEUE_CAPACITY as u64);
     }
 
     #[test]
     fn repeated_overloads_resynchronize_without_restarting_worker() {
         use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
-        let mut p = HushNoiseSuppressor::default();
+        let mut p = FastEnhancerNoiseSuppressor::default();
         p.prepare(AudioSpec {
             sample_rate: 48_000,
             channels: 1,
@@ -1155,7 +1183,7 @@ mod tests {
     #[test]
     fn permanently_slow_worker_stays_bounded_and_uses_dry_fallback() {
         use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
-        let mut p = HushNoiseSuppressor::default();
+        let mut p = FastEnhancerNoiseSuppressor::default();
         p.prepare(AudioSpec {
             sample_rate: 48_000,
             channels: 1,
@@ -1170,13 +1198,13 @@ mod tests {
             p.process(&mut [0.2; 128], 128).unwrap();
             p.runtime.as_ref().unwrap().wait_idle();
         }
-        // A 160-sample native frame represents 10 ms of 16 kHz audio. Add
+        // Nano processes 512 samples (10.67 ms) per frame. Add
         // enough artificial work to make the sustained service rate clearly
         // slower than realtime even on a fast release-build host.
         d.frame_delay_ms.store(14, Release);
         let overload_deadline = Instant::now() + Duration::from_secs(30);
         while d.worker_state.load(Acquire)
-            != crate::hush_worker::HushWorkerState::Overloaded.as_u32()
+            != crate::fastenhancer_worker::FastEnhancerWorkerState::Overloaded.as_u32()
         {
             assert!(
                 Instant::now() < overload_deadline,
@@ -1201,11 +1229,11 @@ mod tests {
         assert!(!d.worker_failed.load(Acquire));
         assert_eq!(
             d.overload_reason.load(Acquire),
-            crate::hush_worker::HushOverloadReason::CpuTooSlow as u32
+            crate::fastenhancer_worker::FastEnhancerOverloadReason::CpuTooSlow as u32
         );
         assert!(
             d.resync_requests.load(Relaxed)
-                <= 1 + crate::hush_worker::HUSH_MAX_AUTOMATIC_RETRIES as u64,
+                <= 1 + crate::fastenhancer_worker::FASTENHANCER_MAX_AUTOMATIC_RETRIES as u64,
             "automatic overload retries must remain bounded"
         );
         assert_eq!(
@@ -1216,9 +1244,8 @@ mod tests {
 
     #[test]
     fn worker_resync_warmup_preserves_connected_aligned_dry() {
-        let mut p = HushNoiseSuppressor::default();
-        p.set_parameter(HUSH_NOISE_SUPPRESSOR_REDUCTION, 0.02)
-            .unwrap();
+        let mut p = FastEnhancerNoiseSuppressor::default();
+        p.set_parameter(FASTENHANCER_REDUCTION, 0.02).unwrap();
         p.prepare(AudioSpec {
             sample_rate: 48_000,
             channels: 1,
@@ -1245,7 +1272,7 @@ mod tests {
     #[test]
     fn reset_that_outlasts_backlog_does_not_trigger_reset_storm() {
         use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
-        let mut p = HushNoiseSuppressor::default();
+        let mut p = FastEnhancerNoiseSuppressor::default();
         p.prepare(AudioSpec {
             sample_rate: 48_000,
             channels: 1,
@@ -1288,14 +1315,14 @@ mod tests {
             let mut input = vec![0.0; rate / 10];
             let impulse = rate / 20;
             input[impulse] = 1.0;
-            let mut down = Resampler::new(rate as f64, 16_000.0, 1);
-            let mut up = Resampler::new(16_000.0, rate as f64, 1);
+            let mut down = Resampler::new(rate as f64, 48_000.0, 1);
+            let mut up = Resampler::new(48_000.0, rate as f64, 1);
             let mut native = Vec::new();
             let mut host = Vec::new();
             for chunk in input.chunks(128) {
                 down.process(chunk, &mut native);
             }
-            for chunk in native.chunks(160) {
+            for chunk in native.chunks(512) {
                 up.process(chunk, &mut host);
             }
             let peak = host
@@ -1320,14 +1347,14 @@ mod tests {
 
     #[test]
     fn embedded_model_worker_preserves_silence_and_sanitizes_input() {
-        let mut processor = HushNoiseSuppressor::default();
+        let mut processor = FastEnhancerNoiseSuppressor::default();
         processor
             .prepare(AudioSpec {
                 sample_rate: 48_000,
                 channels: 2,
                 max_frames: 480,
             })
-            .expect("pinned Hush model should prepare");
+            .expect("pinned FastEnhancer model should prepare");
         for _ in 0..24 {
             let mut silence = vec![0.0; 960];
             processor.process(&mut silence, 480).unwrap();
@@ -1339,8 +1366,55 @@ mod tests {
     }
 
     #[test]
+    fn worker_headroom_is_bounded_by_the_aligned_dry_history() {
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let mut processor = FastEnhancerNoiseSuppressor::default();
+        processor
+            .prepare(AudioSpec {
+                sample_rate: 48_000,
+                channels: 1,
+                max_frames: 256,
+            })
+            .unwrap();
+        processor.set_host_bypass(true);
+        let diagnostics = processor.diagnostics.as_ref().unwrap().clone();
+        diagnostics.paused.store(true, Relaxed);
+        diagnostics.performance_windows.store(100, Relaxed);
+        diagnostics
+            .stable_worker_p99_ns
+            .store(1_000_000_000, Relaxed);
+
+        let capacity = processor.dry_delay.as_ref().unwrap().capacity();
+        let mut first = [0.0; 256];
+        first[0] = 0.25;
+        processor.process(&mut first, 256).unwrap();
+        assert!(first.iter().all(|sample| *sample == 0.0));
+        assert_eq!(
+            processor.scheduling_frames + processor.synthesis_delay_frames,
+            capacity
+        );
+        assert_eq!(
+            diagnostics.total_latency_frames.load(Relaxed),
+            capacity as u64
+        );
+
+        let mut output = Vec::new();
+        while output.len() + 256 <= capacity {
+            let mut block = [0.0; 256];
+            processor.process(&mut block, 256).unwrap();
+            output.extend(block);
+        }
+        assert_eq!(
+            output.iter().position(|sample| *sample != 0.0),
+            Some(capacity - 256)
+        );
+        assert_eq!(output[capacity - 256], 0.25);
+    }
+
+    #[test]
     fn realtime_process_keeps_prepared_buffer_capacities() {
-        let mut processor = HushNoiseSuppressor::default();
+        let mut processor = FastEnhancerNoiseSuppressor::default();
         processor
             .prepare(AudioSpec {
                 sample_rate: 48_000,
@@ -1354,7 +1428,6 @@ mod tests {
             .dry_delay
             .as_ref()
             .expect("prepared dry delay")
-            .samples
             .capacity();
         for _ in 0..16 {
             let mut block = vec![0.0; 960];
@@ -1367,7 +1440,6 @@ mod tests {
                 .dry_delay
                 .as_ref()
                 .expect("prepared dry delay")
-                .samples
                 .capacity(),
             delay_capacity
         );
@@ -1375,7 +1447,7 @@ mod tests {
 
     #[test]
     fn disconnect_generation_forces_both_channels_to_silence() {
-        let mut processor = HushNoiseSuppressor::default();
+        let mut processor = FastEnhancerNoiseSuppressor::default();
         processor
             .prepare(AudioSpec {
                 sample_rate: 16_000,
@@ -1396,10 +1468,10 @@ mod tests {
     }
 
     #[test]
-    fn mono_and_partial_stereo_routes_only_run_connected_hush_channels() {
+    fn mono_and_partial_stereo_routes_only_run_connected_fastenhancer_channels() {
         use std::sync::atomic::Ordering::Relaxed;
 
-        let mut mono = HushNoiseSuppressor::default();
+        let mut mono = FastEnhancerNoiseSuppressor::default();
         mono.prepare(AudioSpec {
             sample_rate: 48_000,
             channels: 1,
@@ -1411,10 +1483,13 @@ mod tests {
             mono.runtime.as_ref().unwrap().wait_idle();
         }
         let mono_diagnostics = mono.diagnostics.as_ref().unwrap();
-        assert_eq!(mono_diagnostics.active_hush_channels.load(Relaxed), 1);
-        assert!(mono_diagnostics.hush_frames_processed.load(Relaxed) > 0);
+        assert_eq!(
+            mono_diagnostics.active_fastenhancer_channels.load(Relaxed),
+            1
+        );
+        assert!(mono_diagnostics.fastenhancer_frames_processed.load(Relaxed) > 0);
 
-        let mut partial = HushNoiseSuppressor::default();
+        let mut partial = FastEnhancerNoiseSuppressor::default();
         partial
             .prepare(AudioSpec {
                 sample_rate: 48_000,
@@ -1442,20 +1517,22 @@ mod tests {
             partial.runtime.as_ref().unwrap().wait_idle();
             assert!(block.chunks_exact(2).all(|stereo| stereo[1] == 0.0));
         }
-        assert_eq!(diagnostics.active_hush_channels.load(Relaxed), 1);
-        // `hush_frames_processed` counts native inference calls. With the
+        assert_eq!(diagnostics.active_fastenhancer_channels.load(Relaxed), 1);
+        // `fastenhancer_frames_processed` counts native inference calls. With the
         // right input disconnected, it must not double as it would for two
         // independent stereo denoisers.
-        assert!(diagnostics.hush_frames_processed.load(Relaxed) >= 8);
+        assert!(diagnostics.fastenhancer_frames_processed.load(Relaxed) >= 8);
         assert_eq!(
-            diagnostics.hush_channel_frames_processed.load(Relaxed),
-            diagnostics.hush_frames_processed.load(Relaxed) * 160
+            diagnostics
+                .fastenhancer_channel_frames_processed
+                .load(Relaxed),
+            diagnostics.fastenhancer_frames_processed.load(Relaxed) * 512
         );
     }
 
     #[test]
-    fn bypass_uses_fixed_fifty_ms_latency() {
-        let mut processor = HushNoiseSuppressor::default();
+    fn bypass_includes_nano_synthesis_latency() {
+        let mut processor = FastEnhancerNoiseSuppressor::default();
         processor
             .prepare(AudioSpec {
                 sample_rate: 16_000,
@@ -1463,9 +1540,7 @@ mod tests {
                 max_frames: 1_024,
             })
             .unwrap();
-        processor
-            .set_parameter(HUSH_NOISE_SUPPRESSOR_BYPASS, 1.0)
-            .unwrap();
+        processor.set_parameter(FASTENHANCER_BYPASS, 1.0).unwrap();
 
         let mut first = vec![0.25; 160];
         processor.process(&mut first, 160).unwrap();
@@ -1482,12 +1557,72 @@ mod tests {
         }
         let mut third = vec![0.75; 160];
         processor.process(&mut third, 160).unwrap();
-        assert!(third.iter().all(|sample| (*sample - 0.25).abs() < 1e-6));
+        // 640 scheduling frames plus ceil(512 / 3) synthesis frames at 16 kHz.
+        assert_eq!(&third[..11], &[0.0; 11]);
+        assert!(third[11..]
+            .iter()
+            .all(|sample| (*sample - 0.25).abs() < 1e-6));
     }
 
     #[test]
-    fn zero_reduction_uses_fixed_fifty_ms_latency() {
-        let mut processor = HushNoiseSuppressor::default();
+    fn pipewire_gain_controls_apply_on_the_next_block_and_survive_reprepare() {
+        let spec = AudioSpec {
+            sample_rate: 48_000,
+            channels: 1,
+            max_frames: 256,
+        };
+        for model in STUDENTS {
+            let mut processor = FastEnhancerNoiseSuppressor {
+                student: model,
+                ..Default::default()
+            };
+            processor
+                .set_parameter(FASTENHANCER_REDUCTION, 0.0)
+                .unwrap();
+            processor.prepare(spec).unwrap();
+            let controls = processor.diagnostics.clone().unwrap();
+            controls.paused.store(true, Ordering::Release);
+            for _ in 0..12 {
+                processor.process(&mut [0.25; 256], 256).unwrap();
+            }
+            controls
+                .set_control_parameter(FASTENHANCER_OUTPUT_GAIN_DB, -6.0)
+                .unwrap();
+            let mut block = [0.25; 256];
+            crate::allocations::assert_none(|| processor.process(&mut block, 256)).unwrap();
+            let expected = 0.25 * 10.0_f32.powf(-6.0 / 20.0);
+            assert!(block.iter().all(|v| (v - expected).abs() < 1e-6));
+
+            // Raising the input level while the delayed signal is still quiet
+            // makes automatic compensation ramp up over the next block.
+            controls
+                .set_control_parameter(FASTENHANCER_AUTO_GAIN_COMPENSATION, 1.0)
+                .unwrap();
+            block.fill(0.5);
+            processor.process(&mut block, 256).unwrap();
+            assert!(block[255] > block[0] && block[0] > expected);
+            controls
+                .set_control_parameter(FASTENHANCER_BYPASS, 1.0)
+                .unwrap();
+            block.fill(0.5);
+            processor.process(&mut block, 256).unwrap();
+            assert_eq!(block, [0.25; 256]);
+
+            controls
+                .set_control_parameter(FASTENHANCER_OUTPUT_GAIN_DB, 20.0)
+                .unwrap();
+            assert!(controls
+                .set_control_parameter(FASTENHANCER_OUTPUT_GAIN_DB, f32::NAN)
+                .is_err());
+            processor.prepare(spec).unwrap();
+            assert_eq!(processor.gain.settings(), (12.0, true));
+            assert!(processor.bypass);
+        }
+    }
+
+    #[test]
+    fn zero_reduction_includes_nano_synthesis_latency() {
+        let mut processor = FastEnhancerNoiseSuppressor::default();
         processor
             .prepare(AudioSpec {
                 sample_rate: 16_000,
@@ -1499,7 +1634,7 @@ mod tests {
             .diagnostics
             .as_ref()
             .unwrap()
-            .set_control_parameter(HUSH_NOISE_SUPPRESSOR_REDUCTION, 0.0)
+            .set_control_parameter(FASTENHANCER_REDUCTION, 0.0)
             .unwrap();
 
         let mut first = vec![0.25; 160];
@@ -1517,14 +1652,18 @@ mod tests {
         }
         let mut third = vec![0.75; 160];
         processor.process(&mut third, 160).unwrap();
-        assert!(third.iter().all(|sample| (*sample - 0.25).abs() < 1e-6));
+        // 640 scheduling frames plus ceil(512 / 3) synthesis frames at 16 kHz.
+        assert_eq!(&third[..11], &[0.0; 11]);
+        assert!(third[11..]
+            .iter()
+            .all(|sample| (*sample - 0.25).abs() < 1e-6));
     }
 
     #[test]
     fn large_quantum_grows_scheduling_before_wet_read() {
-        let mut processor = HushNoiseSuppressor::default();
+        let mut processor = FastEnhancerNoiseSuppressor::default();
         processor
-            .set_parameter(HUSH_NOISE_SUPPRESSOR_REDUCTION, 40.0)
+            .set_parameter(FASTENHANCER_REDUCTION, 40.0)
             .unwrap();
         processor
             .prepare(AudioSpec {
@@ -1559,7 +1698,7 @@ mod tests {
 
     #[test]
     fn quantum_latency_only_grows_during_variable_callbacks() {
-        let mut processor = HushNoiseSuppressor::default();
+        let mut processor = FastEnhancerNoiseSuppressor::default();
         processor
             .prepare(AudioSpec {
                 sample_rate: 48_000,
@@ -1604,9 +1743,9 @@ mod tests {
             return;
         }
         use std::sync::atomic::Ordering::Relaxed;
-        let mut processor = HushNoiseSuppressor::default();
+        let mut processor = FastEnhancerNoiseSuppressor::default();
         processor
-            .set_parameter(HUSH_NOISE_SUPPRESSOR_REDUCTION, 40.0)
+            .set_parameter(FASTENHANCER_REDUCTION, 40.0)
             .unwrap();
         processor
             .prepare(AudioSpec {
@@ -1653,8 +1792,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "manual Hush performance measurement"]
-    fn benchmark_hush_rates() {
+    #[ignore = "manual FastEnhancer performance measurement"]
+    fn benchmark_fastenhancer_rates() {
         let cases = [
             (16_000, 1, 160),
             (44_100, 1, 441),
@@ -1682,14 +1821,14 @@ mod tests {
             (96_000, 2, 1024),
         ];
         for (sample_rate, channels, frames) in cases {
-            let mut processor = HushNoiseSuppressor::default();
+            let mut processor = FastEnhancerNoiseSuppressor::default();
             processor
                 .prepare(AudioSpec {
                     sample_rate,
                     channels,
                     max_frames: frames,
                 })
-                .expect("embedded Hush model should prepare");
+                .expect("embedded FastEnhancer model should prepare");
             let diagnostics = processor
                 .diagnostics
                 .as_ref()
@@ -1780,14 +1919,14 @@ mod tests {
             );
             println!("rate={sample_rate} channels={channels} quantum={frames} callback_audio_ms={:.3} latency_ms={:.3} worker_p95_us={} worker_p99_us={} wet_blocks_output={} dry_fallback_blocks={} wet_frames_output={} dry_frames_output={} wet_ratio={:.3} resync={}/{} stale_input/wet={}/{} lifetime_rt_factor={:.3} ewma_rt_factor={:.3} input_frames_rejected={} skipped_overload={} queue_overruns={} output_overruns={}", frames as f64 * 1000.0 / sample_rate as f64, latency_frames as f64 * 1000.0 / sample_rate as f64, percentile(95), percentile(99), diagnostics.wet_blocks_output.load(std::sync::atomic::Ordering::Relaxed), diagnostics.dry_fallback_blocks.load(std::sync::atomic::Ordering::Relaxed), wet_frames, dry_frames, wet_frames as f64 / (wet_frames + dry_frames).max(1) as f64, diagnostics.resync_requests.load(std::sync::atomic::Ordering::Relaxed), diagnostics.resync_completed.load(std::sync::atomic::Ordering::Relaxed), diagnostics.stale_input_blocks_dropped.load(std::sync::atomic::Ordering::Relaxed), diagnostics.stale_output_blocks_dropped.load(std::sync::atomic::Ordering::Relaxed), realtime_factor, f64::from_bits(diagnostics.ewma_realtime_factor_bits.load(std::sync::atomic::Ordering::Relaxed)), diagnostics.input_frames_rejected.load(std::sync::atomic::Ordering::Relaxed), diagnostics.input_blocks_skipped_overloaded.load(std::sync::atomic::Ordering::Relaxed), diagnostics.input_queue_overruns.load(std::sync::atomic::Ordering::Relaxed), diagnostics.output_overruns.load(std::sync::atomic::Ordering::Relaxed));
             println!(
-                "rate={sample_rate} channels={channels} quantum={frames} callback_avg_us={average:.2} callback_p95_us={p95} callback_p99_us={p99} input_blocks={processed} hush_inferences={} hush_channel_samples={} active_hush_channels={} worker_avg_us={inference_average:.2} worker_max_us={inference_max} stable_p95_us={} stable_p99_us={} max_input_queue_depth={} max_output_queue_depth={} max_backlog_frames={} underruns={} input_overruns={} input_queue_overruns={} output_overruns={} input_blocks_pushed={} input_blocks_rejected={} skipped_recovery={} skipped_overloaded={} input_frames_rejected={} resets={} recovery_attempts={} recovery_successes={}",
+                "rate={sample_rate} channels={channels} quantum={frames} callback_avg_us={average:.2} callback_p95_us={p95} callback_p99_us={p99} input_blocks={processed} fastenhancer_inferences={} fastenhancer_channel_samples={} active_fastenhancer_channels={} worker_avg_us={inference_average:.2} worker_max_us={inference_max} stable_p95_us={} stable_p99_us={} max_input_queue_depth={} max_output_queue_depth={} max_backlog_frames={} underruns={} input_overruns={} input_queue_overruns={} output_overruns={} input_blocks_pushed={} input_blocks_rejected={} skipped_recovery={} skipped_overloaded={} input_frames_rejected={} resets={} recovery_attempts={} recovery_successes={}",
                 diagnostics
-                    .hush_frames_processed
+                    .fastenhancer_frames_processed
                     .load(std::sync::atomic::Ordering::Relaxed),
                 diagnostics
-                    .hush_channel_frames_processed
+                    .fastenhancer_channel_frames_processed
                     .load(std::sync::atomic::Ordering::Relaxed),
-                diagnostics.active_hush_channels.load(std::sync::atomic::Ordering::Relaxed),
+                diagnostics.active_fastenhancer_channels.load(std::sync::atomic::Ordering::Relaxed),
                 diagnostics.stable_worker_p95_ns.load(std::sync::atomic::Ordering::Relaxed) / 1_000,
                 diagnostics.stable_worker_p99_ns.load(std::sync::atomic::Ordering::Relaxed) / 1_000,
                 diagnostics
@@ -1836,92 +1975,6 @@ mod tests {
                     .recovery_successes
                     .load(std::sync::atomic::Ordering::Relaxed),
             );
-        }
-    }
-
-    #[test]
-    #[ignore = "manual release baseline for native nnnoiseless Hush"]
-    fn benchmark_direct_hush_rates() {
-        use nnnoiseless::{HushDenoiser, HUSH_FRAME_SIZE};
-
-        if cfg!(debug_assertions) {
-            eprintln!("run this native Hush baseline in release mode");
-            return;
-        }
-        let model = shared_hush_model().expect("embedded Hush model should prepare");
-        let input_frames: Vec<[f32; HUSH_FRAME_SIZE]> = (0..320)
-            .map(|frame_index| {
-                std::array::from_fn(|sample_index| {
-                    let sample = frame_index * HUSH_FRAME_SIZE + sample_index;
-                    0.18 * (sample as f32 * 0.071).sin() + 0.11 * (sample as f32 * 0.913).sin()
-                })
-            })
-            .collect();
-        for channels in [1_usize, 2] {
-            for attenuation_db in [6.0_f32, 25.0, 40.0] {
-                for native_frames_per_block in [1_usize, 2, 4, 8] {
-                    let mut denoisers: Vec<HushDenoiser> = (0..channels)
-                        .map(|_| {
-                            model
-                                .denoiser_with_attenuation_db(attenuation_db)
-                                .expect("native Hush denoiser should initialize")
-                        })
-                        .collect();
-                    let mut outputs = vec![[0.0; HUSH_FRAME_SIZE]; channels];
-                    let mut inference_timings = Vec::with_capacity(input_frames.len() * channels);
-                    let mut block_timings =
-                        Vec::with_capacity(input_frames.len().div_ceil(native_frames_per_block));
-                    let started = Instant::now();
-                    for block in input_frames.chunks(native_frames_per_block) {
-                        let block_started = Instant::now();
-                        for input in block {
-                            for (channel, denoiser) in denoisers.iter_mut().enumerate() {
-                                let inference_started = Instant::now();
-                                denoiser
-                                    .process_frame(&mut outputs[channel], input)
-                                    .expect("native Hush inference should succeed");
-                                inference_timings.push(
-                                    inference_started
-                                        .elapsed()
-                                        .as_nanos()
-                                        .min(u128::from(u64::MAX))
-                                        as u64,
-                                );
-                            }
-                        }
-                        block_timings.push(
-                            block_started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64,
-                        );
-                    }
-                    // The direct baseline measures the sustained processing
-                    // loop only; denoiser/model initialization is reported by
-                    // the qpwgraph diagnostics and is not realtime audio.
-                    let wall_ns = started.elapsed().as_nanos() as u64;
-                    inference_timings.sort_unstable();
-                    block_timings.sort_unstable();
-                    let percentile = |timings: &[u64], pct: usize| {
-                        timings
-                            .get(timings.len() * pct / 100)
-                            .copied()
-                            .unwrap_or_default()
-                    };
-                    let audio_seconds = (input_frames.len() * HUSH_FRAME_SIZE) as f64 / 16_000.0;
-                    let factor = wall_ns as f64 / (audio_seconds * 1e9);
-                    let inference_total: u64 = inference_timings.iter().sum();
-                    let mean_inference_ms =
-                        inference_total as f64 / inference_timings.len().max(1) as f64 / 1e6;
-                    println!(
-                        "direct sample_rate=16000 block_size={} channels={channels} attenuation_db={attenuation_db:.1} audio_duration_s={audio_seconds:.2} wall_clock_ms={:.2} rt_factor={factor:.3} mean_inference_ms={mean_inference_ms:.3} p50_ms={:.3} p95_ms={:.3} p99_ms={:.3} max_ms={:.3} block_p95_ms={:.3}",
-                        native_frames_per_block * HUSH_FRAME_SIZE,
-                        wall_ns as f64 / 1e6,
-                        percentile(&inference_timings, 50) as f64 / 1e6,
-                        percentile(&inference_timings, 95) as f64 / 1e6,
-                        percentile(&inference_timings, 99) as f64 / 1e6,
-                        inference_timings.last().copied().unwrap_or_default() as f64 / 1e6,
-                        percentile(&block_timings, 95) as f64 / 1e6,
-                    );
-                }
-            }
         }
     }
 }

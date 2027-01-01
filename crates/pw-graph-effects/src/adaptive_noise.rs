@@ -28,7 +28,7 @@ const MAX_SUPPORTED_SAMPLE_RATE: u32 = 192_000;
 pub(crate) fn descriptor() -> EffectDescriptor {
     EffectDescriptor {
         id: NOISE_SUPPRESSOR_ID.into(),
-        name: "Adaptive Neural Noise Suppressor".into(),
+        name: "RNNoise".into(),
         vendor: "qpwgraph-rs".into(),
         version: "3.1.0".into(),
         parameters: vec![
