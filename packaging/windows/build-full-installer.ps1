@@ -98,6 +98,10 @@ New-Item -ItemType Directory -Path (Join-Path $packageRoot 'driver') -Force | Ou
 Copy-Item -LiteralPath $app -Destination (Join-Path $packageRoot 'qpwgraph-rs.exe')
 Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination (Join-Path $packageRoot 'README.md')
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $packageRoot 'LICENSE')
+Copy-Item -LiteralPath (Join-Path $root 'vendor/nnnoiseless/COPYING') -Destination (Join-Path $packageRoot 'nnnoiseless-COPYING')
+Copy-Item -LiteralPath (Join-Path $root 'vendor/nnnoiseless/NOTICE') -Destination (Join-Path $packageRoot 'nnnoiseless-NOTICE')
+Copy-Item -LiteralPath (Join-Path $root 'crates/pw-graph-effects/resources/fastenhancer/FastEnhancer-MIT.txt') -Destination (Join-Path $packageRoot 'nnnoiseless-FastEnhancer-MIT.txt')
+Copy-Item -LiteralPath (Join-Path $root 'crates/pw-graph-effects/resources/fastenhancer/models.txt') -Destination (Join-Path $packageRoot 'nnnoiseless-models.txt')
 Copy-Item -LiteralPath (Join-Path $root 'packaging\windows\install-full.ps1') -Destination (Join-Path $packageRoot 'install-full.ps1')
 Copy-Item -LiteralPath (Join-Path $root 'packaging\windows\uninstall-full.ps1') -Destination (Join-Path $packageRoot 'uninstall-full.ps1')
 
