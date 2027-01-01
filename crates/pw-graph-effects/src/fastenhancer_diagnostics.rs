@@ -10,7 +10,7 @@ use crate::fastenhancer_overload::{
 use crate::neural_model::ModelInfo;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const RECENT_HEALTH_WINDOW: Duration = Duration::from_secs(3);
@@ -152,9 +152,11 @@ pub struct FastEnhancerDiagnostics {
     pub measured_worker_headroom_frames: AtomicU64,
     pub max_backlog_frames: AtomicU64,
     pub recovery_lead_frames: AtomicU64,
-    pub(crate) attenuation_bits: Arc<AtomicU32>,
+    pub(crate) attenuation_bits: AtomicU32,
     pub effective_attenuation_bits: AtomicU32,
     pub(crate) bypass: AtomicBool,
+    pub(crate) output_gain_bits: AtomicU32,
+    pub(crate) automatic_gain: AtomicBool,
     pub host_disabled: AtomicBool,
     pub wet_blocks_output: AtomicU64,
     pub dry_fallback_blocks: AtomicU64,
@@ -279,7 +281,10 @@ impl FastEnhancerDiagnostics {
     /// Control-thread parameter side channel. PipeWire uses this handle so
     /// slider edits never contend with the callback's processor mutex.
     pub fn set_control_parameter(&self, id: &str, value: f32) -> Result<(), crate::EffectError> {
-        use crate::fastenhancer_noise::{FASTENHANCER_BYPASS, FASTENHANCER_REDUCTION};
+        use crate::fastenhancer_noise::{
+            FASTENHANCER_AUTO_GAIN_COMPENSATION, FASTENHANCER_BYPASS, FASTENHANCER_OUTPUT_GAIN_DB,
+            FASTENHANCER_REDUCTION,
+        };
         if !value.is_finite() {
             return Err(crate::EffectError::InvalidParameter {
                 id: id.into(),
@@ -291,6 +296,12 @@ impl FastEnhancerDiagnostics {
                 .attenuation_bits
                 .store(value.clamp(0.0, 60.0).to_bits(), Ordering::Release),
             FASTENHANCER_BYPASS => self.bypass.store(value >= 0.5, Ordering::Release),
+            FASTENHANCER_OUTPUT_GAIN_DB => self
+                .output_gain_bits
+                .store(value.clamp(-12.0, 12.0).to_bits(), Ordering::Release),
+            FASTENHANCER_AUTO_GAIN_COMPENSATION => {
+                self.automatic_gain.store(value >= 0.5, Ordering::Release)
+            }
             _ => return Err(crate::EffectError::UnsupportedParameter(id.into())),
         }
         Ok(())

@@ -17,7 +17,7 @@ use crate::{
     AudioSpec, EffectDescriptor, EffectError, EffectIoCapabilities, EffectParameter,
     EffectPrepareRequest, EffectProcessor, EffectProvider, PreparedEffect,
 };
-use std::sync::Arc;
+use std::sync::{atomic::Ordering, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -226,6 +226,21 @@ impl Default for FastEnhancerNoiseSuppressor {
 }
 
 impl FastEnhancerNoiseSuppressor {
+    fn sync_gain_controls(&mut self) {
+        if let Some(controls) = &self.diagnostics {
+            let bypass = controls.bypass.load(Ordering::Acquire);
+            if self.bypass != bypass {
+                self.gain.reset();
+                self.bypass = bypass;
+            }
+            self.gain.set_output_gain_db(f32::from_bits(
+                controls.output_gain_bits.load(Ordering::Acquire),
+            ));
+            self.gain
+                .set_automatic(controls.automatic_gain.load(Ordering::Acquire));
+        }
+    }
+
     pub(crate) fn factory(student: &'static Student) -> Box<dyn EffectProvider> {
         let descriptor = descriptor(student);
         Box::new(NeuralFactory {
@@ -279,9 +294,7 @@ impl EffectProcessor for FastEnhancerNoiseSuppressor {
                     .attenuation_bits
                     .load(std::sync::atomic::Ordering::Acquire),
             );
-            self.bypass = diagnostics
-                .bypass
-                .load(std::sync::atomic::Ordering::Acquire);
+            self.sync_gain_controls();
         }
         let model = self.student;
         model.verify().map_err(EffectError::ModelUnavailable)?;
@@ -342,6 +355,15 @@ impl EffectProcessor for FastEnhancerNoiseSuppressor {
             std::sync::atomic::Ordering::Release,
         );
         runtime.set_generation(self.generation);
+        let (output_gain, automatic) = self.gain.settings();
+        runtime
+            .diagnostics()
+            .output_gain_bits
+            .store(output_gain.to_bits(), Ordering::Release);
+        runtime
+            .diagnostics()
+            .automatic_gain
+            .store(automatic, Ordering::Release);
         runtime
             .diagnostics()
             .bypass
@@ -376,6 +398,7 @@ impl EffectProcessor for FastEnhancerNoiseSuppressor {
                 expected,
             });
         }
+        self.sync_gain_controls();
         let Some(runtime) = &self.runtime else {
             return Err(EffectError::NotPrepared);
         };
@@ -433,12 +456,7 @@ impl EffectProcessor for FastEnhancerNoiseSuppressor {
             .diagnostics()
             .effective_attenuation_bits
             .store(db.to_bits(), std::sync::atomic::Ordering::Release);
-        let bypassed = self.host_bypass
-            || runtime
-                .diagnostics()
-                .bypass
-                .load(std::sync::atomic::Ordering::Acquire)
-            || db == 0.0;
+        let bypassed = self.host_bypass || self.bypass || db == 0.0;
         let (wet_start, wet_frames, prefix) =
             safe_wet_request(self.input_frame_position, frames, self.scheduling_frames);
         let wet_frames_available = if !runtime
@@ -559,6 +577,9 @@ impl EffectProcessor for FastEnhancerNoiseSuppressor {
     }
 
     fn set_parameter(&mut self, id: &str, value: f32) -> Result<(), EffectError> {
+        if let Some(controls) = &self.diagnostics {
+            return controls.set_control_parameter(id, value);
+        }
         let Some((minimum, maximum)) = self.parameter(id) else {
             return Err(EffectError::UnsupportedParameter(id.into()));
         };
@@ -570,26 +591,10 @@ impl EffectProcessor for FastEnhancerNoiseSuppressor {
         }
         let value = value.clamp(minimum, maximum);
         match id {
-            FASTENHANCER_REDUCTION => {
-                self.reduction_db = value;
-                if let Some(runtime) = &self.runtime {
-                    runtime.set_attenuation(value);
-                }
-            }
+            FASTENHANCER_REDUCTION => self.reduction_db = value,
             FASTENHANCER_OUTPUT_GAIN_DB => self.gain.set_output_gain_db(value),
             FASTENHANCER_AUTO_GAIN_COMPENSATION => self.gain.set_automatic(value >= 0.5),
-            FASTENHANCER_BYPASS => {
-                let bypass = value >= 0.5;
-                if self.bypass != bypass {
-                    self.gain.reset();
-                }
-                self.bypass = bypass;
-                if let Some(diagnostics) = &self.diagnostics {
-                    diagnostics
-                        .bypass
-                        .store(bypass, std::sync::atomic::Ordering::Release);
-                }
-            }
+            FASTENHANCER_BYPASS => self.bypass = value >= 0.5,
             _ => unreachable!("descriptor and parameter match are kept together"),
         }
         Ok(())
@@ -1557,6 +1562,62 @@ mod tests {
         assert!(third[11..]
             .iter()
             .all(|sample| (*sample - 0.25).abs() < 1e-6));
+    }
+
+    #[test]
+    fn pipewire_gain_controls_apply_on_the_next_block_and_survive_reprepare() {
+        let spec = AudioSpec {
+            sample_rate: 48_000,
+            channels: 1,
+            max_frames: 256,
+        };
+        for model in STUDENTS {
+            let mut processor = FastEnhancerNoiseSuppressor {
+                student: model,
+                ..Default::default()
+            };
+            processor
+                .set_parameter(FASTENHANCER_REDUCTION, 0.0)
+                .unwrap();
+            processor.prepare(spec).unwrap();
+            let controls = processor.diagnostics.clone().unwrap();
+            controls.paused.store(true, Ordering::Release);
+            for _ in 0..12 {
+                processor.process(&mut [0.25; 256], 256).unwrap();
+            }
+            controls
+                .set_control_parameter(FASTENHANCER_OUTPUT_GAIN_DB, -6.0)
+                .unwrap();
+            let mut block = [0.25; 256];
+            crate::allocations::assert_none(|| processor.process(&mut block, 256)).unwrap();
+            let expected = 0.25 * 10.0_f32.powf(-6.0 / 20.0);
+            assert!(block.iter().all(|v| (v - expected).abs() < 1e-6));
+
+            // Raising the input level while the delayed signal is still quiet
+            // makes automatic compensation ramp up over the next block.
+            controls
+                .set_control_parameter(FASTENHANCER_AUTO_GAIN_COMPENSATION, 1.0)
+                .unwrap();
+            block.fill(0.5);
+            processor.process(&mut block, 256).unwrap();
+            assert!(block[255] > block[0] && block[0] > expected);
+            controls
+                .set_control_parameter(FASTENHANCER_BYPASS, 1.0)
+                .unwrap();
+            block.fill(0.5);
+            processor.process(&mut block, 256).unwrap();
+            assert_eq!(block, [0.25; 256]);
+
+            controls
+                .set_control_parameter(FASTENHANCER_OUTPUT_GAIN_DB, 20.0)
+                .unwrap();
+            assert!(controls
+                .set_control_parameter(FASTENHANCER_OUTPUT_GAIN_DB, f32::NAN)
+                .is_err());
+            processor.prepare(spec).unwrap();
+            assert_eq!(processor.gain.settings(), (12.0, true));
+            assert!(processor.bypass);
+        }
     }
 
     #[test]

@@ -99,7 +99,6 @@ pub(crate) struct FastEnhancerRuntime {
     retry_requested: Arc<AtomicBool>,
     retry_generation: Arc<AtomicBool>,
     accept_input: Arc<AtomicBool>,
-    attenuation_bits: Arc<AtomicU32>,
     diagnostics: Arc<FastEnhancerDiagnostics>,
     latest_frame: Arc<AtomicU64>,
     worker: Option<JoinHandle<()>>,
@@ -132,11 +131,10 @@ impl FastEnhancerRuntime {
         let retry_requested = Arc::new(AtomicBool::new(false));
         let retry_generation = Arc::new(AtomicBool::new(false));
         let accept_input = Arc::new(AtomicBool::new(true));
-        let attenuation_bits = Arc::new(AtomicU32::new(attenuation_db.to_bits()));
         let model_info = model.info();
         let diagnostics = Arc::new(FastEnhancerDiagnostics {
             model: model_info,
-            attenuation_bits: attenuation_bits.clone(),
+            attenuation_bits: AtomicU32::new(attenuation_db.to_bits()),
             effective_attenuation_bits: AtomicU32::new(attenuation_db.to_bits()),
             ..FastEnhancerDiagnostics::default()
         });
@@ -309,7 +307,6 @@ impl FastEnhancerRuntime {
             retry_requested,
             retry_generation,
             accept_input,
-            attenuation_bits,
             diagnostics,
             latest_frame,
             worker: Some(worker),
@@ -644,11 +641,6 @@ impl FastEnhancerRuntime {
 
     pub fn set_generation(&self, generation: u64) {
         self.generation.store(generation, Ordering::Release);
-    }
-
-    pub fn set_attenuation(&self, attenuation_db: f32) {
-        self.attenuation_bits
-            .store(attenuation_db.to_bits(), Ordering::Release);
     }
 
     #[cfg(test)]
